@@ -209,9 +209,17 @@ class SidebarPanel(PWidget):
             self._clear_tab_target()
             self._restore_tab_context(None)
 
-    def _on_tab_context_project_changed(self, _event_data: dict) -> None:
-        """Drop every context when a project is opened or closed, and reset the panel."""
+    def _on_tab_context_project_changed(self, event_data: dict) -> None:
+        """Drop every context when a project is opened or closed, and reset the panel.
+
+        Saving to a new path (Save As, or the first save of an untitled project) reloads the
+        same project object: its tabs stay open and no new ``TAB_CHANGED`` follows, so the
+        panel keeps its target and inputs, as `TabContainer._on_project_loaded` keeps the tabs.
+        """
         if self._tab_context is None:
+            return
+        project = event_data.get("project")
+        if project is not None and project is event_data.get("previous_project"):
             return
         self._tab_context.clear()
         self._clear_tab_target()

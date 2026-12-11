@@ -10,10 +10,11 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from pandaplot.analysis import AnalysisType
+from pandaplot.commands.base_command import CommandResult
 from pandaplot.gui.components.sidebar.analysis.analysis_panel import AnalysisPanel
 from pandaplot.gui.components.sidebar.chart_analysis.chart_analysis_panel import ChartAnalysisPanel
 from pandaplot.gui.components.sidebar.preprocessing.preprocessing_panel import PreprocessingPanel
-from pandaplot.models.events import ProjectEvents, UIEvents
+from pandaplot.models.events import AnalysisEvents, ProjectEvents, UIEvents
 from pandaplot.models.events.event_bus import EventBus
 from pandaplot.models.project.items.chart import Chart
 from pandaplot.models.project.items.dataset import Dataset
@@ -492,3 +493,82 @@ def test_chart_analysis_chart_update_does_not_restore_or_reset_inputs(app_contex
 
     assert panel.operation_combo.currentData() == AnalysisType.INTEGRAL
     assert panel.result_name.text() == "typed"
+
+
+# -- Review follow-ups ---------------------------------------------------------
+
+
+def reload_same_project(app_context, project) -> None:
+    """Emit the PROJECT_LOADED that Save As (or a first save) sends for the project already open."""
+    app_context.event_bus.emit(ProjectEvents.PROJECT_LOADED, {"project": project, "previous_project": project})
+
+
+def test_preprocessing_keeps_its_dataset_and_inputs_when_the_same_project_is_reloaded(app_context, project, preprocessing):
+    panel = preprocessing
+    switch_tab(app_context, "dataset", "ds-a")
+    panel.method_combo.setCurrentIndex(panel.method_combo.findData("maxabs"))
+    select_columns(panel, "sq")
+
+    reload_same_project(app_context, project)
+
+    assert panel.current_dataset_id == "ds-a"
+    assert panel.method_combo.currentData() == "maxabs"
+    assert panel.selected_columns() == ["sq"]
+
+
+def test_analysis_keeps_its_dataset_and_inputs_when_the_same_project_is_reloaded(app_context, project, analysis):
+    panel = analysis
+    switch_tab(app_context, "dataset", "ds-a")
+    panel.analysis_type_combo.setCurrentText("Integral")
+    panel.y_column_combo.setCurrentText("cube")
+
+    reload_same_project(app_context, project)
+
+    assert panel.current_dataset_id == "ds-a"
+    assert panel.analysis_type_combo.currentText() == "Integral"
+    assert (panel.x_column_combo.currentText(), panel.y_column_combo.currentText()) == ("t", "cube")
+
+
+def test_chart_analysis_keeps_its_chart_and_inputs_when_the_same_project_is_reloaded(app_context, project, chart_analysis):
+    panel = chart_analysis
+    switch_tab(app_context, "chart", "chart-a")
+    panel.source_combo.setCurrentIndex(1)
+    panel.result_name.setText("kept")
+
+    reload_same_project(app_context, project)
+
+    assert panel.current_chart is project.find_item("chart-a")
+    assert panel._selected_source() == 1
+    assert panel.result_name.text() == "kept"
+    assert panel.apply_btn.isEnabled() is True
+
+
+def test_analysis_closing_the_active_tab_resets_the_row_range(app_context, analysis):
+    panel = analysis
+    switch_tab(app_context, "dataset", "ds-a")
+    panel.start_index.setValue(40)
+    panel.end_index.setValue(90)
+
+    close_tab(app_context, "ds-a")
+
+    assert (panel.start_index.value(), panel.end_index.value()) == (0, 0)
+    assert (panel.start_index.maximum(), panel.end_index.maximum()) == (0, 0)
+
+
+def test_analysis_apply_finishing_after_a_tab_switch_does_not_show_its_message_on_the_new_tab(app_context, analysis):
+    panel = analysis
+    executor = app_context.get_command_executor.return_value
+    executor.execute_command.return_value = True
+    switch_tab(app_context, "dataset", "ds-a")
+    panel.apply_analysis()
+    command = executor.execute_command.call_args.args[0]
+    published = []
+    app_context.event_bus.subscribe(AnalysisEvents.ANALYSIS_COMPLETED, published.append)
+
+    switch_tab(app_context, "dataset", "ds-b")
+    command.on_complete(CommandResult.SUCCESS)
+
+    assert panel.status_message.message() == ""
+    assert [event["dataset_id"] for event in published] == ["ds-a"]
+    assert panel.apply_btn.isEnabled() is True
+    assert panel._pending_analysis_command is None

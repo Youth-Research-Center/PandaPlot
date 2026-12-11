@@ -625,12 +625,13 @@ class AnalysisPanel(SidebarPanel):
                             success_message = "Analysis applied successfully!\nThe interpolated values were added to the project as a new dataset."
                         else:
                             success_message = f"Analysis applied successfully!\nColumn '{config['new_column_name']}' added to dataset."
-                        self._show_status(StatusKind.SUCCESS, success_message)
+                        self._show_result_status(dataset_id, StatusKind.SUCCESS, success_message)
                     else:
                         self.logger.error("Command execution failed for dataset %s", dataset_id)
-                        self._show_status(StatusKind.ERROR, "Command execution failed. Please check your inputs.")
-                except Exception as e:  # noqa: BLE001 -- GUI event-handler safety net -- an unexpected error here must not crash the UI
-                    self._show_status(StatusKind.ERROR, f"Error applying analysis: {e!s}")
+                        self._show_result_status(dataset_id, StatusKind.ERROR, "Command execution failed. Please check your inputs.")
+                except Exception as e:  # GUI event-handler safety net -- an unexpected error here must not crash the UI
+                    self.logger.exception("Applying the analysis failed for dataset %s", dataset_id)
+                    self._show_result_status(dataset_id, StatusKind.ERROR, f"Error applying analysis: {e!s}")
 
             command = AnalysisCommand(self.app_context, dataset_id, config, on_complete=_on_complete)
             # Keep a strong reference so the command (and its on_complete
@@ -654,6 +655,14 @@ class AnalysisPanel(SidebarPanel):
             self.apply_btn.setEnabled(True)
             self._pending_analysis_command = None
             self._show_status(StatusKind.ERROR, f"Error applying analysis: {e!s}")
+
+    def _show_result_status(self, dataset_id: str, kind: StatusKind, text: str) -> None:
+        """Show an apply result only while its dataset's tab is still the one shown.
+
+        A background apply can finish after the user switched tabs; its message would then describe another tab.
+        """
+        if dataset_id == self.current_dataset_id:
+            self._show_status(kind, text)
 
     def validate_inputs(self) -> bool:
         """Validate all inputs."""
@@ -930,6 +939,10 @@ class AnalysisPanel(SidebarPanel):
         self.current_dataset_id = None
         self.x_column_combo.clear()
         self.y_column_combo.clear()
+        for spin in (self.start_index, self.end_index):
+            spin.setRange(0, 0)
+            spin.setValue(0)
+        self._update_range_labels()
 
     def refresh_ui_state(self):
         """Refresh the UI state when dataset changes."""
