@@ -2,6 +2,7 @@
 Analysis panel for mathematical operations on dataset columns.
 """
 
+from dataclasses import dataclass
 from typing import Any, override
 
 from PySide6.QtWidgets import (
@@ -30,6 +31,45 @@ from pandaplot.models.project.items import Dataset
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.help.help_types import PANEL_TOPIC_ANALYSIS
 from pandaplot.services.theme.theme_manager import ThemeManager
+
+
+@dataclass(frozen=True)
+class AnalysisContext:
+    """The inputs of the Analysis panel for one dataset tab (inputs only, no preview).
+
+    Parameter fields are None when the analysis type has no such widget.
+
+    Attributes:
+        analysis_type: Text of the selected analysis type.
+        x_column_id: Stable id of the X column, so a rename is followed and a removed column dropped.
+        y_column_id: Stable id of the Y column.
+        derivative_method: Text of the derivative method.
+        smoothing_method: Text of the smoothing method.
+        window_length: Savitzky-Golay window length.
+        polynomial_order: Savitzky-Golay polynomial order.
+        window_size: Rolling-mean window size.
+        interpolation_method: Text of the interpolation method.
+        num_points: Number of interpolation points.
+        start_row: 1-based start row.
+        end_row: 1-based end row.
+        result_name: Text of the result column or dataset name.
+        replace_existing: Whether an existing result column is replaced.
+    """
+
+    analysis_type: str
+    x_column_id: str | None
+    y_column_id: str | None
+    start_row: int
+    end_row: int
+    result_name: str
+    replace_existing: bool
+    derivative_method: str | None = None
+    smoothing_method: str | None = None
+    window_length: int | None = None
+    polynomial_order: int | None = None
+    window_size: int | None = None
+    interpolation_method: str | None = None
+    num_points: int | None = None
 
 
 class AnalysisPanel(SidebarPanel):
@@ -360,13 +400,7 @@ class AnalysisPanel(SidebarPanel):
         self.x_column_combo.addItems(columns)
         self.y_column_combo.addItems(columns)
 
-        # Set defaults if possible
-        if len(columns) >= 2:
-            self.x_column_combo.setCurrentIndex(0)
-            self.y_column_combo.setCurrentIndex(1)
-        elif len(columns) == 1:
-            self.x_column_combo.setCurrentIndex(0)
-            self.y_column_combo.setCurrentIndex(0)
+        self._select_default_columns()
 
         # Both spinboxes show 1-based row numbers (row 1..row_count),
         # matching the dataset table. end_index defaults to the last row so
@@ -379,6 +413,16 @@ class AnalysisPanel(SidebarPanel):
         self.end_index.setMaximum(row_count)
         self.end_index.setValue(row_count)
         self._update_range_labels()
+
+    def _select_default_columns(self) -> None:
+        """Select the first column as X and the second (or only) column as Y."""
+        column_count = self.x_column_combo.count()
+        if column_count >= 2:
+            self.x_column_combo.setCurrentIndex(0)
+            self.y_column_combo.setCurrentIndex(1)
+        elif column_count == 1:
+            self.x_column_combo.setCurrentIndex(0)
+            self.y_column_combo.setCurrentIndex(0)
 
     def on_analysis_type_changed(self):
         """Handle analysis type change."""
@@ -581,12 +625,13 @@ class AnalysisPanel(SidebarPanel):
                             success_message = "Analysis applied successfully!\nThe interpolated values were added to the project as a new dataset."
                         else:
                             success_message = f"Analysis applied successfully!\nColumn '{config['new_column_name']}' added to dataset."
-                        self._show_status(StatusKind.SUCCESS, success_message)
+                        self._show_result_status(dataset_id, StatusKind.SUCCESS, success_message)
                     else:
                         self.logger.error("Command execution failed for dataset %s", dataset_id)
-                        self._show_status(StatusKind.ERROR, "Command execution failed. Please check your inputs.")
-                except Exception as e:  # noqa: BLE001 -- GUI event-handler safety net -- an unexpected error here must not crash the UI
-                    self._show_status(StatusKind.ERROR, f"Error applying analysis: {e!s}")
+                        self._show_result_status(dataset_id, StatusKind.ERROR, "Command execution failed. Please check your inputs.")
+                except Exception as e:  # GUI event-handler safety net -- an unexpected error here must not crash the UI
+                    self.logger.exception("Applying the analysis failed for dataset %s", dataset_id)
+                    self._show_result_status(dataset_id, StatusKind.ERROR, f"Error applying analysis: {e!s}")
 
             command = AnalysisCommand(self.app_context, dataset_id, config, on_complete=_on_complete)
             # Keep a strong reference so the command (and its on_complete
@@ -610,6 +655,14 @@ class AnalysisPanel(SidebarPanel):
             self.apply_btn.setEnabled(True)
             self._pending_analysis_command = None
             self._show_status(StatusKind.ERROR, f"Error applying analysis: {e!s}")
+
+    def _show_result_status(self, dataset_id: str, kind: StatusKind, text: str) -> None:
+        """Show an apply result only while its dataset's tab is still the one shown.
+
+        A background apply can finish after the user switched tabs; its message would then describe another tab.
+        """
+        if dataset_id == self.current_dataset_id:
+            self._show_status(kind, text)
 
     def validate_inputs(self) -> bool:
         """Validate all inputs."""
@@ -720,6 +773,7 @@ class AnalysisPanel(SidebarPanel):
             # UI events
             (UIEvents.TAB_CHANGED, self.on_tab_changed),
         ])
+        self._setup_tab_context(frozenset({"dataset"}))
 
     def on_dataset_changed(self, event_data):
         """Handle generic dataset changes."""
@@ -744,33 +798,151 @@ class AnalysisPanel(SidebarPanel):
             self.refresh_column_choices()
 
     def on_tab_changed(self, event_data):
-        """Handle tab change events."""
+        """Handle tab change events, keeping each dataset tab's inputs."""
+        context = self._save_and_switch_tab_context(event_data)
         if event_data.get("tab_type") == "dataset":
             new_dataset_id = event_data.get("tab_id")
-            if new_dataset_id != self.current_dataset_id:
-                self.current_dataset_id = new_dataset_id
+            if new_dataset_id == self.current_dataset_id:
+                return
+            self.current_dataset_id = new_dataset_id
 
-                # Get the actual dataset object from the project
-                if new_dataset_id:
-                    project = self.app_context.get_app_state().current_project
-                    if project:
-                        dataset = project.find_item(new_dataset_id)
-                        if isinstance(dataset, Dataset):
-                            self.current_dataset = dataset
-                        else:
-                            self.current_dataset = None
-                    else:
-                        self.current_dataset = None
-                else:
-                    self.current_dataset = None
-
-                # Refresh the column choices
-                self.update_column_choices()
+            # Get the actual dataset object from the project
+            dataset = None
+            project = self.app_context.get_app_state().current_project
+            if new_dataset_id and project:
+                found = project.find_item(new_dataset_id)
+                dataset = found if isinstance(found, Dataset) else None
+            self.current_dataset = dataset
         else:
             # Clear dataset context for non-dataset tabs
             self.current_dataset = None
             self.current_dataset_id = None
-            self.update_column_choices()
+        self.update_column_choices()
+        self._restore_tab_context(context)
+
+    @override
+    def _capture_tab_context(self) -> AnalysisContext:
+        """Snapshot the inputs of the tab being left."""
+        dataset = self.current_dataset
+        x_name, y_name = self.x_column_combo.currentText(), self.y_column_combo.currentText()
+        fields: dict[str, Any] = {}
+        analysis_type = self.analysis_type_combo.currentText()
+        if analysis_type == "Derivative":
+            fields["derivative_method"] = self.method_combo.currentText()
+        elif analysis_type == "Smoothing":
+            fields["smoothing_method"] = self.smooth_method_combo.currentText()
+            if self.smooth_method_combo.currentText() == "Savitzky-Golay":
+                fields["window_length"] = self.window_length_spin.value()
+                fields["polynomial_order"] = self.poly_order_spin.value()
+            elif self.smooth_method_combo.currentText() == "Rolling Mean":
+                fields["window_size"] = self.window_spin.value()
+        elif analysis_type == "Interpolation":
+            fields["interpolation_method"] = self.interp_method_combo.currentText()
+            fields["num_points"] = self.num_points_spin.value()
+        return AnalysisContext(
+            analysis_type=analysis_type,
+            x_column_id=dataset.column_id(x_name) if dataset is not None and x_name else None,
+            y_column_id=dataset.column_id(y_name) if dataset is not None and y_name else None,
+            start_row=self.start_index.value(),
+            end_row=self.end_index.value(),
+            result_name=self.result_column_name.text(),
+            replace_existing=self.replace_existing.isChecked(),
+            **fields,
+        )
+
+    @override
+    def _restore_tab_context(self, context: AnalysisContext | None) -> None:
+        """Show a tab's saved inputs, or the defaults on its first visit, and clear any preview of another tab."""
+        self.preview_text.clear()
+        self.status_message.clear()
+
+        # The type decides which parameter widgets exist, so it is restored before them. The result name is set
+        # explicitly below, so the type change must not auto-generate one over it. The parameter widgets are only
+        # rebuilt when the type changes, which keeps their place in the keyboard focus order.
+        type_index = max(self.analysis_type_combo.findText(context.analysis_type), 0) if context is not None else 0
+        if type_index != self.analysis_type_combo.currentIndex():
+            self.analysis_type_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
+            self.analysis_type_combo.setCurrentIndex(type_index)
+            self.analysis_type_combo.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
+            self.update_parameters_ui()
+            self._update_result_section()
+        if context is not None:
+            self._restore_parameters(context)
+        elif self.analysis_type_combo.currentText() == "Derivative":
+            self.method_combo.setCurrentIndex(0)
+
+        dataset = self.current_dataset
+        if dataset is None:
+            self.result_column_name.clear()
+            self.replace_existing.setChecked(context.replace_existing if context is not None else False)
+            return
+
+        self.x_column_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
+        self.y_column_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
+        self._select_default_columns()
+        if context is not None:
+            for combo, column_id in ((self.x_column_combo, context.x_column_id), (self.y_column_combo, context.y_column_id)):
+                name = dataset.column_name(column_id) if column_id is not None else None
+                index = combo.findText(name) if name is not None else -1
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+        self.x_column_combo.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
+        self.y_column_combo.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
+
+        if context is None:
+            self.start_index.setValue(self.start_index.minimum())
+            self.end_index.setValue(self.end_index.maximum())
+        else:
+            # The dataset may have lost rows while the tab was inactive.
+            for spin, row in ((self.start_index, context.start_row), (self.end_index, context.end_row)):
+                spin.setValue(min(max(row, spin.minimum()), spin.maximum()))
+        self._update_range_labels()
+
+        self.replace_existing.setChecked(context.replace_existing if context is not None else False)
+        if context is None:
+            self.auto_generate_result_name()
+        else:
+            self.result_column_name.setText(context.result_name)
+
+    def _restore_parameters(self, context: AnalysisContext) -> None:
+        """Set the parameter widgets (already rebuilt for the restored analysis type) from ``context``."""
+        analysis_type = self.analysis_type_combo.currentText()
+        if analysis_type == "Derivative" and context.derivative_method is not None:
+            self._select_text(self.method_combo, context.derivative_method)
+        elif analysis_type == "Smoothing" and context.smoothing_method is not None:
+            # Changing the method rebuilds the rows below it, so it is set before their values.
+            self._select_text(self.smooth_method_combo, context.smoothing_method)
+            if self.smooth_method_combo.currentText() == "Savitzky-Golay":
+                if context.window_length is not None:
+                    self.window_length_spin.setValue(context.window_length)
+                if context.polynomial_order is not None:
+                    self.poly_order_spin.setValue(context.polynomial_order)
+            elif self.smooth_method_combo.currentText() == "Rolling Mean" and context.window_size is not None:
+                self.window_spin.setValue(context.window_size)
+        elif analysis_type == "Interpolation":
+            if context.interpolation_method is not None:
+                self._select_text(self.interp_method_combo, context.interpolation_method)
+            if context.num_points is not None:
+                self.num_points_spin.setValue(context.num_points)
+
+    @staticmethod
+    def _select_text(combo: DropDownComboBox, text: str) -> None:
+        """Select the item called ``text``, leaving the current one if there is none."""
+        index = combo.findText(text)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    @override
+    def _clear_tab_target(self) -> None:
+        """Forget the dataset when its tab closed or the project changed."""
+        self.current_dataset = None
+        self.current_dataset_id = None
+        self.x_column_combo.clear()
+        self.y_column_combo.clear()
+        for spin in (self.start_index, self.end_index):
+            spin.setRange(0, 0)
+            spin.setValue(0)
+        self._update_range_labels()
 
     def refresh_ui_state(self):
         """Refresh the UI state when dataset changes."""
