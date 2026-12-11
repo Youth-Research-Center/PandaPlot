@@ -14,6 +14,7 @@ into the GitHub Release notes automatically (see `.github/workflows/release_inst
 ## [Unreleased]
 
 ### Fixed
+- The Preprocessing, Analysis and Chart Analysis panels keep each tab's inputs (method, columns or series, parameters, range, result name) when you switch tabs and restore them when you switch back, instead of showing the previous tab's inputs or resetting; closing a tab or opening or closing a project forgets them, and a preview from another tab is no longer shown (#548).
 - A project save that fails partway, for example because the disk is full, no longer destroys the existing project file: PandaPlot now writes to a temporary file next to it and only replaces the original once the new file is complete, keeping its permissions and any symlink (#665).
 - A **Save As** that could not write the file no longer leaves the project pointing at that location, so the next Save goes to the original file again. A paste that fails partway, for example on a cell that cannot be stored, now leaves the dataset as it was, instead of keeping the rows it had added and the cells it had already written (#561).
 - Inserting a chart snapshot into a note no longer moves the caret back to where **Insert** was clicked when the render finishes: if you moved the caret, selected text or kept typing meanwhile, the caret and selection stay where you left them (#526).

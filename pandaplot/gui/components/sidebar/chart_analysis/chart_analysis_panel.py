@@ -6,6 +6,7 @@ smoothing, interpolation) on any series of the active chart — a plotted data
 series or a fitted curve — and stores the result as a new dataset.
 """
 
+from dataclasses import dataclass, field
 from typing import override
 
 from PySide6.QtWidgets import (
@@ -47,10 +48,61 @@ from pandaplot.gui.components.sidebar.chart.series_source_picker import (
     series_source_hint,
 )
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
-from pandaplot.models.project.items.chart import Chart
+from pandaplot.models.project.items.chart import Chart, DataSeries
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.help.help_types import PANEL_TOPIC_CHART_ANALYSIS
 from pandaplot.services.theme.theme_manager import ThemeManager
+
+
+@dataclass(frozen=True)
+class ChartAnalysisContext:
+    """The inputs of the Chart Analysis panel for one chart tab (inputs only, no preview).
+
+    The analyzed series is found again by object identity first, then by ``series_key``
+    (preferring ``series_index`` among equal keys), because series are not unique by
+    dataset and columns and their list positions shift when the chart is edited.
+    Parameter fields are None when the operation has no such widget.
+
+    Attributes:
+        operation: The selected analysis operation.
+        series: The analyzed series object, if one was selected. Excluded from equality.
+        series_key: ``(dataset_id, x column, y column)`` of that series.
+        series_index: Its position in ``chart.data_series``.
+        start_index: Segment start (an index into the series).
+        end_index: Segment end, the last included point.
+        result_name: Text of the result dataset name field.
+        plot_result: Whether the result is plotted.
+        plot_target_id: Id of the chart the result is plotted on, or None for a new chart.
+        derivative_method: Data of the derivative method.
+        smoothing_method: Data of the smoothing method.
+        window_length: Savitzky-Golay window length.
+        polynomial_order: Savitzky-Golay polynomial order.
+        window_size: Rolling-mean window size.
+        interpolation_method: Data of the interpolation method.
+        num_points: Number of interpolation points.
+    """
+
+    operation: AnalysisType
+    series: DataSeries | None = field(compare=False)
+    series_key: tuple[str, str, str] | None
+    series_index: int | None
+    start_index: int
+    end_index: int
+    result_name: str
+    plot_result: bool
+    plot_target_id: str | None
+    derivative_method: str | None = None
+    smoothing_method: str | None = None
+    window_length: int | None = None
+    polynomial_order: int | None = None
+    window_size: int | None = None
+    interpolation_method: str | None = None
+    num_points: int | None = None
+
+
+def _series_key(series: DataSeries) -> tuple[str, str, str]:
+    """Identify a series by its dataset and columns (ids where set), without its position."""
+    return (series.dataset_id, series.x_column_id or series.x_column, series.y_column_id or series.y_column)
 
 
 class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
@@ -456,6 +508,154 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
     @override
     def setup_event_subscriptions(self):
         self.setup_chart_series_context_subscriptions()
+        self._setup_tab_context(frozenset({"chart"}))
+
+    # -- per-tab inputs ----------------------------------------------------
+
+    def _on_tab_changed(self, event_data: dict) -> None:
+        """Keep each chart tab's inputs across a tab switch.
+
+        Only a tab switch goes through the save/restore path: `CHART_UPDATED` of the
+        current chart repopulates the sources without touching the inputs.
+        """
+        context = self._save_and_switch_tab_context(event_data)
+        super()._on_tab_changed(event_data)
+        self._restore_tab_context(context)
+
+    @override
+    def _capture_tab_context(self) -> ChartAnalysisContext:
+        """Snapshot the inputs of the tab being left."""
+        index = self._selected_source()
+        series = None
+        if self.current_chart is not None and index is not None and 0 <= index < len(self.current_chart.data_series):
+            series = self.current_chart.data_series[index]
+        fields: dict = {}
+        operation = self.operation_combo.currentData()
+        if operation == AnalysisType.DERIVATIVE and hasattr(self, "method_combo"):
+            fields["derivative_method"] = self.method_combo.currentData()
+        elif operation == AnalysisType.SMOOTHING and hasattr(self, "smooth_method_combo"):
+            fields["smoothing_method"] = self.smooth_method_combo.currentData()
+            if hasattr(self, "window_length_spin"):
+                fields["window_length"] = self.window_length_spin.value()
+            if hasattr(self, "poly_order_spin"):
+                fields["polynomial_order"] = self.poly_order_spin.value()
+            if hasattr(self, "window_spin"):
+                fields["window_size"] = self.window_spin.value()
+        elif operation == AnalysisType.INTERPOLATION and hasattr(self, "interp_method_combo"):
+            fields["interpolation_method"] = self.interp_method_combo.currentData()
+            fields["num_points"] = self.num_points_spin.value()
+        return ChartAnalysisContext(
+            operation=operation,
+            series=series,
+            series_key=_series_key(series) if series is not None else None,
+            series_index=index if series is not None else None,
+            start_index=self.start_index.value(),
+            end_index=self.end_index.value(),
+            result_name=self.result_name.text(),
+            plot_result=self.plot_result_cb.isChecked(),
+            plot_target_id=self.plot_target_combo.currentData(),
+            **fields,
+        )
+
+    def _find_source_row(self, context: ChartAnalysisContext) -> int:
+        """Row of the source combo holding the context's series, or -1 if it is gone from the chart."""
+        if self.current_chart is None or context.series_key is None:
+            return -1
+        data_series = self.current_chart.data_series
+        rows = [(row, self.source_combo.itemData(row)) for row in range(self.source_combo.count())]
+        for row, series_index in rows:
+            if data_series[series_index] is context.series:
+                return row
+        matches = [row for row, series_index in rows if _series_key(data_series[series_index]) == context.series_key]
+        for row in matches:
+            if self.source_combo.itemData(row) == context.series_index:
+                return row
+        return matches[0] if matches else -1
+
+    @override
+    def _restore_tab_context(self, context: ChartAnalysisContext | None) -> None:
+        """Show a tab's saved inputs, or the defaults on its first visit, and clear any preview of another tab."""
+        self.preview_text.clear()
+        self.status_message.clear()
+        if context is None:
+            self._set_operation(AnalysisType.DERIVATIVE)
+            if hasattr(self, "method_combo"):
+                self.method_combo.setCurrentIndex(0)
+            self.result_name.clear()
+            self.plot_result_cb.setChecked(True)
+            self.plot_target_combo.setCurrentIndex(0)
+            self.start_index.setValue(0)
+            self._on_source_changed()
+            return
+
+        # The operation decides which parameter widgets exist, so it is restored before them.
+        self._set_operation(context.operation)
+        self._restore_parameters(context)
+        self.start_index.setValue(0)
+
+        # Restoring the series also resets the segment to the whole series, so the saved segment is applied after it.
+        row = self._find_source_row(context)
+        if row >= 0 and row != self.source_combo.currentIndex():
+            self.source_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
+            self.source_combo.setCurrentIndex(row)
+            self.source_combo.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
+        self._on_source_changed()
+        if row >= 0:
+            self.start_index.setValue(min(max(context.start_index, self.start_index.minimum()), self.start_index.maximum()))
+            self.end_index.setValue(min(max(context.end_index, self.end_index.minimum()), self.end_index.maximum()))
+        self._update_range_labels()
+
+        self.result_name.setText(context.result_name)
+        self.plot_result_cb.setChecked(context.plot_result)
+        target_row = self.plot_target_combo.findData(context.plot_target_id) if context.plot_target_id is not None else 0
+        self.plot_target_combo.setCurrentIndex(max(target_row, 0))
+
+    def _set_operation(self, operation: AnalysisType) -> None:
+        """Select ``operation`` without auto-naming, rebuilding its parameter widgets only if it changed.
+
+        Keeping the widgets of an unchanged operation keeps their place in the keyboard focus order.
+        """
+        index = max(self.operation_combo.findData(operation), 0)
+        if index == self.operation_combo.currentIndex():
+            return
+        self.operation_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
+        self.operation_combo.setCurrentIndex(index)
+        self.operation_combo.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
+        self._update_parameters_ui()
+
+    def _restore_parameters(self, context: ChartAnalysisContext) -> None:
+        """Set the parameter widgets (already rebuilt for the restored operation) from ``context``."""
+        operation = self.operation_combo.currentData()
+        if operation == AnalysisType.DERIVATIVE and context.derivative_method is not None and hasattr(self, "method_combo"):
+            self._select_data(self.method_combo, context.derivative_method)
+        elif operation == AnalysisType.SMOOTHING and context.smoothing_method is not None and hasattr(self, "smooth_method_combo"):
+            # Changing the method rebuilds the rows below it, so it is set before their values.
+            self._select_data(self.smooth_method_combo, context.smoothing_method)
+            if hasattr(self, "window_length_spin") and context.window_length is not None:
+                self.window_length_spin.setValue(context.window_length)
+            if hasattr(self, "poly_order_spin") and context.polynomial_order is not None:
+                self.poly_order_spin.setValue(context.polynomial_order)
+            if hasattr(self, "window_spin") and context.window_size is not None:
+                self.window_spin.setValue(context.window_size)
+        elif operation == AnalysisType.INTERPOLATION and hasattr(self, "interp_method_combo"):
+            if context.interpolation_method is not None:
+                self._select_data(self.interp_method_combo, context.interpolation_method)
+            if context.num_points is not None:
+                self.num_points_spin.setValue(context.num_points)
+
+    @staticmethod
+    def _select_data(combo: DropDownComboBox, data: object) -> None:
+        """Select the item holding ``data``, leaving the current one if there is none."""
+        index = combo.findData(data)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    @override
+    def _clear_tab_target(self) -> None:
+        """Forget the chart when its tab closed or the project changed."""
+        self.current_chart = None
+        self.current_chart_id = None
+        self._populate_sources()
 
     def _refresh_chart_references(self):
         project = self.app_context.get_app_state().current_project

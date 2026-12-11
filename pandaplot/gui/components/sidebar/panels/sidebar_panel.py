@@ -2,7 +2,7 @@
 content area that is either scrollable or added directly.
 """
 
-from typing import override
+from typing import Any, override
 
 import shiboken6
 from PySide6.QtCore import Qt
@@ -11,8 +11,9 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, 
 from pandaplot.gui.components.common.help_button import build_help_button, help_button_stylesheet
 from pandaplot.gui.components.common.icon_label import IconLabel
 from pandaplot.gui.components.common.status_message import StatusKind, StatusMessage
+from pandaplot.gui.components.sidebar.panels.tab_context_store import TabContextStore
 from pandaplot.gui.core.widget_extension import PWidget
-from pandaplot.models.events.event_types import UIEvents
+from pandaplot.models.events.event_types import ProjectEvents, UIEvents
 from pandaplot.models.state.app_context import AppContext
 
 
@@ -37,6 +38,8 @@ class SidebarPanel(PWidget):
         self.help_button: QToolButton | None = None
         self.help_topic: str | None = None
         self._title_row: QWidget | None = None
+        self._tab_context: TabContextStore | None = None
+        self._tab_context_types: frozenset[str] = frozenset()
 
     def _init_panel_layout(self) -> QVBoxLayout:
         """Create `self.main_layout` with the shared panel margins/spacing."""
@@ -137,6 +140,82 @@ class SidebarPanel(PWidget):
             self.main_layout.addWidget(scroll_area)
         else:
             self.main_layout.addWidget(widget)
+
+    # -- per-tab input context (opt-in, #548) -----------------------------
+
+    def _setup_tab_context(self, tab_types: frozenset[str]) -> None:
+        """Opt in to saving this panel's inputs per tab.
+
+        Call from `setup_event_subscriptions()`. The panel then overrides
+        `_capture_tab_context()` and `_restore_tab_context()`, and calls
+        `_save_and_switch_tab_context()` from its tab-change handler.
+        Closing a tab drops its context, and opening or closing a project
+        drops all of them (both project events: opening a project emits
+        `PROJECT_LOADED`, not `PROJECT_CLOSED`).
+
+        Args:
+            tab_types: The tab types the panel is scoped to (for example ``frozenset({"dataset"})``).
+        """
+        self._tab_context = TabContextStore()
+        self._tab_context_types = tab_types
+        self.subscribe_to_multiple_events([
+            (UIEvents.TAB_CLOSED, self._on_tab_context_tab_closed),
+            (ProjectEvents.PROJECT_CLOSED, self._on_tab_context_project_changed),
+            (ProjectEvents.PROJECT_LOADED, self._on_tab_context_project_changed),
+        ])
+
+    def _capture_tab_context(self) -> Any | None:
+        """Return the inputs now shown (inputs only, not results), or None if there is nothing to keep."""
+        return None
+
+    def _restore_tab_context(self, context: Any | None) -> None:
+        """Show ``context`` in the panel's inputs, or the defaults when it is None (a tab's first visit).
+
+        Called after the panel has repopulated its widgets for the new tab, so
+        the restore overrides whatever defaults that repopulation chose.
+        """
+
+    def _clear_tab_target(self) -> None:
+        """Forget the tab-scoped item (dataset, chart) the panel works on.
+
+        Called before the defaults are restored when the active tab closed or the project changed.
+        """
+
+    def _save_and_switch_tab_context(self, event_data: dict) -> Any | None:
+        """Save the outgoing tab's inputs and activate the tab in ``event_data``.
+
+        Call this first in the tab-change handler, before the panel repopulates
+        its widgets for the new tab, then call `_restore_tab_context()` with
+        the returned context once they are repopulated.
+
+        Args:
+            event_data: The ``TAB_CHANGED`` payload.
+
+        Returns:
+            The context stored for the new tab, or None on its first visit or
+            for a tab the panel is not scoped to.
+        """
+        store = self._tab_context
+        assert store is not None, "_setup_tab_context must run first"
+        current = self._capture_tab_context() if store.active_key is not None else None
+        return store.switch(store.key_for(event_data, self._tab_context_types), current)
+
+    def _on_tab_context_tab_closed(self, event_data: dict) -> None:
+        """Drop a closed tab's context, and reset the panel if it was the tab shown."""
+        tab_id = event_data.get("tab_id")
+        if self._tab_context is None or not tab_id:
+            return
+        if self._tab_context.drop_tab(tab_id):
+            self._clear_tab_target()
+            self._restore_tab_context(None)
+
+    def _on_tab_context_project_changed(self, _event_data: dict) -> None:
+        """Drop every context when a project is opened or closed, and reset the panel."""
+        if self._tab_context is None:
+            return
+        self._tab_context.clear()
+        self._clear_tab_target()
+        self._restore_tab_context(None)
 
     @staticmethod
     def _follow_column_rename(names: list, event_data: dict) -> list[str]:
