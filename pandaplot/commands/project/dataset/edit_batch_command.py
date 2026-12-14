@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from typing import Any, override
 
 from pandaplot.commands.base_command import Command, CommandResult
@@ -332,12 +333,25 @@ class EditBatchCommand(Command):
             )
             return CommandResult.FAILURE
 
-        # Re-execute any expansion commands first
+        # Replay the expansion commands first; they keep the ids of the columns they added (#667).
+        # Undoing a replayed expansion restores the frame captured by the original execute(), which would drop
+        # anything added since, so a failed replay restores the state captured here instead.
+        pre_redo_data = self.dataset.data.copy()
+        pre_redo_column_ids = OrderedDict(self.dataset.column_ids)
         for command in self.executed_commands:
             try:
-                command.redo()
+                result = command.redo()
             except Exception:
                 self.logger.exception("Failed to redo expansion command")
+                result = CommandResult.FAILURE
+            if result is not CommandResult.SUCCESS:
+                self.logger.warning(
+                    "EditBatchCommand.redo: %s could not be replayed for dataset '%s'; rolling back",
+                    command.__class__.__name__, self.dataset_id,
+                )
+                self.dataset.set_data(pre_redo_data)
+                self.dataset.column_ids = pre_redo_column_ids
+                return CommandResult.ABORTED
 
         # Then reapply the cell changes
         for i, row_data in enumerate(self.new_data):
