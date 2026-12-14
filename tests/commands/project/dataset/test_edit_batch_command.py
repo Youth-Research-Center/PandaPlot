@@ -395,6 +395,25 @@ class TestBatchEditExpansion:
 
         pd.testing.assert_frame_equal(dataset.data, before)
 
+    def test_redo_blocked_by_a_column_added_since_keeps_that_column_and_its_data(self, mock_app_context, project_with_dataset):
+        """A real name clash: the paste's new column name is taken after undo, so the replay aborts
+        without deleting the clashing column or the cell values in it."""
+        dataset = project_with_dataset
+        command = EditBatchCommand(mock_app_context, "ds-1", 1, 1, [[10.0, 11.0], [12.0, 13.0]])
+        assert command.execute() is CommandResult.SUCCESS
+        added_name = command.executed_commands[-1].column_names[0]
+        assert command.undo() is CommandResult.SUCCESS
+        clashing = dataset.data.copy()
+        clashing[added_name] = [7.0, 8.0]
+        dataset.set_data(clashing)
+        before = dataset.data.copy()
+        ids_before = dict(dataset.column_ids)
+
+        assert command.redo() is CommandResult.ABORTED
+
+        pd.testing.assert_frame_equal(dataset.data, before)
+        assert dict(dataset.column_ids) == ids_before
+
     def test_failed_column_expansion_rolls_back_the_rows_it_added(self, mock_app_context, project_with_dataset, monkeypatch):
         """A paste that cannot add its columns must not leave behind the rows it
         added first: execute() returns FAILURE, so nothing could undo them."""

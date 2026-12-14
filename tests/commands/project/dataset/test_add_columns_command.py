@@ -295,6 +295,20 @@ class TestAddColumnsRedoReplay:
         app_state.event_bus.emit.assert_called_once()
         assert app_state.event_bus.emit.call_args.args[1]["column_positions"] == [2]
 
+    def test_undo_does_not_alias_the_retained_snapshot_to_the_live_frame(self, context_with_dataset):
+        """An earlier command that edits cells in place after this undo must not rewrite the snapshot a later redo + undo restores."""
+        app_context, _app_state, _ui, dataset = context_with_dataset
+        command = AddColumnsCommand(app_context, "ds-1", column_names=["c"], reference_positions=[1])
+        assert command.execute() is CommandResult.SUCCESS
+        assert command.undo() is CommandResult.SUCCESS
+
+        dataset.data.iloc[0, 0] = 99.0  # e.g. undoing a paste writes cells into the live frame in place
+
+        assert command.original_data.iloc[0, 0] == 1.0
+        assert command.redo() is CommandResult.SUCCESS
+        assert command.undo() is CommandResult.SUCCESS
+        assert dataset.data.iloc[0, 0] == 1.0
+
     def test_redo_twice_after_two_undos_keeps_the_same_ids(self, context_with_dataset):
         app_context, _app_state, _ui, dataset = context_with_dataset
         command = AddColumnsCommand(app_context, "ds-1", column_names=["c"], reference_positions=[1])

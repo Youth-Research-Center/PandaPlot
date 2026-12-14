@@ -295,7 +295,7 @@ class AddRowsCommand(Command):
         try:
             if self.dataset and self.original_data is not None:
                 # Restore original data
-                self.dataset.set_data(self.original_data)
+                self.dataset.set_data(self.original_data.copy())
 
                 # Emit event
                 self.app_state.event_bus.emit(DatasetOperationEvents.DATASET_ROW_REMOVED, DatasetRowsRemovedData(
