@@ -14,6 +14,7 @@ into the GitHub Release notes automatically (see `.github/workflows/release_inst
 ## [Unreleased]
 
 ### Fixed
+- After deleting a dataset and undoing the delete, undoing or redoing an earlier edit of that dataset (adding, deleting or renaming columns and rows, cell edits and pastes, dtype changes, transforms, preprocessing, analysis results, formula recomputes) now changes the dataset you see, instead of reporting success while nothing happened (#666).
 - Undoing and redoing a command that added columns (**Add Columns**, **Add Rows / Columns**, a paste that grew the table, an analysis result or a preprocessing column) now brings the columns back with the same identity, so formula columns, chart series and fits created from them afterwards still find them (#667).
 - A project save that fails partway, for example because the disk is full, no longer destroys the existing project file: PandaPlot now writes to a temporary file next to it and only replaces the original once the new file is complete, keeping its permissions and any symlink (#665).
 - A **Save As** that could not write the file no longer leaves the project pointing at that location, so the next Save goes to the original file again. A paste that fails partway, for example on a cell that cannot be stored, now leaves the dataset as it was, instead of keeping the rows it had added and the cells it had already written (#561).
