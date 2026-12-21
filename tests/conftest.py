@@ -1,7 +1,10 @@
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+from tests.qt_thread_tracing import traced_worker_threads
 
 # Registers the crash-safe xdist scheduler on the controller (`pytest_plugins` is not allowed here).
 from tests.xdist_crash_safe import pytest_xdist_make_scheduler  # noqa: F401
@@ -28,3 +31,10 @@ def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     return home
+
+
+@pytest.fixture(autouse=True, scope="session")
+def trace_qt_worker_threads() -> Iterator[None]:
+    """Let coverage see code that runs on ``QThreadPool`` threads; does nothing without a tracer."""
+    with traced_worker_threads():
+        yield

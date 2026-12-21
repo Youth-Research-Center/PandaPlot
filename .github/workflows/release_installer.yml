@@ -12,10 +12,45 @@ on:
         description: 'Release tag to publish the installers under (e.g. v1.0.0). Ignored for dry runs.'
         required: false
         type: string
+      skip_tests:
+        description: 'Skip the test run. Only honoured together with dry_run'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
+  validate:
+    name: Validate inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a version for a real release
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$DRY_RUN" != "true" ] && [ -z "$VERSION" ]; then
+            echo "::error::'version' is required when dry_run is false (it's the tag the release will be published under)."
+            exit 1
+          fi
+
+  tests:
+    name: Tests
+    needs: validate
+    if: ${{ !(inputs.dry_run && inputs.skip_tests) }}
+    uses: ./.github/workflows/full_tests.yml
+
   build:
     name: Build Installer (${{ matrix.os }})
+    needs: [validate, tests]
+    # !cancelled() replaces the implicit success(), which would also skip this job after a skipped test run.
+    # Both results are therefore checked here: `tests` is also skipped when `validate` fails.
+    if: >-
+      ${{ !cancelled() && needs.validate.result == 'success' &&
+      (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && inputs.dry_run && inputs.skip_tests)) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -23,13 +58,6 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
-      - name: Validate inputs
-        if: inputs.dry_run == false && inputs.version == ''
-        run: |
-          echo "::error::'version' is required when dry_run is false (it's the tag the release will be published under)."
-          exit 1
-        shell: bash
-
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -51,8 +79,10 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Build Installer Executable
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             uv run python scripts/build_installer.py --dry-run
           else
             uv run python scripts/build_installer.py
@@ -99,6 +129,8 @@ jobs:
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
+          # Only the installers: the test run uploads artifacts too, and those must not be released.
+          pattern: pandaplot-installer-*
           path: artifacts
 
       - name: Prepare release assets and checksums
@@ -153,5 +185,6 @@ jobs:
         run: |
           gh release create "$RELEASE_VERSION" \
             release_assets/* \
+            --target "$GITHUB_SHA" \
             --title "PandaPlot $RELEASE_VERSION" \
             --notes-file release_notes.md

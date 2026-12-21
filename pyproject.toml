@@ -20,6 +20,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "bandit>=1.9.4",
+    "diff-cover>=12.0.0",
     # Needed by Nuitka/pyside6-deploy on macOS to convert the .ico app icon
     # to a native .icns; without it the deploy build fails.
     "imageio>=2.38.0",
@@ -40,6 +41,11 @@ dev = [
 [tool.pyside6-project]
 files = ["pandaplot/app.py"]
 
+# pandaplot/gui/core and two sidebar folders have no __init__.py. Without this, a file there that no test
+# imports is missing from the coverage report, and diff coverage passes it.
+[tool.coverage.report]
+include_namespace_packages = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 norecursedirs = ["pandaplot_storybook"]
@@ -48,7 +54,13 @@ norecursedirs = ["pandaplot_storybook"]
 # Matplotlib. Pass `-n 0` to run serially (needed for --pdb and IDE debuggers).
 # `tests/xdist_crash_safe.py` replaces xdist's `loadfile` scheduler so a crashed worker cannot hang the
 # run and the crashed test is not re-run.
-addopts = "-n auto --maxprocesses=8 --dist=loadfile --max-worker-restart=1"
+addopts = "-n auto --maxprocesses=8 --dist=loadfile --max-worker-restart=1 --strict-markers -m 'not startup'"
+# Test tiers (docs/design/test-tiers.md). `startup` is left out of the default run; a `-m` on the
+# command line replaces that default, so no test may carry both markers.
+markers = [
+    "smoke: fast, deterministic test of a core path most changes go through",
+    "startup: starts a fresh interpreter to check import cost or startup wiring; run with `-m startup -n 0`",
+]
 # A hung Qt test must fail instead of consuming the whole job. Covers setup, call and teardown;
 # the slowest legitimate test (an e2e workflow) takes about 50s under load. The `thread` method
 # dumps all stacks and kills the process, which also works when the hang is inside a native Qt

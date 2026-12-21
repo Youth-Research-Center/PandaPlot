@@ -1,0 +1,33 @@
+name: Startup Tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Qt runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libdbus-1-3
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+      # Each test starts a fresh interpreter, so run serially and without coverage.
+      - name: Run startup tests
+        run: uv run pytest -m startup -n 0 --durations=25 --junitxml=test-results/pytest.xml
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-startup
+          path: test-results/
+          overwrite: true
