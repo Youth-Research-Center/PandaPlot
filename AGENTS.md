@@ -20,6 +20,37 @@ uv run python -m pandaplot.app
 ```
 
 ## Running Tests
+
+### Test tiers
+Tiers decide which tests run, never whether tests are written. Design: `docs/design/test-tiers.md`.
+
+| When | What runs |
+|---|---|
+| While developing | `uv run python scripts/tests/run_affected.py --smoke` |
+| Before opening or updating a PR | `uv run pytest` and `uv run pytest -m startup -n 0` |
+| CI on a pull request | smoke + affected tests with 80% diff coverage (partly covered branches count as uncovered), and the startup tests |
+| CI on `main`, nightly, or on demand | the full suite and the startup tests |
+| Release | the same full run; a failure blocks build and publish |
+
+For a full CI run on a PR, add the `run-full-tests` label (it adds to the usual PR checks). For any branch, run the "Full Tests" workflow from
+the Actions tab. `skip_tests` on the release workflow works only together with `dry_run`.
+
+`run_affected.py` selects test files from the static import graph of the changes against `origin/main`
+(`--base REF` to change it), including uncommitted and untracked files, and falls back to the full suite when it
+cannot tell. `--list` shows the selection and the reasons without running anything, `--smoke` adds the smoke tier,
+and other arguments go to pytest, except file and directory paths, which are rejected
+(run `uv run pytest <path>` for chosen tests; write `--option=value` when an option value is a path). A test that scans the source tree or imports computed module names must be on
+the selector's scanner list.
+
+Markers are strict and registered in `pyproject.toml`:
+- `smoke`: a core path most changes go through (command execute/undo/redo, event delivery, app context, project
+  save/load, CSV import, line/scatter/bar rendering, config, the main e2e workflows) that is fast and deterministic.
+  No edge cases, single-widget styling or fresh interpreters. `uv run pytest -m smoke` must finish within 60s.
+- `startup`: starts a fresh interpreter to check import cost or startup wiring. Give each subprocess call a finite
+  `timeout=`. Excluded by default (`-m "not startup"` in `addopts`). A later `-m` replaces that default, so no
+  test may carry both markers.
+
+### Commands and settings
 In headless environments (CI, agent sandboxes, SSH servers), set `QT_QPA_PLATFORM=offscreen` when running PySide6 GUI tests:
 
 ```bash
@@ -31,7 +62,7 @@ QT_QPA_PLATFORM=offscreen uv run pytest -n 0 tests/gui/test_axes_tab.py   # seri
 ```
 
 pytest runs in parallel by default (`pytest-xdist`, `addopts` in `pyproject.toml`:
-`-n auto --maxprocesses=8 --dist=loadfile --max-worker-restart=1`), which cuts the full
+`-n auto --maxprocesses=8 --dist=loadfile --max-worker-restart=1 --strict-markers -m 'not startup'`), which cuts the full
 suite from about 14 minutes serial (with coverage) to roughly 4-7 minutes. `loadfile` keeps each test file on one worker, so module-scoped
 Qt fixtures keep working; do not rely on state shared between test files, because
 files run in different processes and in no fixed order. Pass `-n 0` to run serially
@@ -61,12 +92,11 @@ platform file pickers when a path must be supplied; do not mock commands,
 project state, import workers, or the EventBus. Use `qtbot.waitUntil` for async
 results rather than fixed sleeps.
 Modal-dialog helpers must reject on failure so a failed assertion cannot hang
-the test run. The Tests workflow runs the whole suite, including this GUI layer,
-headlessly and in parallel, prints the 25 slowest tests, and uploads the JUnit
-results even when a test fails.
+the test run. CI runs tests, including this GUI layer, headlessly, prints the 25
+slowest tests, and uploads the JUnit results even when a test fails.
 
 ## Code Quality
-The repo has no `ruff format` step; `ruff check` (rules `E`, `F`, `B`, `Q`, `I`, `FBT`) is the only gate. Run it, plus the tests for the code you touched, before every push. Unsorted imports (`I001`), unused imports (`F401`) and missing `noqa` on Qt overrides are the most common avoidable review comments:
+The repo has no `ruff format` step; `ruff check` (rules `E`, `F`, `B`, `Q`, `I`, `FBT`) is the only gate. Run it, plus the affected tests (see Test tiers), before every push. Unsorted imports (`I001`), unused imports (`F401`) and missing `noqa` on Qt overrides are the most common avoidable review comments:
 
 ```bash
 uv run ruff check .                     # Lint check
@@ -212,4 +242,4 @@ These come from review comments (mostly Copilot's) on previous merged PRs. Each 
 - A user-facing change adds one entry under the matching `### Added`/`### Changed`/`### Fixed` heading below `## [Unreleased]` in `CHANGELOG.md`. Not directly under `[Unreleased]`, and not twice: the release workflow copies the whole section into the release notes.
 - Keep a PR to one concern, and call out known gaps and pre-existing issues explicitly instead of leaving them for a reviewer to find. File each follow-up or known gap as a GitHub issue and link it from the PR.
 - Fix valid review comments with a regression test; if you disagree, reply with the reasoning. When a comment names a bug class, audit sibling code for the same defect (all `Command` subclasses, all subscribers of an event) in the same PR.
-- Before pushing: `uv run ruff check .` and `QT_QPA_PLATFORM=offscreen uv run pytest <touched test dirs>`.
+- Before opening or updating a PR: `uv run ruff check .`, then the full suite and the startup tests (see Test tiers).
