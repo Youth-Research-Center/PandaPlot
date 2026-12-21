@@ -31,6 +31,7 @@ def test_pysidedeploy_spec_contents():
         assert expected_mod in modules
 
 
+@pytest.mark.startup
 def test_pyside6_deploy_dry_run():
     """Verify that pyside6-deploy dry run succeeds without errors or missing module warnings."""
     deploy_executable = shutil.which("pyside6-deploy")

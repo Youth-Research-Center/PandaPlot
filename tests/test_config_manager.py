@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from pandaplot.models.events.event_bus import EventBus
 from pandaplot.models.state.config import ApplicationConfig, Theme
 from pandaplot.services.config import ConfigManager
@@ -29,6 +31,7 @@ def test_load_default_when_missing(tmp_path: Path):
     assert any(e.get("event_type") == "config.loaded" for e in collector.events)
 
 
+@pytest.mark.smoke
 def test_save_and_reload(tmp_path: Path):
     bus = EventBus()
     path = tmp_path / "settings.json"
@@ -58,6 +61,7 @@ def test_update_emits_changes(tmp_path: Path):
     assert any(path.endswith("tab_size") for path in diff_entries)
 
 
+@pytest.mark.smoke
 def test_reset_emits_reset_and_updated(tmp_path: Path):
     bus = EventBus()
     manager = ConfigManager(bus, config_path=tmp_path / "c.json")

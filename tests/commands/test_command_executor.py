@@ -1,5 +1,7 @@
 from unittest.mock import Mock, patch
 
+import pytest
+
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.command_executor import CommandExecutor
 
@@ -118,6 +120,7 @@ class TestCommandExecutor:
 class TestCommandExecution:
     """Test cases for command execution."""
     
+    @pytest.mark.smoke
     def test_execute_command_success(self):
         """Test successful command execution."""
         executor = CommandExecutor()
@@ -161,6 +164,7 @@ class TestCommandExecution:
         assert executor.undo_stack[2] is cmd3
         assert len(executor.redo_stack) == 0
     
+    @pytest.mark.smoke
     def test_execute_command_clears_redo_stack(self):
         """Test that executing a new command clears the redo stack."""
         executor = CommandExecutor()
@@ -201,6 +205,7 @@ class StackExemptCommand(MockCommand):
 class TestOccupiesUndoSlotOptOut:
     """Test cases for commands that opt out of the undo/redo stacks."""
 
+    @pytest.mark.smoke
     def test_stack_exempt_command_is_not_pushed_to_undo_stack(self):
         executor = CommandExecutor()
         command = StackExemptCommand("ExemptCommand")
@@ -434,6 +439,7 @@ class TestUndoFunctionality:
         # DataFrame snapshot) must be released like any other stack eviction.
         assert command.cleanup_count == 1
     
+    @pytest.mark.smoke
     def test_multiple_undo_operations(self):
         """Test multiple undo operations."""
         executor = CommandExecutor()
@@ -486,6 +492,7 @@ class TestUndoFunctionality:
 class TestRedoFunctionality:
     """Test cases for redo functionality."""
     
+    @pytest.mark.smoke
     def test_redo_success(self):
         """Test successful redo operation."""
         executor = CommandExecutor()
@@ -750,6 +757,7 @@ class TestDescriptionMethods:
 class TestMaxUndoLevels:
     """Test cases for max undo levels functionality."""
     
+    @pytest.mark.smoke
     def test_max_undo_levels_enforcement(self):
         """Test that max undo levels are enforced."""
         executor = CommandExecutor()

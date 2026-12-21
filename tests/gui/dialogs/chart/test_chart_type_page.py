@@ -57,6 +57,7 @@ def test_empty_button_emits_empty_requested():
     assert received == [True]
 
 
+@pytest.mark.startup
 def test_importing_chart_type_page_does_not_import_matplotlib():
     import subprocess
     import sys
@@ -66,7 +67,7 @@ def test_importing_chart_type_page_does_not_import_matplotlib():
         "import pandaplot.gui.dialogs.chart.chart_type_page; "
         "assert 'matplotlib' not in sys.modules, 'matplotlib was imported eagerly'"
     )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=90)
     assert result.returncode == 0, result.stderr
 
 

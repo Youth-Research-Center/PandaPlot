@@ -7,6 +7,8 @@ settings, can overwrite them, and races with other pytest-xdist workers on them.
 
 from pathlib import Path
 
+import pytest
+
 from pandaplot.app import build_app_context
 from pandaplot.models.events import EventBus
 from pandaplot.services.config.config_manager import ConfigManager
@@ -27,6 +29,7 @@ def test_default_config_manager_uses_the_isolated_home(tmp_path_factory):
     assert config_manager.path.parent == Path.home() / ".pandaplot"
 
 
+@pytest.mark.smoke
 def test_build_app_context_never_reads_or_writes_the_real_config(tmp_path_factory):
     context = build_app_context()
 

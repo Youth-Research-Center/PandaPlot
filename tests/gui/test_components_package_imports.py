@@ -23,11 +23,12 @@ def _run_in_fresh_interpreter(code: str) -> subprocess.CompletedProcess:
         env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(REPO_ROOT)},
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=90,
         check=False,
     )
 
 
+@pytest.mark.startup
 def test_importing_a_leaf_widget_does_not_load_the_sidebar_or_tabs():
     result = _run_in_fresh_interpreter(
         "import sys;"
@@ -39,6 +40,7 @@ def test_importing_a_leaf_widget_does_not_load_the_sidebar_or_tabs():
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.startup
 @pytest.mark.parametrize(
     "module",
     [

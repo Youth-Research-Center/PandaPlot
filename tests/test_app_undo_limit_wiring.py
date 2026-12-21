@@ -15,6 +15,7 @@ def app_context(tmp_path, monkeypatch):
     return build_app_context()
 
 
+@pytest.mark.smoke
 def test_executor_starts_with_configured_undo_limit(app_context):
     config_manager = app_context.get_manager(ConfigManager)
     executor = app_context.get_command_executor()

@@ -437,6 +437,7 @@ def _project_datasets(project):
 class TestImportEndToEnd:
     """execute() -> background read -> AddImportedDatasetsCommand, with undo and redo through the executor."""
 
+    @pytest.mark.smoke
     @patch(WIZARD_PATH)
     def test_import_adds_dataset_and_undo_redo_replay_the_same_dataset(self, mock_dialog_cls, import_env):
         app_context, app_state, ui_controller, project, executor, csv_path = import_env

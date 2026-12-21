@@ -46,6 +46,7 @@ def test_caret_icon_is_cached_per_colour(fresh_color):
     assert caret_icon_path("#34AB12") != first
 
 
+@pytest.mark.startup
 def test_caret_icon_does_not_need_a_gui_application(fresh_color, tmp_path):
     """A stylesheet can be built before any QGuiApplication exists (tests,
     start-up), which rules out QPixmap -- QImage must be used instead. Run in
