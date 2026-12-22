@@ -65,8 +65,9 @@ line-length = 150
 extend-exclude = ["docs/design/handoff"]
 
 [tool.ruff.lint]
-# On top of the default `select` (`E4`, E7`, `E9`, and `F`), enable flake8-bugbear (`B`) and flake8-quotes (`Q`).
-extend-select = ["B", "Q", "I", "FBT"]
+# On top of ruff's default rules, select these families explicitly so they stay on if the defaults change:
+# flake8-bugbear (`B`), flake8-quotes (`Q`), isort (`I`), flake8-boolean-trap (`FBT`) and flake8-blind-except (`BLE`).
+extend-select = ["B", "Q", "I", "FBT", "BLE"]
 
 [tool.ty.src]
 # Unexecuted draft code from the design handoff; a reference only, never imported.

@@ -66,7 +66,7 @@ headlessly and in parallel, prints the 25 slowest tests, and uploads the JUnit
 results even when a test fails.
 
 ## Code Quality
-The repo has no `ruff format` step; `ruff check` (rules `E`, `F`, `B`, `Q`, `I`, `FBT`) is the only gate. Run it, plus the tests for the code you touched, before every push. Unsorted imports (`I001`), unused imports (`F401`) and missing `noqa` on Qt overrides are the most common avoidable review comments:
+The repo has no `ruff format` step; `ruff check` (rules `E`, `F`, `B`, `Q`, `I`, `FBT`, `BLE`) is the only gate. Run it, plus the tests for the code you touched, before every push. Unsorted imports (`I001`), unused imports (`F401`) and missing `noqa` on Qt overrides are the most common avoidable review comments:
 
 ```bash
 uv run ruff check .                     # Lint check
@@ -74,6 +74,8 @@ uv run ruff check --fix .               # Lint auto-fix
 uv run ruff check --select I --fix .     # Auto-sort imports
 uv run ty check                          # Type check
 ```
+
+`BLE001` flags `except Exception` unless the handler re-raises or logs the traceback (`logger.exception`). Add `# noqa: BLE001 -- <reason>` only at a genuine boundary, such as a background task, UI event handler or cleanup hook.
 
 `ty` ([Astral](https://github.com/astral-sh/ty)) is still catching up with the existing codebase, so it currently reports pre-existing diagnostics unrelated to any given change -- focus on not introducing new ones in files you touch rather than clearing the full backlog.
 
