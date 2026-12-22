@@ -9,6 +9,7 @@ from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.chart.series_xy import unique_sibling_name
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items.column_role import ColumnRole
 from pandaplot.models.project.items.dataset import Dataset
@@ -121,13 +122,9 @@ class AnalyzeMeasurementsCommand(Command):
         try:
             source.set_column_roles(self._original_roles)
             source.set_column_measurement_groups(self._original_measurement_groups)
+            removed = ProjectItemRemovedData.for_item(project, dataset)
             project.remove_item(dataset)
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                "project": project,
-                "item_id": dataset.id,
-                "item_type": "dataset",
-                "item_name": dataset.name,
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
             self._result_index = index
             return CommandResult.SUCCESS
         except Exception:
@@ -183,23 +180,7 @@ class AnalyzeMeasurementsCommand(Command):
             source.set_column_roles(self.roles)
             source.set_column_measurement_groups(measurement_groups)
             project.add_item(dataset, parent_id=self._parent_id, index=index)
-            reported_folder_id = (
-                self._parent_id
-                if (
-                    self._parent_id is not None
-                    and self._parent_id != project.root.id
-                    and project.find_item(self._parent_id) is not None
-                )
-                else None
-            )
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                "project": project,
-                "item_id": dataset.id,
-                "item_type": "dataset",
-                "item_name": dataset.name,
-                "item": dataset,
-                "folder_id": reported_folder_id,
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, dataset).to_dict())
         except Exception:
             if project.find_item(dataset.id) is dataset:
                 project.remove_item(dataset)

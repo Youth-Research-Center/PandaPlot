@@ -8,6 +8,7 @@ from typing import override
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Image, ImageGallery
 from pandaplot.models.state import AppContext, AppState
@@ -76,13 +77,7 @@ class CreateImageFromBytesCommand(Command):
             self.project.add_item(self.created_image, parent_id=self.gallery_id)
             self.created_image_id = image_id
 
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                "project": self.project,
-                "image_id": self.created_image_id,
-                "image_name": self.name,
-                "parent_id": self.gallery_id,
-                "image": self.created_image,
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(self.project, self.created_image).to_dict())
             self.logger.info(
                 "CreateImageFromBytesCommand: created image '%s' (id=%s) in gallery %s",
                 self.name, self.created_image_id, self.gallery_id,
@@ -106,11 +101,9 @@ class CreateImageFromBytesCommand(Command):
             image = project.find_item(self.created_image_id)
             if image is None:
                 return CommandResult.FAILURE
+            removed = ProjectItemRemovedData.for_item(project, image)
             project.remove_item(image)
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                "project": project, "item_id": self.created_image_id, "image_id": self.created_image_id,
-                "image": self.created_image,
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
             return CommandResult.SUCCESS
         except Exception as e:
             self.logger.exception("CreateImageFromBytesCommand Undo Error")
@@ -126,10 +119,7 @@ class CreateImageFromBytesCommand(Command):
             if not project:
                 return CommandResult.FAILURE
             project.add_item(self.created_image, parent_id=self.gallery_id)
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                "project": project, "image_id": self.created_image_id, "image_name": self.name,
-                "parent_id": self.gallery_id, "image": self.created_image,
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, self.created_image).to_dict())
             return CommandResult.SUCCESS
         except Exception as e:
             self.logger.exception("CreateImageFromBytesCommand Redo Error")

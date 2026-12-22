@@ -12,6 +12,7 @@ from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.gui.dialogs.dataset.new_dataset_dialog import NewDatasetDialog
+from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData
 from pandaplot.models.events.event_types import DatasetEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.state import AppContext, AppState
@@ -100,13 +101,7 @@ class CreateEmptyDatasetCommand(Command):
             self.project.add_item(dataset, parent_id=self.folder_id)
 
             # Emit event
-            self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, {
-                "project": self.project,
-                "dataset_id": self.dataset_id,
-                "dataset_name": self.dataset_name,
-                "folder_id": self.folder_id,
-                "dataset_data": dataset.data
-            })
+            self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(self.project, dataset).to_dict())
 
             if dataset.data is None:
                 self.logger.warning("Created dataset '%s' has None data", self.dataset_name)
@@ -134,14 +129,9 @@ class CreateEmptyDatasetCommand(Command):
                 if project:
                     dataset = project.find_item(self.dataset_id)
                     if dataset:
+                        removed = DatasetDeletedData.for_item(project, dataset)
                         project.remove_item(dataset)
-
-                    # Emit event
-                    self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, {
-                        "project": project,
-                        "dataset_id": self.dataset_id,
-                        "dataset_name": self.dataset_name
-                    })
+                        self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, removed.to_dict())
 
                     self.logger.info(
                         "Undone creation of dataset '%s'", self.dataset_id

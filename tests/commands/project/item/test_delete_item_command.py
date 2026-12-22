@@ -200,6 +200,7 @@ class TestDeleteItemCommand:
             "item_id": "note-123",
             "item_type": "note",
             "item_name": "Test Note",
+            "parent_id": None,
             "item_data": command.deleted_item_data
         })
 
@@ -295,6 +296,7 @@ class TestDeleteItemCommand:
             "item_id": "note-123",
             "item_type": "note",
             "item_name": "Test Note",
+            "parent_id": None,
             "item": restored_item
         })
 
@@ -402,6 +404,7 @@ class TestDeleteItemCommand:
             "item_id": "note-123",
             "item_type": "note",
             "item_name": "Test Note",
+            "parent_id": None,
             "item_data": command.deleted_item_data
         })
 

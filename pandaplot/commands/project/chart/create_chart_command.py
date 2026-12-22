@@ -13,7 +13,7 @@ from typing import override
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.models.events import ChartEvents, ProjectEvents
-from pandaplot.models.events.event_data import ChartCreatedData
+from pandaplot.models.events.event_data import ChartCreatedData, ProjectItemRemovedData
 from pandaplot.models.project.items import Chart
 from pandaplot.models.state import AppContext, AppState
 
@@ -37,9 +37,7 @@ class CreateChartCommand(Command):
             return CommandResult.FAILURE
         try:
             project.add_item(self.chart, parent_id=self.parent_id)
-            self.app_context.event_bus.emit(ChartEvents.CHART_CREATED, ChartCreatedData(
-                chart_id=self.chart_id
-            ).to_dict())
+            self.app_context.event_bus.emit(ChartEvents.CHART_CREATED, ChartCreatedData.for_item(project, self.chart).to_dict())
             self.logger.info("CreateChartCommand: created chart '%s'", self.chart_id)
             return CommandResult.SUCCESS
         except Exception as e:  # noqa: BLE001 -- Command-pattern boundary -- any failure (pandas/numpy/scipy/business-logic error) must become CommandResult.FAILURE instead of crashing the app
@@ -53,11 +51,11 @@ class CreateChartCommand(Command):
             self.logger.warning("CreateChartCommand.undo: no project is currently loaded")
             return CommandResult.FAILURE
         try:
-            project.remove_item_by_id(self.chart_id)
-            self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                "item_id": self.chart_id,
-                "item_type": "chart",
-            })
+            chart = project.find_item(self.chart_id)
+            if chart is not None:
+                removed = ProjectItemRemovedData.for_item(project, chart)
+                project.remove_item(chart)
+                self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
             self.logger.info("CreateChartCommand: undid creation of chart '%s'", self.chart_id)
             return CommandResult.SUCCESS
         except Exception as e:  # noqa: BLE001 -- Command-pattern boundary -- any failure (pandas/numpy/scipy/business-logic error) must become CommandResult.FAILURE instead of crashing the app

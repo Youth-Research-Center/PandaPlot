@@ -153,8 +153,8 @@ class TestAnalyzeChartSeriesCommand:
                 "item_id": command.result_dataset_id,
                 "item_type": "dataset",
                 "item_name": new_dataset.name,
+                "parent_id": project.root.id,
                 "item": new_dataset,
-                "folder_id": None,
             },
         )
 
@@ -171,6 +171,8 @@ class TestAnalyzeChartSeriesCommand:
                 "item_id": command.result_dataset_id,
                 "item_type": "dataset",
                 "item_name": dataset_name,
+                "parent_id": project.root.id,
+                "item_data": None,
             },
         )
 

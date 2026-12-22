@@ -4,6 +4,7 @@ from typing import override
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Folder
 from pandaplot.models.state import AppContext, AppState
@@ -78,13 +79,7 @@ class CreateFolderCommand(Command):
                                   parent_id=self.parent_id)
 
             # Emit event
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                "project": self.project,
-                "folder_id": self.created_folder_id,
-                "folder_name": folder_name,
-                "parent_id": self.parent_id,
-                "folder": self.created_folder
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(self.project, self.created_folder).to_dict())
             self.logger.info(
                 "CreateFolderCommand: Created folder '%s' (id=%s) under parent %s",
                 folder_name,
@@ -121,14 +116,11 @@ class CreateFolderCommand(Command):
                     )
                     return CommandResult.FAILURE
 
+                removed = ProjectItemRemovedData.for_item(project, folder)
                 project.remove_item(folder)
 
                 # Emit event
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                    "project": project,
-                    "folder_id": self.created_folder_id,
-                    "folder": self.created_folder
-                })
+                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
                 self.logger.info(
                     "CreateFolderCommand: Undo creation of folder id=%s (name=%s)",
                     self.created_folder_id,
@@ -163,13 +155,7 @@ class CreateFolderCommand(Command):
                 project.add_item(self.created_folder, parent_id=self.parent_id)
 
                 # Emit event
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                    "project": project,
-                    "folder_id": self.created_folder_id,
-                    "folder_name": self.created_folder.name,
-                    "parent_id": self.parent_id,
-                    "folder": self.created_folder
-                })
+                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, self.created_folder).to_dict())
                 self.logger.info(
                     "CreateFolderCommand: Redo creation of folder '%s' (id=%s) under parent %s",
                     self.created_folder.name,

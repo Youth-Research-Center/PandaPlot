@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from pandaplot.models.chart.series_type_spec import SERIES_TYPE_SPECS
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.project.items.chart import Chart, resolve_series_column
@@ -127,10 +128,8 @@ def create_result_dataset(
 ) -> Dataset:
     """Materialize `results_df` as a new, uniquely-named Dataset in the
     project, under `folder_id`, and announce it via the generic
-    ProjectEvents.PROJECT_ITEM_ADDED (not the narrower, legacy
-    DatasetEvents.DATASET_CREATED -- see import_data_command.py's
-    TODO(#219)) -- what the project explorer tree and other
-    item-type-agnostic listeners actually refresh on.
+    ProjectEvents.PROJECT_ITEM_ADDED -- what the project explorer tree and
+    other item-type-agnostic listeners refresh on.
 
     Shared by AnalyzeChartSeriesCommand.execute() and
     TransformChartSeriesCommand.execute(): both compute a result
@@ -154,24 +153,7 @@ def add_result_dataset(app_state: AppState, folder_id: str | None, dataset: Data
     """
     project = app_state.current_project
     project.add_item(dataset, parent_id=folder_id)
-    # Report folder_id as None (the existing "no folder" convention) unless
-    # it still resolves to a real folder: project.add_item() silently
-    # places the dataset at the project root if folder_id no longer
-    # resolves (e.g. the folder was deleted between an undo and a redo) --
-    # note the root itself has a real internal id (dataset.parent_id, not
-    # folder_id, would report *that* id even when no folder was asked for
-    # at all), so re-checking the originally-requested folder_id is what
-    # correctly collapses both "no folder requested" and "folder now gone"
-    # to the same None the caller asked for.
-    reported_folder_id = folder_id if folder_id is not None and project.find_item(folder_id) is not None else None
-    app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-        "project": project,
-        "item_id": dataset.id,
-        "item_type": "dataset",
-        "item_name": dataset.name,
-        "item": dataset,
-        "folder_id": reported_folder_id,
-    })
+    app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, dataset).to_dict())
 
 
 def remove_result_dataset(app_state: AppState, dataset_id: str) -> None:
@@ -183,11 +165,6 @@ def remove_result_dataset(app_state: AppState, dataset_id: str) -> None:
     dataset = project.find_item(dataset_id)
     if dataset is None:
         return
-    dataset_name = dataset.name
+    removed = ProjectItemRemovedData.for_item(project, dataset)
     project.remove_item(dataset)
-    app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-        "project": project,
-        "item_id": dataset_id,
-        "item_type": "dataset",
-        "item_name": dataset_name,
-    })
+    app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())

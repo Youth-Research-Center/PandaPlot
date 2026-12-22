@@ -12,7 +12,7 @@ from pandaplot.commands.project.chart.fit_guard import reject_if_fit_disallowed
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.chart.fit_style import FitStyle
 from pandaplot.models.events import ChartEvents
-from pandaplot.models.events.event_data import ChartUpdatedData
+from pandaplot.models.events.event_data import ChartUpdatedData, DatasetCreatedData, DatasetDeletedData, ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import DatasetEvents, ProjectEvents
 from pandaplot.models.project.items import Dataset, Note
 from pandaplot.models.project.items.chart import YAxis
@@ -206,13 +206,7 @@ class ApplyFitCommand(Command):
         dataset = self._result_dataset
 
         project.add_item(dataset, parent_id=folder_id)
-        self.app_context.event_bus.emit(DatasetEvents.DATASET_CREATED, {
-            "project": project,
-            "dataset_id": self.result_dataset_id,
-            "dataset_name": dataset.name,
-            "folder_id": folder_id,
-            "dataset_data": dataset.data,
-        })
+        self.app_context.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(project, dataset).to_dict())
 
         if self._report_note is None:
             self.report_note_id = str(uuid.uuid4())
@@ -224,45 +218,22 @@ class ApplyFitCommand(Command):
         note = self._report_note
 
         project.add_item(note, parent_id=folder_id)
-        self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-            "project": project,
-            "item_id": self.report_note_id,
-            "note_id": self.report_note_id,
-            "note_name": note.name,
-            "folder_id": folder_id,
-            "note": note,
-        })
+        self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, note).to_dict())
 
     def _remove_report(self, project) -> None:
         if self.report_note_id:
             note = project.find_item(self.report_note_id)
             if note:
+                removed_note = ProjectItemRemovedData.for_item(project, note)
                 project.remove_item(note)
-                self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                    "project": project,
-                    "item_id": self.report_note_id,
-                    "note_id": self.report_note_id,
-                    "note": note,
-                })
+                self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed_note.to_dict())
 
         if self.result_dataset_id:
             dataset = project.find_item(self.result_dataset_id)
             if dataset:
+                removed_dataset = DatasetDeletedData.for_item(project, dataset)
                 project.remove_item(dataset)
-                self.app_context.event_bus.emit(DatasetEvents.DATASET_DELETED, {
-                    "project": project,
-                    "dataset_id": self.result_dataset_id,
-                    "dataset_name": dataset.name,
-                })
-                # DATASET_DELETED deliberately doesn't bubble to
-                # project.item_removed (its payload has no generic
-                # "item_id"), so an open tab for this dataset wouldn't
-                # otherwise close -- publish that explicitly too.
-                self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                    "project": project,
-                    "item_id": self.result_dataset_id,
-                    "dataset_id": self.result_dataset_id,
-                })
+                self.app_context.event_bus.emit(DatasetEvents.DATASET_DELETED, removed_dataset.to_dict())
 
     @override
     def execute(self) -> CommandResult:

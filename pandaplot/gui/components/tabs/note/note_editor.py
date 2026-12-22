@@ -1386,10 +1386,10 @@ class NoteEditorWidget(PWidget):
     def _event_affects_images(self, event_data: dict) -> bool:
         """Whether a PROJECT_ITEM_* event concerns an Image/ImageGallery.
 
-        Payload shape differs per emitting command (image commands use
-        "image_id"/"gallery_id"; generic add/remove/rename/move commands use
-        "item_id" [+ "item_type" for remove/move, but not rename]), so no
-        single field reliably identifies the item type across all of them.
+        Payload shape differs per event (added/removed carry "item_id" and
+        "item_type", as does move; rename carries no "item_type"; an edited
+        image's content change carries "image_id"), so no single field
+        reliably identifies the item type across all of them.
         Falls back to looking the item up in the project when only a generic
         "item_id" is given and no type is present.
 

@@ -36,7 +36,7 @@ class TestCreateNoteCommand:
         """Create a sample project for testing."""
         project = Project("Test Project")
         project.find_item = Mock()
-        project.add_item = Mock()
+        project.add_item = Mock(side_effect=lambda item, parent_id=None: setattr(item, "parent_id", parent_id))
         project.remove_item = Mock()
         return project
 
@@ -175,10 +175,11 @@ class TestCreateNoteCommand:
         sample_project.add_item.assert_called_once()
         app_state.event_bus.emit.assert_called_once_with(ProjectEvents.PROJECT_ITEM_ADDED, {
             "project": sample_project,
-            "note_id": "test-uuid",
-            "note_name": "New Note",
-            "folder_id": None,
-            "note": command.created_note
+            "item_id": command.created_note_id,
+            "item_type": "note",
+            "item_name": "New Note",
+            "parent_id": None,
+            "item": command.created_note
         })
 
     def test_execute_with_specified_name_and_content(self, mock_app_context, sample_project):
@@ -221,7 +222,7 @@ class TestCreateNoteCommand:
         # Check event data
         call_args = app_state.event_bus.emit.call_args[0]
         event_data = call_args[1]
-        assert event_data["folder_id"] == "parent-folder"
+        assert event_data["parent_id"] == "parent-folder"
 
     def test_execute_with_exception(self, mock_app_context, sample_project):
         """Test execute when an exception occurs."""
@@ -246,22 +247,24 @@ class TestCreateNoteCommand:
         app_state.has_project = True
         app_state.current_project = sample_project
         
-        # Create a mock note
-        mock_note = Mock(spec=Note)
-        sample_project.find_item.return_value = mock_note
+        note = Note(id="test-id", name="Test Note")
+        sample_project.find_item.return_value = note
         
         command = CreateNoteCommand(app_context, "Test Note")
         command.created_note_id = "test-id"
-        command.created_note = mock_note
+        command.created_note = note
         
         command.undo()
         
         sample_project.find_item.assert_called_once_with("test-id")
-        sample_project.remove_item.assert_called_once_with(mock_note)
+        sample_project.remove_item.assert_called_once_with(note)
         app_state.event_bus.emit.assert_called_once_with(ProjectEvents.PROJECT_ITEM_REMOVED, {
             "project": sample_project,
-            "note_id": "test-id",
-            "note": mock_note
+            "item_id": "test-id",
+            "item_type": "note",
+            "item_name": "Test Note",
+            "parent_id": None,
+            "item_data": None
         })
 
     def test_undo_no_note_id(self, mock_app_context):
@@ -328,25 +331,24 @@ class TestCreateNoteCommand:
         app_state.has_project = True
         app_state.current_project = sample_project
         
-        # Create a mock note
-        mock_note = Mock(spec=Note)
-        mock_note.name = "Test Note"
+        note = Note(id="test-id", name="Test Note")
         
         command = CreateNoteCommand(app_context, "Test Note")
         command.created_note_id = "test-id"
-        command.created_note = mock_note
+        command.created_note = note
         command.folder_id = "parent-folder"
         
         result = command.redo()
         
         assert result is CommandResult.SUCCESS
-        sample_project.add_item.assert_called_once_with(mock_note, parent_id="parent-folder")
+        sample_project.add_item.assert_called_once_with(note, parent_id="parent-folder")
         app_state.event_bus.emit.assert_called_once_with(ProjectEvents.PROJECT_ITEM_ADDED, {
             "project": sample_project,
-            "note_id": "test-id",
-            "note_name": "Test Note",
-            "folder_id": "parent-folder",
-            "note": mock_note
+            "item_id": "test-id",
+            "item_type": "note",
+            "item_name": "Test Note",
+            "parent_id": "parent-folder",
+            "item": note
         })
 
     def test_redo_no_note(self, mock_app_context, sample_project):
@@ -495,13 +497,11 @@ class TestCreateNoteCommand:
         
         assert event_name == ProjectEvents.PROJECT_ITEM_ADDED
         assert "project" in event_data
-        assert "note_id" in event_data
-        assert "note_name" in event_data
-        assert "folder_id" in event_data
-        assert "note" in event_data
-        
-        assert event_data["project"] == sample_project
-        assert event_data["note_id"] == "event-id"
-        assert event_data["note_name"] == "Event Note"
-        assert event_data["folder_id"] == "parent-123"
-        assert event_data["note"] == command.created_note
+        assert set(event_data) == {"project", "item_id", "item_type", "item_name", "parent_id", "item"}
+
+        assert event_data["project"] is sample_project
+        assert event_data["item_id"] == "event-id"
+        assert event_data["item_type"] == "note"
+        assert event_data["item_name"] == "Event Note"
+        assert event_data["parent_id"] == "parent-123"
+        assert event_data["item"] is command.created_note

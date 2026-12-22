@@ -5,6 +5,7 @@ from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.require_project import ensure_project_or_offer_create
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import ImageGallery
 from pandaplot.models.state import AppContext, AppState
@@ -80,13 +81,7 @@ class CreateImageGalleryCommand(Command):
 
             self.project.add_item(self.created_gallery, parent_id=self.parent_id)
 
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                "project": self.project,
-                "gallery_id": self.created_gallery_id,
-                "gallery_name": gallery_name,
-                "parent_id": self.parent_id,
-                "gallery": self.created_gallery
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(self.project, self.created_gallery).to_dict())
             self.logger.info(
                 "CreateImageGalleryCommand: Created gallery '%s' (id=%s) under parent %s",
                 gallery_name, self.created_gallery_id, self.parent_id or "root"
@@ -119,14 +114,10 @@ class CreateImageGalleryCommand(Command):
                     )
                     return CommandResult.FAILURE
 
+                removed = ProjectItemRemovedData.for_item(project, gallery)
                 project.remove_item(gallery)
 
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                    "project": project,
-                    "item_id": self.created_gallery_id,
-                    "gallery_id": self.created_gallery_id,
-                    "gallery": self.created_gallery
-                })
+                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
                 self.logger.info(
                     "CreateImageGalleryCommand: Undo creation of gallery id=%s (name=%s)",
                     self.created_gallery_id,
@@ -158,13 +149,7 @@ class CreateImageGalleryCommand(Command):
 
                 project.add_item(self.created_gallery, parent_id=self.parent_id)
 
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                    "project": project,
-                    "gallery_id": self.created_gallery_id,
-                    "gallery_name": self.created_gallery.name,
-                    "parent_id": self.parent_id,
-                    "gallery": self.created_gallery
-                })
+                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, self.created_gallery).to_dict())
                 self.logger.info(
                     "CreateImageGalleryCommand: Redo creation of gallery '%s' (id=%s) under parent %s",
                     self.created_gallery.name, self.created_gallery_id, self.parent_id or "root"

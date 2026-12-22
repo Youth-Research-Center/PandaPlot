@@ -11,6 +11,7 @@ from pandaplot.analysis import DescriptiveStatsEngine, DescriptiveStatsResult
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData, ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import DatasetEvents, ProjectEvents
 from pandaplot.models.project.items import Dataset, Note
 from pandaplot.models.state import AppContext, AppState
@@ -97,13 +98,7 @@ class DescriptiveStatsCommand(Command):
                 source_file=None,
             )
             project.add_item(dataset, parent_id=self.folder_id)
-            self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, {
-                "project": project,
-                "dataset_id": self.result_dataset_id,
-                "dataset_name": name,
-                "folder_id": self.folder_id,
-                "dataset_data": dataset.data,
-            })
+            self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(project, dataset).to_dict())
 
             # Optional written report note.
             if self.include_report:
@@ -115,13 +110,7 @@ class DescriptiveStatsCommand(Command):
                     content=self.result.report(),
                 )
                 project.add_item(note, parent_id=self.folder_id)
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                    "project": project,
-                    "note_id": self.report_note_id,
-                    "note_name": report_name,
-                    "folder_id": self.folder_id,
-                    "note": note,
-                })
+                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, note).to_dict())
 
             self.logger.info("Created descriptive stats results '%s' (%s)", name, self.result_dataset_id)
             return CommandResult.SUCCESS
@@ -145,22 +134,16 @@ class DescriptiveStatsCommand(Command):
             if self.report_note_id:
                 note = project.find_item(self.report_note_id)
                 if note:
+                    removed_note = ProjectItemRemovedData.for_item(project, note)
                     project.remove_item(note)
-                    self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                        "project": project,
-                        "note_id": self.report_note_id,
-                        "note": note,
-                    })
+                    self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed_note.to_dict())
 
             if self.result_dataset_id:
                 dataset = project.find_item(self.result_dataset_id)
                 if dataset:
+                    removed_dataset = DatasetDeletedData.for_item(project, dataset)
                     project.remove_item(dataset)
-                    self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, {
-                        "project": project,
-                        "dataset_id": self.result_dataset_id,
-                        "dataset_name": dataset.name,
-                    })
+                    self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, removed_dataset.to_dict())
 
             self.logger.info("Undone descriptive stats results '%s'", self.result_dataset_id)
             return CommandResult.SUCCESS
