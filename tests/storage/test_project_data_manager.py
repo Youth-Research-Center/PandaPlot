@@ -9,6 +9,8 @@ trips its schema_version unchanged, without re-running migrations that
 no longer apply.
 """
 import json
+import os
+import stat
 import zipfile
 
 import pandas as pd
@@ -205,8 +207,8 @@ def _png_bytes() -> bytes:
     return bytes(buffer.data())
 
 
-def test_schema_version_is_7():
-    assert CURRENT_SCHEMA_VERSION == 7
+def test_schema_version_is_8():
+    assert CURRENT_SCHEMA_VERSION == 8
 
 
 def test_cover_image_and_example_info_round_trip(tmp_path, manager):
@@ -335,3 +337,186 @@ def test_truncated_png_cover_loads_as_none(tmp_path, manager, length):
     manager.save(project, path)
 
     assert manager.load(path).cover_image is None
+
+
+def _saved_lab_project(path, manager) -> Project:
+    project = Project(name="Lab")
+    project.add_item(Dataset(id="ds-1", name="D", data=pd.DataFrame({"a": [1, 2, 3]})))
+    manager.save(project, str(path))
+    return project
+
+
+def test_failed_save_leaves_the_previous_file_intact(tmp_path, manager, monkeypatch):
+    """#665: a save that fails part-way must not truncate the existing project file."""
+    path = tmp_path / "lab.pplot"
+    project = _saved_lab_project(path, manager)
+    original_bytes = path.read_bytes()
+
+    project.add_item(Dataset(id="ds-2", name="E", data=pd.DataFrame({"b": [4]})))
+
+    def fail(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(DatasetDataManager, "save", fail)
+    with pytest.raises(OSError, match="No space left"):
+        manager.save(project, str(path))
+
+    assert path.read_bytes() == original_bytes
+    monkeypatch.undo()
+    loaded = manager.load(str(path))
+    assert [item.id for item in loaded.get_all_items()] == ["ds-1"]
+    pd.testing.assert_frame_equal(loaded.find_item("ds-1").data, pd.DataFrame({"a": [1, 2, 3]}))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["lab.pplot"]
+
+
+def test_failed_first_save_leaves_no_file_behind(tmp_path, manager, monkeypatch):
+    path = tmp_path / "new.pplot"
+    project = Project(name="Lab")
+    project.add_item(Dataset(id="ds-1", name="D", data=pd.DataFrame({"a": [1]})))
+    monkeypatch.setattr(DatasetDataManager, "save", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        manager.save(project, str(path))
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_successful_save_replaces_the_file_and_leaves_no_temp_file(tmp_path, manager):
+    path = tmp_path / "lab.pplot"
+    project = _saved_lab_project(path, manager)
+    project.add_item(Dataset(id="ds-2", name="E", data=pd.DataFrame({"b": [4]})))
+
+    manager.save(project, path)
+
+    assert sorted(item.id for item in manager.load(str(path)).get_all_items()) == ["ds-1", "ds-2"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["lab.pplot"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_save_keeps_the_existing_file_permissions(tmp_path, manager):
+    path = tmp_path / "lab.pplot"
+    project = _saved_lab_project(path, manager)
+    path.chmod(0o640)
+
+    manager.save(project, str(path))
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_new_file_gets_umask_permissions_not_owner_only(tmp_path, manager):
+    old_umask = os.umask(0o022)
+    try:
+        _saved_lab_project(tmp_path / "lab.pplot", manager)
+    finally:
+        os.umask(old_umask)
+
+    assert stat.S_IMODE((tmp_path / "lab.pplot").stat().st_mode) == 0o644
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+def test_save_through_a_symlink_updates_the_target_and_keeps_the_link(tmp_path, manager):
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    real = real_dir / "lab.pplot"
+    project = _saved_lab_project(real, manager)
+    link = tmp_path / "link.pplot"
+    link.symlink_to(real)
+    project.add_item(Dataset(id="ds-2", name="E", data=pd.DataFrame({"b": [4]})))
+
+    manager.save(project, str(link))
+
+    assert link.is_symlink()
+    assert sorted(item.id for item in manager.load(str(real)).get_all_items()) == ["ds-1", "ds-2"]
+    assert sorted(p.name for p in real_dir.iterdir()) == ["lab.pplot"]
+
+
+# --- area fill on fit curves (#431) ---
+
+_FIT_FILL_FIELDS = (
+    "fill_enabled", "fill_color", "fill_alpha", "fill_orientation", "fill_base",
+    "fill_to_index", "fill_range_enabled", "fill_sections",
+)
+
+
+def _project_with_filled_fit() -> tuple[Project, Chart]:
+    import numpy as np
+
+    from pandaplot.models.chart.fit_style import FitStyle
+
+    project = Project(name="Fit Fill")
+    chart = Chart(name="Fit Chart", chart_type="line")
+    chart.add_data_series("ds1", x_column="x", y_column="y", label="Data")
+    chart.add_fit_series(
+        source_dataset_id="ds1",
+        x_data=np.array([1.0, 2.0, 3.0, 4.0]),
+        y_data=np.array([1.0, 4.0, 9.0, 16.0]),
+        label="Fit",
+        style=FitStyle(
+            fit_type="quadratic",
+            fill_enabled=True, fill_color="#00ff00", fill_alpha=0.45, fill_orientation="horizontal",
+            fill_base=-1.5, fill_to_index=0, fill_range_enabled=True, fill_sections=[(0, 1), (2, -1)],
+            band_fill_enabled=True, band_color="#ff0000", band_fill_alpha=0.6,
+            confidence_lower=np.array([0.5, 3.5, 8.5, 15.5]),
+            confidence_upper=np.array([1.5, 4.5, 9.5, 16.5]),
+        ),
+    )
+    project.add_item(chart)
+    return project, chart
+
+
+def test_fit_area_fill_round_trips_through_a_saved_project(tmp_path, manager):
+    project, chart = _project_with_filled_fit()
+    path = str(tmp_path / "fit_fill.pplot")
+
+    manager.save(project, path)
+    loaded = manager.load(path).find_item(chart.id)
+
+    saved_style = chart.data_series[1].style
+    style = loaded.data_series[1].style
+    assert loaded.data_series[1].is_fit
+    for name in _FIT_FILL_FIELDS:
+        assert getattr(style, name) == getattr(saved_style, name), name
+    assert style.fill_sections == [(0, 1), (2, -1)]
+    assert style.band_fill_enabled is True
+    assert style.band_color == "#ff0000"
+    assert style.band_fill_alpha == 0.6
+
+
+def test_version_7_fit_without_fill_fields_loads_with_fill_defaults(tmp_path, manager):
+    """A fit saved before #431 has no fill_* keys: it loads with the fill
+    defaults (off) and keeps the rest of its style."""
+    from pandaplot.models.chart.fit_style import FitStyle
+
+    project, chart = _project_with_filled_fit()
+    path = tmp_path / "v7.pplot"
+    manager.save(project, str(path))
+
+    with zipfile.ZipFile(path) as zf:
+        entries = {name: zf.read(name) for name in zf.namelist()}
+    stripped = 0
+    for name, payload in entries.items():
+        if not name.endswith(".json"):
+            continue
+        data = json.loads(payload)
+        if name == "project.json":
+            data["schema_version"] = 7
+        for series in data.get("data_series", []) if isinstance(data, dict) else []:
+            if series.get("series_type") == "fit":
+                for key in _FIT_FILL_FIELDS:
+                    series["style"].pop(key)
+                stripped += 1
+        entries[name] = json.dumps(data).encode("utf-8")
+    assert stripped == 1
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, payload in entries.items():
+            zf.writestr(name, payload)
+
+    loaded = manager.load(str(path)).find_item(chart.id)
+
+    style = loaded.data_series[1].style
+    defaults = FitStyle()
+    for name in _FIT_FILL_FIELDS:
+        assert getattr(style, name) == getattr(defaults, name), name
+    assert style.fit_type == "quadratic"
+    assert style.band_color == "#ff0000"
