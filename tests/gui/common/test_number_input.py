@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from pandaplot.gui.components.common.number_input import DecimalInput, IntegerInput, NumberInput
 from pandaplot.models.state.config import Theme
+from tests.gui.app_style import restored_app_style
 from tests.gui.theme_testing import theme_manager_for
 
 
@@ -718,19 +719,14 @@ def test_disabled_input_disables_its_parts():
 
 @pytest.fixture
 def themed_app(qapp):
-    original_sheet = qapp.styleSheet()
-    original_palette = qapp.palette()
+    with restored_app_style(qapp) as style:
 
-    def apply(theme: Theme) -> dict:
-        manager = theme_manager_for(theme)
-        qapp.setStyleSheet(manager.build_stylesheet(manager._current))
-        return manager.get_design_tokens()
+        def apply(theme: Theme) -> dict:
+            manager = theme_manager_for(theme)
+            style.set_stylesheet(manager.build_stylesheet(manager._current))
+            return manager.get_design_tokens()
 
-    try:
         yield apply
-    finally:
-        qapp.setStyleSheet(original_sheet)
-        qapp.setPalette(original_palette)
 
 
 def _border_colour(widget: NumberInput) -> str:
