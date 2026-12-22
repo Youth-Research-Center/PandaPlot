@@ -81,10 +81,31 @@ All event data is a plain `dict`. Common keys:
 
 | Key | Present in |
 |-----|-----------|
-| `project_id` | ProjectEvents |
-| `item_id` | project.item_added / removed |
+| `item_id` | project.item_added / removed / renamed / moved |
 | `dataset_id` | DatasetEvents, DatasetOperationEvents |
 | `chart_id` | ChartEvents |
-| `column_name` | column add/delete/dtype events |
-| `row_indices` | row add/delete events |
-| `fit_type` | FitEvents |
+| `note_id` | note.content_changed |
+| `sketch_id` | sketch.changed |
+| `column_positions` | dataset.column_added / column_removed |
+| `row_positions` | dataset.row_added / row_removed |
+| `start_index`, `end_index` | dataset.data_changed |
+
+No payload carries a project id, because one project is open at a time (#210).
+
+### Item added and removed
+
+`project.item_added`, `project.item_removed`, `dataset.created`, `dataset.deleted` and `chart.created` share one payload,
+built with `for_item()` from the classes in `models/events/event_data.py`. Every one of these events also reaches
+`project.item_added` or `project.item_removed`.
+
+| Key | Meaning |
+|-----|---------|
+| `project` | The live `Project` |
+| `item_id`, `item_name` | The item's id and name |
+| `item_type` | Lower-cased class name, for example `dataset` or `imagegallery` |
+| `parent_id` | The collection holding the item (the root's id for a top-level item) |
+| `item` | Added only: the live item |
+| `item_data` | Removed only: the serialized snapshot sent by `DeleteItemCommand`, otherwise `None` |
+| `dataset_id`, `chart_id` | Same as `item_id`, on the dataset events and `chart.created` |
+
+A removal is described before the item is removed (removal clears its `parent_id`) and emitted after it.
