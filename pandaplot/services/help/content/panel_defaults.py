@@ -31,6 +31,12 @@ DESCRIPTIVE_SIGNIFICANT_DIGITS = SpinRange(default=6, minimum=1, maximum=12)
 SIGNIFICANCE_ALPHA = SpinRange(default=0.05, minimum=0.0001, maximum=0.5)
 EXPECTED_MEAN = SpinRange(default=0, minimum=-1e12, maximum=1e12)
 
+FORECAST_STEPS = SpinRange(default=10, minimum=1, maximum=1000)
+FORECAST_TEST_PERCENT = SpinRange(default=20, minimum=10, maximum=50)
+FORECAST_DEGREE = SpinRange(default=1, minimum=1, maximum=5)
+FORECAST_SEASON_LENGTH = SpinRange(default=0, minimum=0, maximum=500)
+FORECAST_LAGS = SpinRange(default=5, minimum=1, maximum=50)
+
 SAMPLING_RATE_DATASET = SpinRange(default=1000, minimum=0.001, maximum=1e9)
 SIGNAL_OVERLAP = SpinRange(default=0.5, minimum=0.0, maximum=0.99)
 PEAK_MINIMUM_DISTANCE = SpinRange(default=1, minimum=1, maximum=1_000_000)

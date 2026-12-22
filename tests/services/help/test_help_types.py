@@ -59,9 +59,9 @@ class TestCategoryOrder:
 
 
 class TestPanelTopicIds:
-    def test_eleven_unique_panel_ids(self):
-        assert len(PANEL_TOPIC_IDS) == 11
-        assert len(set(PANEL_TOPIC_IDS)) == 11
+    def test_twelve_unique_panel_ids(self):
+        assert len(PANEL_TOPIC_IDS) == 12
+        assert len(set(PANEL_TOPIC_IDS)) == 12
         assert all(topic_id.startswith("panel.") for topic_id in PANEL_TOPIC_IDS)
 
 

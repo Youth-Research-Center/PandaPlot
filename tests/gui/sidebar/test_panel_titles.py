@@ -20,6 +20,7 @@ PANEL_TITLES = [
     ("statistics.descriptive_panel", "DescriptiveStatsPanel", "Descriptive Statistics", "table"),
     ("statistics.statistics_panel", "StatisticsPanel", "Statistical Tests", "flask"),
     ("signal.signal_panel", "SignalPanel", "Signal Analysis", "waveform"),
+    ("prediction.prediction_panel", "PredictionPanel", "Prediction", "trend-up"),
     ("chart.chart_properties_panel", "ChartPropertiesPanel", "Chart Properties", "chart-line"),
     ("fit.fit_panel", "FitPanel", "Curve Fitting", "function"),
     ("chart_analysis.chart_analysis_panel", "ChartAnalysisPanel", "Chart Analysis", "calculator"),

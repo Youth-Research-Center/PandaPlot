@@ -19,6 +19,7 @@ class HelpCategory(Enum):
     PREPROCESSING = "Preprocessing"
     ANALYSIS = "Analysis operations"
     SIGNAL = "Signal analysis"
+    PREDICTION = "Prediction"
     FITTING = "Curve fitting"
     TRANSFORMS = "Transforms and formulas"
     MEASUREMENTS = "Measurement analysis"
@@ -81,6 +82,7 @@ PANEL_TOPIC_ANALYSIS = "panel.analysis"
 PANEL_TOPIC_DESCRIPTIVE = "panel.descriptive"
 PANEL_TOPIC_STATISTICS = "panel.statistics"
 PANEL_TOPIC_SIGNAL = "panel.signal"
+PANEL_TOPIC_PREDICTION = "panel.prediction"
 PANEL_TOPIC_FIT = "panel.fit"
 PANEL_TOPIC_CHART_ANALYSIS = "panel.chart_analysis"
 PANEL_TOPIC_CHART_SIGNAL = "panel.chart_signal"
@@ -94,6 +96,7 @@ PANEL_TOPIC_IDS: tuple[str, ...] = (
     PANEL_TOPIC_DESCRIPTIVE,
     PANEL_TOPIC_STATISTICS,
     PANEL_TOPIC_SIGNAL,
+    PANEL_TOPIC_PREDICTION,
     PANEL_TOPIC_FIT,
     PANEL_TOPIC_CHART_ANALYSIS,
     PANEL_TOPIC_CHART_SIGNAL,

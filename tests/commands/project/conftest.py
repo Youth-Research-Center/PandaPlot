@@ -106,6 +106,24 @@ class SyncTaskScheduler:
             token.cancel()
 
 
+class DeferredTaskScheduler:
+    """TaskScheduler replacement that holds each dispatched task until `flush()`,
+    then runs it through SyncTaskScheduler, so a test can change state while a
+    task is still "running" in the background."""
+
+    def __init__(self) -> None:
+        self.pending: list[dict[str, Any]] = []
+
+    def run_task(self, **kwargs: Any) -> CancellationToken:
+        self.pending.append(kwargs)
+        return kwargs.get("cancellation_token") or CancellationToken()
+
+    def flush(self) -> None:
+        pending, self.pending = self.pending, []
+        for kwargs in pending:
+            SyncTaskScheduler().run_task(**kwargs)
+
+
 @pytest.fixture
 def sync_task_scheduler():
     return SyncTaskScheduler()

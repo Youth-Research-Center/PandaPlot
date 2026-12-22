@@ -15,6 +15,7 @@ CONTENT_MODULES: tuple[str, ...] = (
     "pandaplot.services.help.content.preprocessing",
     "pandaplot.services.help.content.analysis",
     "pandaplot.services.help.content.signal",
+    "pandaplot.services.help.content.prediction",
     "pandaplot.services.help.content.fitting",
     "pandaplot.services.help.content.transforms",
     "pandaplot.services.help.content.measurements",
@@ -130,13 +131,16 @@ def _content_modules() -> tuple[ModuleType, ...]:
         fitting,
         measurements,
         panels,
+        prediction,
         preprocessing,
         signal,
         statistics,
         transforms,
     )
 
-    return (panels, charts, chart_types, statistics, descriptive, preprocessing, analysis, signal, fitting, transforms, measurements)
+    return (
+        panels, charts, chart_types, statistics, descriptive, preprocessing, analysis, signal, prediction, fitting, transforms, measurements,
+    )
 
 
 def build_help_catalog() -> HelpCatalog:

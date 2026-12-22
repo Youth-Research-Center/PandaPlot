@@ -11,6 +11,7 @@ from pandaplot.gui.components.sidebar.chart_signal.chart_signal_analysis_panel i
 from pandaplot.gui.components.sidebar.chart_transform.chart_transform_panel import ChartTransformPanel
 from pandaplot.gui.components.sidebar.fit.fit_panel import FitPanel
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
+from pandaplot.gui.components.sidebar.prediction.prediction_panel import PredictionPanel
 from pandaplot.gui.components.sidebar.preprocessing.preprocessing_panel import PreprocessingPanel
 from pandaplot.gui.components.sidebar.signal.signal_panel import SignalPanel
 from pandaplot.gui.components.sidebar.statistics.descriptive_panel import DescriptiveStatsPanel
@@ -25,6 +26,7 @@ from pandaplot.services.help.help_types import (
     PANEL_TOPIC_CHART_TRANSFORM,
     PANEL_TOPIC_DESCRIPTIVE,
     PANEL_TOPIC_FIT,
+    PANEL_TOPIC_PREDICTION,
     PANEL_TOPIC_PREPROCESSING,
     PANEL_TOPIC_SIGNAL,
     PANEL_TOPIC_STATISTICS,
@@ -143,6 +145,7 @@ def test_apply_title_theme_styles_title_row_and_button(app_context, help_topic):
         (DescriptiveStatsPanel, PANEL_TOPIC_DESCRIPTIVE),
         (StatisticsPanel, PANEL_TOPIC_STATISTICS),
         (SignalPanel, PANEL_TOPIC_SIGNAL),
+        (PredictionPanel, PANEL_TOPIC_PREDICTION),
         (FitPanel, PANEL_TOPIC_FIT),
         (ChartAnalysisPanel, PANEL_TOPIC_CHART_ANALYSIS),
         (ChartSignalAnalysisPanel, PANEL_TOPIC_CHART_SIGNAL),

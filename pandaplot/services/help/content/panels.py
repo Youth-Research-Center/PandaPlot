@@ -5,6 +5,7 @@ follow the panel's on-screen labels and buttons; the related links point at the
 operation topics the panel offers.
 """
 
+from pandaplot.analysis.prediction_types import ForecastModel
 from pandaplot.analysis.preprocessing_types import PreprocessingMethod
 from pandaplot.analysis.signal.signal_types import SignalAnalysisType
 from pandaplot.analysis.stats_types import StatTestType
@@ -12,6 +13,10 @@ from pandaplot.models.chart.chart_type_spec import CHART_TYPE_SPECS
 from pandaplot.services.help.content.panel_defaults import (
     DESCRIPTIVE_SIGNIFICANT_DIGITS,
     FIT_POINTS,
+    FORECAST_DEGREE,
+    FORECAST_LAGS,
+    FORECAST_STEPS,
+    FORECAST_TEST_PERCENT,
     SAMPLING_RATE_DATASET,
     SIGNIFICANCE_ALPHA,
 )
@@ -32,6 +37,7 @@ from pandaplot.services.help.help_types import (
     PANEL_TOPIC_CHART_TRANSFORM,
     PANEL_TOPIC_DESCRIPTIVE,
     PANEL_TOPIC_FIT,
+    PANEL_TOPIC_PREDICTION,
     PANEL_TOPIC_PREPROCESSING,
     PANEL_TOPIC_SIGNAL,
     PANEL_TOPIC_STATISTICS,
@@ -50,6 +56,7 @@ _ANALYSIS_RELATED: tuple[str, ...] = (
 _STATS_RELATED: tuple[str, ...] = tuple(f"stats.{test_type.value}" for test_type in StatTestType)
 _PREPROCESSING_RELATED: tuple[str, ...] = tuple(f"preprocessing.{method.value}" for method in PreprocessingMethod)
 _SIGNAL_RELATED: tuple[str, ...] = tuple(f"signal.{analysis_type.value}" for analysis_type in SignalAnalysisType)
+_PREDICTION_RELATED: tuple[str, ...] = ("prediction.overview", *(f"prediction.{model.value}" for model in ForecastModel))
 _NO_FIT_CHART_TYPES: str = ", ".join(spec.display_name for spec in CHART_TYPE_SPECS.values() if not spec.allows_fit)
 
 
@@ -207,6 +214,42 @@ def topics() -> list[HelpTopic]:
             ),
             keywords=("signal", "fft", "frequency", "spectrum", "peaks", "psd", "autocorrelation"),
             related=(*_SIGNAL_RELATED, PANEL_TOPIC_CHART_SIGNAL),
+        ),
+        HelpTopic(
+            id=PANEL_TOPIC_PREDICTION,
+            title="Prediction panel",
+            category=HelpCategory.PANELS,
+            summary=(
+                "Forecast how a numeric column continues past the last X value, with machine-learning and statistical models, "
+                "after checking that there is enough data."
+            ),
+            steps=(
+                'Open a dataset tab and click the trend-up arrow icon in the sidebar (its tooltip reads "Prediction panel").',
+                ("Under Data, choose X (time): a date or numeric column that grows in steps, such as a date, a year or a time in "
+                "seconds. A date column is chosen first if there is one. Then choose the Forecast column. Only numeric and date "
+                "columns are listed."),
+                ("Under Model, keep Compare all models (recommended) or choose one model. A short description appears below "
+                "the list."),
+                (f"Under Settings, set Steps ahead ({int(FORECAST_STEPS.default)} by default) and Check on last, the share of the "
+                f"points kept aside to check the models ({int(FORECAST_TEST_PERCENT.default)}% by default). Depending on the model "
+                f"there are also Trend degree ({int(FORECAST_DEGREE.default)} by default, a straight line), Season length (None "
+                f"by default) and Lags ({int(FORECAST_LAGS.default)} by default)."),
+                ("Read the Data Check. It says how many points can be used, whether the X values are evenly spaced, and for each "
+                "model whether it is OK, has a Warning, or is Not available and why."),
+                ("Click Run. The models are compared in the background; the Results box then lists them from the smallest error "
+                "to the largest, names the model used and shows the first forecast steps."),
+                "Click Add to Project to save the forecast as a new dataset next to the source dataset.",
+            ),
+            explanation=(
+                "The new dataset has the X column, the measured values, and the forecast with the lower and upper bounds of its "
+                "prediction interval in three more columns. The measured rows come first and the forecast rows after them, so "
+                "you can plot the measured column and the forecast column against X on the same line chart.\n\n"
+                "Run is greyed out while no chosen model has enough data. If you change the data or a setting after a run, "
+                "click Run again before adding the forecast. Clear empties the Results box. Adding a forecast to the project "
+                "can be undone with Edit > Undo."
+            ),
+            keywords=("prediction", "forecast", "predict", "machine learning", "time series", "future", "extrapolate"),
+            related=_PREDICTION_RELATED,
         ),
         HelpTopic(
             id=PANEL_TOPIC_FIT,

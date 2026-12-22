@@ -20,7 +20,7 @@ from pandaplot.models.project.items import Chart, Dataset
 from tests.gui.panel_inventory import assert_matches_golden, panel_inventory
 
 GOLDENS = Path(__file__).parent / "panel_inventory"
-DATASET_TAB_PANELS = ("explorer", "search", "transform", "preprocessing", "analysis", "descriptive", "statistics", "signal")
+DATASET_TAB_PANELS = ("explorer", "search", "transform", "preprocessing", "analysis", "descriptive", "statistics", "signal", "prediction")
 CHART_TAB_PANELS = ("chart_properties", "fit", "chart_analysis", "chart_signal", "chart_transform")
 CHART_PROPERTIES_TABS = ("chart", "data", "style", "axes", "legend")
 
