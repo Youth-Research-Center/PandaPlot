@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QVBoxLayout, QWidget
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.value_combo_box import ValueComboBox
 from pandaplot.models.state.config import Theme
+from tests.gui.app_style import restored_app_style
 from tests.gui.theme_testing import theme_manager_for
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[3] / "pandaplot"
@@ -30,19 +31,14 @@ def qapp():
 @pytest.fixture
 def themed_app(qapp):
     """Apply the real app-wide stylesheet for a theme, restoring it afterwards."""
-    original_sheet = qapp.styleSheet()
-    original_palette = qapp.palette()
+    with restored_app_style(qapp) as style:
 
-    def apply(theme: Theme) -> dict:
-        manager = theme_manager_for(theme)
-        qapp.setStyleSheet(manager.build_stylesheet(manager._current))
-        return manager.get_design_tokens()
+        def apply(theme: Theme) -> dict:
+            manager = theme_manager_for(theme)
+            style.set_stylesheet(manager.build_stylesheet(manager._current))
+            return manager.get_design_tokens()
 
-    try:
         yield apply
-    finally:
-        qapp.setStyleSheet(original_sheet)
-        qapp.setPalette(original_palette)
 
 
 def _production_sources() -> list[Path]:

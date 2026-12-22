@@ -54,6 +54,13 @@ config, log, or session files. Do not add per-test `monkeypatch.setenv("HOME", .
 workarounds, and never run code that saves config outside pytest without redirecting
 the home directory first.
 
+GUI tests are isolated from each other (design: `docs/design/gui-test-isolation.md`). After every test an autouse
+fixture (`tests/widget_sweep.py`) deletes the new top-level widgets that have no parent; it only cleans up and does not
+excuse a leak in production code. A widget shared between tests needs a module-scoped (or wider) fixture requested by
+the test, or the sweep deletes it. Change the application's stylesheet, palette or font (including by applying a theme
+to the real `QApplication`) only inside `restored_app_style()` from `tests/gui/app_style.py`;
+`tests/gui/test_app_style_usage.py` rejects direct setter calls.
+
 `tests/e2e/` exercises complete workflows through a real `PandaMainWindow`,
 application services, menu clicks, dialogs, and background imports. Keep these
 separate from isolated widget/controller tests in `tests/gui/`. Replace only

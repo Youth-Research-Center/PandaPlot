@@ -18,6 +18,7 @@ from pandaplot.models.project import Project
 from pandaplot.models.project.items import Dataset, Folder
 from pandaplot.models.state.config import Theme
 from pandaplot.services.theme import ThemeManager
+from tests.gui.app_style import restored_app_style
 from tests.gui.icon_testing import assert_tinted, strongest_pixel
 from tests.gui.theme_testing import theme_manager_for
 
@@ -394,25 +395,22 @@ def test_the_root_row_follows_a_live_interface_font_change(panel, qtbot):
     app_context.get_app_state().load_project(_project_with_a_folder())
     app = QApplication.instance()
     # Applying a theme restyles the whole application; restore it so later tests on this worker are unaffected.
-    original_palette, original_font, original_stylesheet = app.palette(), app.font(), app.styleSheet()
-    manager = app_context.get_manager(ThemeManager)
-    manager.set_qt_app(app)
-    manager.apply_current()
-    config = manager._provider.config
-    root = panel.tree.topLevelItem(0)
-    original_size = config.appearance.interface_font_size
+    with restored_app_style(app):
+        manager = app_context.get_manager(ThemeManager)
+        manager.set_qt_app(app)
+        manager.apply_current()
+        config = manager._provider.config
+        root = panel.tree.topLevelItem(0)
+        original_size = config.appearance.interface_font_size
 
-    def heights() -> tuple[int, int]:
-        return panel.tree.visualItemRect(root).height(), panel.tree.visualItemRect(root.child(0)).height()
+        def heights() -> tuple[int, int]:
+            return panel.tree.visualItemRect(root).height(), panel.tree.visualItemRect(root.child(0)).height()
 
-    try:
-        for size in (36, 9):
-            config.appearance.interface_font_size = size
-            manager.apply_from_config(config)
-            # The font change reaches the tree through posted events; wait for the layout to settle.
-            qtbot.waitUntil(lambda: abs(heights()[0] - heights()[1]) <= 2, timeout=3000)
-    finally:
-        config.appearance.interface_font_size = original_size
-        app.setStyleSheet(original_stylesheet)
-        app.setPalette(original_palette)
-        app.setFont(original_font)
+        try:
+            for size in (36, 9):
+                config.appearance.interface_font_size = size
+                manager.apply_from_config(config)
+                # The font change reaches the tree through posted events; wait for the layout to settle.
+                qtbot.waitUntil(lambda: abs(heights()[0] - heights()[1]) <= 2, timeout=3000)
+        finally:
+            config.appearance.interface_font_size = original_size
