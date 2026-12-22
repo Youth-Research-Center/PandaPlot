@@ -19,6 +19,8 @@ Version 6: sketch items, which an older build cannot load at all.
 Version 7: example settings and the project cover image (#608, #598).
 Version 8: area-fill fields on fit styles (#431). An older build rebuilds a
 fit's FitStyle from every saved key and would fail on the unknown fill_* keys.
+Version 9: dataset `column_cells` (#643), which an older build would ignore and
+drop on its next save.
 """
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9

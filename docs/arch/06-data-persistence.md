@@ -6,14 +6,55 @@ Projects are stored as `.pplot` files, which are standard ZIP archives:
 
 ```
 project.pplot  (ZIP)
-├── project.json              # Project hierarchy and item metadata
-├── chart_{id}.json           # One file per Chart item
-├── dataset_{id}.parquet      # One file per Dataset (columnar, compressed)
-├── note_{id}.json            # One file per Note item
-└── folder_{id}.json          # One file per Folder item
+├── project.json                # Project settings, item tree and item index
+├── cover.png                   # Optional project cover image
+└── items/
+    ├── {id}.dataset.csv        # A dataset's values
+    ├── {id}.dataset.json       # A dataset's metadata and column types
+    ├── {id}.chart.json
+    ├── {id}.note.md            # A note's text
+    ├── {id}.note.json
+    ├── {id}.folder.json
+    ├── {id}.imagegallery.json
+    ├── {id}.image.json         # Plus {id}.image.{ext} for an image stored in the project
+    └── {id}.sketch.json
 ```
 
-Datasets are stored as Parquet (via PyArrow) because it preserves dtypes and is compact for numeric data. The format falls back to HDF5 for datasets that cannot be represented in Parquet.
+A save writes a temporary file next to the project and renames it over the old one only when it is complete.
+
+## Datasets
+
+A dataset is a CSV file plus a JSON file. CSV has no type system, so the JSON records what the text cannot say:
+
+| Key | Content |
+|-----|---------|
+| `column_dtypes` | Column label (as pandas reads it from the CSV header) to dtype name |
+| `column_categoricals` | Column label to the categories, their type and `ordered`, for category columns |
+| `column_cells` | Column **position** to the column's cells, for columns whose CSV text is ambiguous |
+| `column_ids`, `column_roles`, `column_measurement_groups`, `formula_columns` | Column identity, roles and formulas |
+
+`column_cells` is written for `object` columns, for text or category columns containing an empty string or a NUL character, and for
+timedelta and timedelta-category columns. Cells are JSON strings, numbers and booleans, with `null` for a missing value. Timedelta cells
+are integer counts of the column's unit, because pandas misreads some timedelta text. Every other column is stored in the CSV only:
+
+```json
+"column_cells": {"2": [1, "a", 2.5, null, ""]}
+```
+
+Category values are stored exactly for text, numbers, booleans, datetimes, dates, timedeltas and intervals of numbers, datetimes or
+timedeltas. Other categories (`Decimal`, tuples, periods, mixed types that include one of these) are stored as their text, so they load
+as text categories in the same order; if two of them have the same text, the column loads as plain text. Both cases log a warning.
+A column whose type cannot be recorded at all is still saved, as CSV text: it never fails the save.
+
+A column of `object` values that JSON cannot hold exactly (dates, decimals, tuples) has no cells and loads from its CSV text.
+
+On load, only an empty CSV field is a missing value (`NA`, `nan` and `None` are text), and floats are parsed exactly. When saved
+information is missing, damaged or does not fit the CSV, the column keeps the CSV text and a warning is logged.
+
+Files older than schema version 9 have no `column_cells` and need no migration. Their `object` columns (and the columns of files
+without `column_dtypes`) get an inferred type only where that type would be written back as the same text.
+
+Column labels are not preserved exactly: they load as strings, and pandas renames blank and duplicate labels.
 
 ## Storage Layer Classes (`storage/`)
 
@@ -48,8 +89,8 @@ Selects the correct per-type manager based on `item.item_type`:
 ### Per-Type Managers
 
 **DatasetDataManager**
-- `save(zip_file, dataset)` → writes `dataset_{id}.parquet` into ZIP
-- `load(zip_file, item_meta)` → reads Parquet → constructs `Dataset` with DataFrame
+- `save(item, zip_file, path_in_zip)` → writes `{path_in_zip}.csv` and `{path_in_zip}.json` (see [Datasets](#datasets))
+- `load(item_class, zip_file, path_in_zip, schema_version)` → reads both → constructs `Dataset` with its DataFrame
 
 **ChartDataManager**
 - `save(zip_file, chart)` → serializes chart JSON (type, config, series refs, fit data)
@@ -67,34 +108,32 @@ Selects the correct per-type manager based on `item.item_type`:
 
 ```json
 {
-  "id": "uuid",
   "name": "My Project",
-  "created_at": "2025-01-01T00:00:00",
-  "updated_at": "2025-01-01T12:00:00",
-  "items": [
-    {
-      "id": "uuid",
-      "item_type": "dataset",
-      "name": "measurements.csv",
-      "parent_id": null
-    },
-    {
-      "id": "uuid",
-      "item_type": "chart",
-      "name": "Velocity vs Time",
-      "parent_id": null
-    },
-    {
-      "id": "uuid",
-      "item_type": "folder",
-      "name": "Raw Data",
-      "parent_id": null
-    }
-  ]
+  "description": "",
+  "example": { },
+  "root": {
+    "id": "root-uuid",
+    "name": "My Project Root",
+    "parent_id": null,
+    "items": [
+      {"id": "uuid", "name": "Raw Data", "parent_id": "root-uuid", "items": [
+        {"id": "uuid", "name": "measurements", "parent_id": "folder-uuid"}
+      ]}
+    ]
+  },
+  "metadata": {},
+  "version": "1.0",
+  "schema_version": 9,
+  "path": "/path/to/project.pplot",
+  "item_files": {
+    "uuid": {"type": "dataset", "path": "items/uuid.dataset"}
+  },
+  "cover_image": "cover.png"
 }
 ```
 
-`parent_id: null` means the item is a direct child of the root collection. A non-null `parent_id` places the item inside a Folder.
+`root` holds the hierarchy (each node also repeats the item's own fields); `item_files` gives each item's type and where it is
+stored. `schema_version` is checked on load: an older file is migrated, and a newer one is rejected.
 
 ## Application Configuration
 
