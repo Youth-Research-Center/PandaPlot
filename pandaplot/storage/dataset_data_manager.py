@@ -1,3 +1,4 @@
+import datetime
 import json
 import logging
 from collections.abc import Hashable
@@ -37,21 +38,77 @@ def _serialize_categorical_dtype(dtype: pd.CategoricalDtype) -> dict[str, Any]:
     mean re-parsing interval strings and would still lose `ordered=True`.
     """
     categories = dtype.categories
+    ordered = bool(dtype.ordered)
     if isinstance(categories, pd.IntervalIndex):
+        subtype = categories.dtype.subtype
+        if subtype.kind == "m":
+            left, right = _timedelta_ints(categories.left), _timedelta_ints(categories.right)
+        else:
+            left = [_json_safe_scalar(v) for v in categories.left]
+            right = [_json_safe_scalar(v) for v in categories.right]
         return {
             "kind": "interval",
-            "ordered": bool(dtype.ordered),
+            "ordered": ordered,
             "closed": categories.closed,
-            "subtype": str(categories.dtype.subtype),
-            "left": [_json_safe_scalar(v) for v in categories.left],
-            "right": [_json_safe_scalar(v) for v in categories.right],
+            "subtype": str(subtype),
+            "left": left,
+            "right": right,
         }
-    return {
-        "kind": "value",
-        "ordered": bool(dtype.ordered),
-        "subtype": str(categories.dtype),
-        "categories": [_json_safe_scalar(v) for v in categories],
-    }
+    subtype_name = str(categories.dtype)
+    if isinstance(categories, pd.TimedeltaIndex):
+        values: list[Any] = _timedelta_ints(categories)
+    elif isinstance(categories, pd.DatetimeIndex):
+        values = [_json_safe_scalar(v) for v in categories]
+    elif categories.dtype == object and all(type(v) is datetime.date for v in categories):
+        subtype_name = "date"
+        values = [v.isoformat() for v in categories]
+    else:
+        try:
+            values = [_json_cell(v) for v in categories]
+        except TypeError:
+            # No exact JSON form (Decimal, tuple, period, mixed types, ...): keep their text and order.
+            subtype_name = "str"
+            values = [str(v) for v in categories]
+    return {"kind": "value", "ordered": ordered, "subtype": subtype_name, "categories": values}
+
+
+def _timedelta_ints(values: pd.Series | pd.Index) -> list[int | None]:
+    """Return timedeltas as integer counts of their own unit, with missing values as None.
+
+    Their CSV text is not used: pandas misreads some of it (nanosecond values, spans beyond 292 years).
+    """
+    array = values.to_numpy()
+    return [None if missing else number for number, missing in zip(array.astype("int64").tolist(), np.isnat(array).tolist(), strict=True)]
+
+
+def _to_csv(data: pd.DataFrame) -> str:
+    """Return ``data`` as CSV text, also when pandas cannot format one of its timedeltas.
+
+    ``to_csv`` raises for some spans of millions of years, which would fail the whole save. Those columns are written
+    as integer counts of their unit; load() takes timedeltas from ``column_cells``, not from this text.
+    """
+    try:
+        return data.to_csv(index=False)
+    except pd.errors.OutOfBoundsTimedelta:
+        data = data.copy()
+        for position, dtype in enumerate(data.dtypes):
+            if isinstance(dtype, np.dtype) and dtype.kind == "m":
+                counts = _timedelta_ints(data.iloc[:, position])
+                data.isetitem(position, pd.Series(counts, index=data.index, dtype=object))
+        return data.to_csv(index=False)
+
+
+def _timedelta_array(cells: pd.Series, dtype: Any) -> np.ndarray:
+    """Turn cells written by ``_timedelta_ints`` back into timedeltas of ``dtype``.
+
+    Raises:
+        ValueError: If a cell is neither missing nor an integer.
+    """
+    missing = cells.isna().tolist()
+    if not all(gone or type(value) is int for value, gone in zip(cells, missing, strict=True)):
+        raise ValueError("not every cell is a whole number of time units")
+    nat = np.iinfo("int64").min
+    return np.array([nat if gone else value for value, gone in zip(cells, missing, strict=True)], dtype="int64").astype(dtype)
 
 
 def _json_cell(value: Any) -> str | int | float | bool | None:
@@ -76,7 +133,7 @@ def _csv_loses_text(value: object) -> bool:
     return isinstance(value, str) and (value == "" or "\x00" in value)
 
 
-def _column_cells(column: pd.Series) -> list[str | int | float | bool | None] | None:
+def _column_cells(column: pd.Series) -> list[Any] | None:
     """Return the cells of a column its CSV text cannot represent, or None when the CSV is enough.
 
     Raises:
@@ -84,8 +141,18 @@ def _column_cells(column: pd.Series) -> list[str | int | float | bool | None] | 
     """
     dtype = column.dtype
     if isinstance(dtype, pd.CategoricalDtype):
-        ambiguous = any(_csv_loses_text(category) for category in dtype.categories)
-    elif isinstance(dtype, pd.StringDtype):
+        if isinstance(dtype.categories, pd.TimedeltaIndex):
+            return _timedelta_ints(column.astype(dtype.categories.dtype))
+        if not any(_csv_loses_text(category) for category in dtype.categories):
+            return None
+        try:
+            return [_json_cell(value) for value in column]
+        except TypeError:
+            # The categories are saved as text then, so the cells are too.
+            return [None if pd.api.types.is_scalar(value) and pd.isna(value) else str(value) for value in column]
+    if isinstance(dtype, np.dtype) and dtype.kind == "m":
+        return _timedelta_ints(column)
+    if isinstance(dtype, pd.StringDtype):
         ambiguous = bool(column.eq("").any() or column.str.contains("\x00", regex=False).any())
     else:
         ambiguous = dtype == object
@@ -138,6 +205,10 @@ def _check_cast_keeps_values(column: pd.Series, dtype: Any) -> None:
 
 
 def _restore_scalar_index(values: list[Any], subtype: str) -> pd.Index:
+    if subtype == "date":
+        return pd.Index([datetime.date.fromisoformat(value) for value in values], dtype=object)
+    if subtype.startswith("timedelta64"):
+        return pd.Index(np.array(values, dtype="int64").astype(subtype))
     if subtype.startswith("datetime64"):
         dtype = pd.api.types.pandas_dtype(subtype)
         parsed = pd.to_datetime(pd.Index(values), utc=True, format="ISO8601")
@@ -165,11 +236,11 @@ class DatasetDataManager(ItemDataManager[Dataset]):
             # Save DataFrame as CSV if data exists
             column_dtypes: dict[str, str] = {}
             column_categoricals: dict[str, dict[str, Any]] = {}
-            column_cells: dict[str, list[str | int | float | bool | None]] = {}
+            column_cells: dict[str, list[Any]] = {}
             if item.data is not None:
                 csv_path = f"{path_in_zip}.csv"
                 self.logger.debug("Saving dataset data to CSV: %s (shape: %s)", csv_path, item.data.shape)
-                csv_data = item.data.to_csv(index=False)
+                csv_data = _to_csv(item.data)
                 zip_file.writestr(csv_path, csv_data)
                 # CSV has no type system, so plain re-import (pd.read_csv)
                 # loses any dtype pandas can't round-trip through text --
@@ -186,17 +257,23 @@ class DatasetDataManager(ItemDataManager[Dataset]):
                 for position, label in enumerate(labels):
                     column = item.data.iloc[:, position]
                     column_dtypes[str(label)] = str(column.dtype)
-                    if isinstance(column.dtype, pd.CategoricalDtype):
-                        column_categoricals[str(label)] = _serialize_categorical_dtype(column.dtype)
-                    # Where the CSV text is ambiguous (mixed types, empty
-                    # strings), the cells themselves are stored too. See #643.
+                    # Whatever one column holds, the CSV above has its values:
+                    # failing to record its types must not fail the save.
                     try:
+                        if isinstance(column.dtype, pd.CategoricalDtype):
+                            info = _serialize_categorical_dtype(column.dtype)
+                            column_categoricals[str(label)] = info
+                            if info.get("subtype") == "str" and not isinstance(column.dtype.categories.dtype, pd.StringDtype):
+                                self.logger.warning(
+                                    "Categories of column '%s' in dataset '%s' are saved as text", label, item.name,
+                                )
+                        # Where the CSV text is ambiguous (mixed types, empty
+                        # strings), the cells themselves are stored too. See #643.
                         cells = _column_cells(column)
-                    except TypeError as error:
-                        self.logger.warning("Column '%s' of dataset '%s' is saved as text only: %s", label, item.name, error)
-                        continue
-                    if cells is not None:
-                        column_cells[str(position)] = cells
+                        if cells is not None:
+                            column_cells[str(position)] = cells
+                    except Exception as error:
+                        self.logger.warning("Column '%s' of dataset '%s' is saved as text only: %s", label, item.name, error, exc_info=True)
             else:
                 self.logger.debug("Dataset '%s' has no data to save", item.name)
 
@@ -430,6 +507,8 @@ class DatasetDataManager(ItemDataManager[Dataset]):
             # Without categorical metadata (a file saved before it was tracked), categorize the values as read.
             return self._restore_categorical_column(column, categorical) if categorical else column.astype("category")
         dtype = pd.api.types.pandas_dtype(dtype_str)
+        if dtype_str.startswith("timedelta64") and column.dtype == object:
+            return pd.Series(_timedelta_array(column, dtype), index=column.index)
         if dtype_str.startswith("datetime64"):
             # ISO8601 rather than a format inferred from the first cell: to_csv can vary it from chunk to chunk.
             if isinstance(dtype, pd.DatetimeTZDtype):
@@ -463,7 +542,12 @@ class DatasetDataManager(ItemDataManager[Dataset]):
             categories = _restore_scalar_index(info.get("categories", []), subtype)
 
         present = series.notna().to_numpy()
-        if isinstance(categories, pd.DatetimeIndex):
+        if isinstance(categories, pd.TimedeltaIndex):
+            values = series[present]
+            durations = (_timedelta_array(values, categories.dtype) if values.dtype == object
+                         else pd.to_timedelta(values))
+            found = categories.get_indexer(pd.TimedeltaIndex(durations).as_unit(categories.unit))
+        elif isinstance(categories, pd.DatetimeIndex):
             keys = categories.tz_localize("UTC") if categories.tz is None else categories.tz_convert("UTC")
             cells = pd.DatetimeIndex(pd.to_datetime(series[present], utc=True, format="ISO8601"))
             found = keys.get_indexer(cells.as_unit(keys.unit))

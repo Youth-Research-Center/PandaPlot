@@ -33,12 +33,18 @@ A dataset is a CSV file plus a JSON file. CSV has no type system, so the JSON re
 | `column_cells` | Column **position** to the column's cells, for columns whose CSV text is ambiguous |
 | `column_ids`, `column_roles`, `column_measurement_groups`, `formula_columns` | Column identity, roles and formulas |
 
-`column_cells` is written for `object` columns, and for text or category columns containing an empty string or a NUL character.
-Cells are JSON strings, numbers and booleans, with `null` for a missing value. Every other column is stored in the CSV only:
+`column_cells` is written for `object` columns, for text or category columns containing an empty string or a NUL character, and for
+timedelta and timedelta-category columns. Cells are JSON strings, numbers and booleans, with `null` for a missing value. Timedelta cells
+are integer counts of the column's unit, because pandas misreads some timedelta text. Every other column is stored in the CSV only:
 
 ```json
 "column_cells": {"2": [1, "a", 2.5, null, ""]}
 ```
+
+Category values are stored exactly for text, numbers, booleans, datetimes, dates, timedeltas and intervals of numbers, datetimes or
+timedeltas. Other categories (`Decimal`, tuples, periods, mixed types that include one of these) are stored as their text, so they load
+as text categories in the same order; if two of them have the same text, the column loads as plain text. Both cases log a warning.
+A column whose type cannot be recorded at all is still saved, as CSV text: it never fails the save.
 
 A column of `object` values that JSON cannot hold exactly (dates, decimals, tuples) has no cells and loads from its CSV text.
 

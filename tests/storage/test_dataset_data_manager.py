@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import logging
 import zipfile
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
@@ -478,3 +479,125 @@ def test_saved_column_cells_hold_only_ambiguous_columns(tmp_path):
         metadata = json.loads(zf.read("items/ds.dataset.json"))
 
     assert metadata["column_cells"] == {"2": ["", "b"], "3": [1, "b"]}
+
+
+# -- Category and timedelta values that JSON cannot hold (#782) ----------------
+
+
+def _category_column(categories: list, *, ordered: bool) -> pd.DataFrame:
+    """A column holding every category and a missing value, in an order that is not the category order."""
+    cells = [categories[-1], None, *categories]
+    return pd.DataFrame({
+        "n": range(len(cells)),
+        "c": pd.Categorical(cells, categories=categories, ordered=ordered),
+    })
+
+
+def _timedeltas(values: list[int], unit: str) -> pd.TimedeltaIndex:
+    return pd.TimedeltaIndex(np.array(values, dtype="int64").astype(f"timedelta64[{unit}]"))
+
+
+EXACT_CATEGORIES = {
+    "dates": [dt.date(2020, 5, 1), dt.date(999, 1, 1), dt.date(2021, 1, 2)],
+    "timedelta_s": list(_timedeltas([86_400, -1, 10**12], "s")),
+    "timedelta_ms": list(_timedeltas([1, -86_400_001, 10**13], "ms")),
+    "timedelta_us": list(_timedeltas([1, -1, 90_000_000_000], "us")),
+    "timedelta_ns": list(_timedeltas([1, -84_546_242_116_020_990, 17_581_277_973_295_000, 655_012_000], "ns")),
+    "timedelta_whole_days": list(_timedeltas([86_400, 172_800], "s")),
+    "timedelta_intervals": list(pd.cut(pd.to_timedelta(["1D", "2D 1s", "5D", "-1D"]), 3).categories),
+    "timedelta_ns_intervals": list(pd.IntervalIndex.from_breaks(_timedeltas([-1001, 1, 655_012_000, 10**15 + 1], "ns"))),
+}
+
+
+@pytest.mark.parametrize("ordered", [False, True], ids=["unordered", "ordered"])
+@pytest.mark.parametrize("categories", EXACT_CATEGORIES.values(), ids=EXACT_CATEGORIES.keys())
+def test_categories_json_cannot_hold_round_trip_exactly(categories, ordered, tmp_path):
+    data = _category_column(categories, ordered=ordered)
+
+    _assert_same(_project_round_trip(data.copy(), tmp_path), data)
+
+
+TEXT_CATEGORIES = {
+    "decimal": [Decimal("1.50"), Decimal(-2)],
+    "tuple": [(1, 2), (3, 4)],
+    "mixed": [dt.date(2020, 1, 1), "x", 1, Decimal("2.5")],
+    "date_and_empty_text": [dt.date(2020, 1, 1), ""],
+    "datetime_among_text": [dt.datetime(2020, 1, 1), "x"],  # noqa: DTZ001 -- a naive cell value
+    "period": list(pd.period_range("2020-01", periods=2, freq="M")),
+    "bytes": [b"ab", b""],
+}
+
+
+@pytest.mark.parametrize("ordered", [False, True], ids=["unordered", "ordered"])
+@pytest.mark.parametrize("categories", TEXT_CATEGORIES.values(), ids=TEXT_CATEGORIES.keys())
+def test_other_categories_become_text_categories_in_the_same_order(categories, ordered, tmp_path, caplog):
+    data = _category_column(categories, ordered=ordered)
+
+    with caplog.at_level(logging.WARNING):
+        loaded = _project_round_trip(data.copy(), tmp_path)
+
+    texts = [str(category) for category in categories]
+    _assert_same(loaded, _category_column(texts, ordered=ordered))
+    assert "as text" in caplog.text
+
+
+def test_categories_with_the_same_text_load_as_a_text_column(tmp_path, caplog):
+    data = _category_column([Decimal(1), "1"], ordered=True)
+
+    with caplog.at_level(logging.WARNING):
+        loaded = _project_round_trip(data, tmp_path)
+
+    _assert_same(loaded, pd.DataFrame({"n": range(4), "c": _strings("1", None, "1", "1")}))
+    assert "Could not restore dtype" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("values", "unit"),
+    [
+        ([1, -84_546_242_116_020_990, 17_581_277_973_295_000, None], "ns"),
+        ([2**63 - 1, -(2**63) + 1, None], "ns"),
+        ([10**16, -(10**16), 1], "us"),
+        ([10**14, -1, None], "s"),
+        ([9_223_372_800_000, None], "ms"),
+        ([None, None], "s"),
+    ],
+    ids=["six_digit_fraction_ns", "extreme_ns", "beyond_292_years_us", "large_s", "large_ms", "all_missing"],
+)
+def test_timedelta_columns_round_trip_exactly(values, unit, tmp_path):
+    iso_nat = np.iinfo("int64").min
+    data = pd.DataFrame({"d": pd.Series(_timedeltas([iso_nat if value is None else value for value in values], unit))})
+
+    _assert_same(_project_round_trip(data.copy(), tmp_path), data)
+
+
+@pytest.mark.parametrize("categorical", [False, True], ids=["plain", "category"])
+def test_timedelta_that_to_csv_cannot_format_does_not_stop_the_save(categorical, tmp_path):
+    column = pd.Series(_timedeltas([-66_413_598_259_380, 5], "s"))
+    data = pd.DataFrame({"d": column.astype("category") if categorical else column, "n": [1, 2]})
+
+    _assert_same(_project_round_trip(data.copy(), tmp_path), data)
+
+
+def test_column_whose_types_cannot_be_recorded_does_not_stop_the_save(tmp_path, caplog, monkeypatch):
+    def fail(_dtype):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("pandaplot.storage.dataset_data_manager._serialize_categorical_dtype", fail)
+    data = pd.DataFrame({"c": _categories(["a", "b"]), "n": [1, 2]})
+
+    with caplog.at_level(logging.WARNING):
+        loaded = _project_round_trip(data.copy(), tmp_path)
+
+    assert loaded["c"].tolist() == ["a", "b"]
+    assert loaded["n"].tolist() == [1, 2]
+    assert "boom" in caplog.text
+
+
+def test_older_timedelta_file_without_cells_loads_from_its_text(tmp_path):
+    path = _write_project(tmp_path / "old.pplot", "d\n1 days 00:00:02\n\n", {"d": "timedelta64[us]"})
+
+    loaded = _load_data(path)
+
+    assert loaded["d"].dtype == "timedelta64[us]"
+    assert loaded["d"].iloc[0] == pd.Timedelta("1 days 2s")
+    assert pd.isna(loaded["d"].iloc[1])

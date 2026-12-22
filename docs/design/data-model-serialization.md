@@ -103,11 +103,13 @@ the key, `{}` when no column needs it. Key `column_dtypes` and `column_categoric
 not by the original label: with duplicate (`a`, `a`; `1`, `"1"`) or blank labels the two differ, and one column's dtype replaced another's
 (text `"007"` beside a second integer column of the same label loaded as `7`).
 
-A column needs `column_cells` when either holds:
+A column needs `column_cells` when any of these holds:
 
 - its dtype is `object`;
 - it is a text column (`pd.StringDtype`) containing `""` or a NUL character, or a categorical column with such a category (the CSV parser
-  cuts a cell off at a NUL).
+  cuts a cell off at a NUL);
+- its dtype, or its categories' dtype, is timedelta (#782). The cells are integer counts of the unit: pandas misreads nanosecond values
+  and spans beyond 292 years from text. If `to_csv` cannot format such a span at all (`OutOfBoundsTimedelta`), the CSV holds the counts too.
 
 ```python
 def _json_cell(value: Any) -> str | int | float | bool | None:
@@ -166,6 +168,15 @@ acceptable; saving it is unchanged.
 - Build the result with `pd.Categorical.from_codes(...)`. If a non-missing cell matches no category, or two categories have the same text
   (`1` and `"1"`), raise, so the column keeps its CSV text instead of losing values.
 - `_restore_scalar_index` parses datetimes with `format="ISO8601"` and restores the saved unit and timezone (`utc=True`, then `tz_convert`, then `astype`).
+
+### Category values JSON cannot hold (#782)
+
+`date`, `Timedelta`, `Decimal`, tuple or `Period` categories made `json.dumps` fail, and with it the whole project save.
+
+- `date` categories are stored as ISO text with subtype `"date"`; timedelta categories and timedelta interval bounds as integer counts.
+- Other categories JSON cannot hold are stored as `str()` of each with subtype `"str"`, and a warning is logged. They load as text
+  categories with the same order and `ordered` flag. Two categories with the same text leave the column as plain text.
+- Recording one column's types is wrapped in `try`: a failure logs a warning and saves that column as CSV text only.
 
 ### Compatibility
 
