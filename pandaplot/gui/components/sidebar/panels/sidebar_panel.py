@@ -159,7 +159,13 @@ class SidebarPanel(PWidget):
     def _collect_item_widgets(
         item: QLayoutItem | None, seen: set[int], widgets: list[QWidget]
     ) -> None:
-        """Append widgets from `item` (recursing into nested layouts and composite containers)."""
+        """Append widgets from `item` (recursing into nested layouts and composite containers).
+
+        Args:
+            item: Layout item to read; `None` (an empty form cell) is ignored.
+            seen: `id()` of every widget collected so far, updated in place so none is added twice.
+            widgets: Collected widgets in visual order, extended in place.
+        """
         if item is None:
             return
         widget = item.widget()

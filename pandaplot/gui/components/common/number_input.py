@@ -129,8 +129,10 @@ class NumberInput(QFrame):
         self._edit.installEventFilter(self)
         self._edit.editingFinished.connect(self._commit_text)
         self._edit.textEdited.connect(self._on_text_edited)
+        # QWidget.setTabOrder() ignores a NoFocus widget. TabFocus only, so a click on a step button or the suffix does
+        # not move focus into the field. Set before the proxy, because setFocusPolicy() also changes the proxy's policy.
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setFocusProxy(self._edit)
-        self.setFocusPolicy(self._edit.focusPolicy())
 
         self._suffix_label = QLabel(self)
         self._suffix_label.setObjectName("numberInputSuffix")
