@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
@@ -45,7 +46,7 @@ class Env:
     context: Mock
     project: Project
     folder_id: str | None
-    tmp_path: object
+    tmp_path: Path
 
 
 @pytest.fixture(params=["folder", "root"])
@@ -71,10 +72,16 @@ def _source(env: Env) -> Dataset:
     return dataset
 
 
+def _column_id(dataset: Dataset, name: str) -> str:
+    column_id = dataset.column_id(name)
+    assert column_id is not None
+    return column_id
+
+
 def _chart(env: Env) -> Chart:
     source = _source(env)
     chart = Chart(id="chart", name="Chart")
-    chart.add_data_series(dataset_id=source.id, x_column_id=source.column_id("x"), y_column_id=source.column_id("y"),
+    chart.add_data_series(dataset_id=source.id, x_column_id=_column_id(source, "x"), y_column_id=_column_id(source, "y"),
                           x_column="x", y_column="y", label="y")
     env.project.add_item(chart, parent_id=env.folder_id)
     return chart
@@ -123,7 +130,7 @@ def _apply_fit(env: Env) -> Command:
 
 def _measurements(env: Env) -> Command:
     source = _source(env)
-    roles = {source.column_id("x"): ColumnRole.CONTROLLED, source.column_id("y"): ColumnRole.MEASURED}
+    roles = {_column_id(source, "x"): ColumnRole.CONTROLLED, _column_id(source, "y"): ColumnRole.MEASURED}
     return AnalyzeMeasurementsCommand(env.context, source.id, roles, folder_id=env.folder_id)
 
 
@@ -175,7 +182,7 @@ CREATIONS: dict[str, Callable[[Env], Command]] = {
 }
 
 
-def _snapshot(project: Project) -> dict[str, tuple[str, str, str]]:
+def _snapshot(project: Project) -> dict[str, tuple[str, str, str | None]]:
     return {item.id: (type(item).__name__.lower(), item.name, item.parent_id) for item in project.get_all_items()}
 
 

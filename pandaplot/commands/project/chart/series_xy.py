@@ -152,6 +152,7 @@ def add_result_dataset(app_state: AppState, folder_id: str | None, dataset: Data
     same name) back instead of minting a new one.
     """
     project = app_state.current_project
+    assert project is not None  # callers check before computing a result
     project.add_item(dataset, parent_id=folder_id)
     app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, dataset).to_dict())
 
@@ -162,6 +163,7 @@ def remove_result_dataset(app_state: AppState, dataset_id: str) -> None:
     the generic ProjectEvents.PROJECT_ITEM_REMOVED.
     """
     project = app_state.current_project
+    assert project is not None  # callers check before undoing
     dataset = project.find_item(dataset_id)
     if dataset is None:
         return

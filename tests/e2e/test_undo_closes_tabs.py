@@ -43,6 +43,7 @@ COMMANDS: dict[str, Callable[[AppContext], Command]] = {
 def _assert_undo_closes_new_tabs(app_window: PandaMainWindow, qtbot: QtBot, create: Callable[[], None]) -> None:
     context = app_window.app_context
     project = context.app_state.current_project
+    assert project is not None
     tabs = context.get_manager(TabContainer)
     before = {item.id for item in project.get_all_items()}
     create()
@@ -63,7 +64,9 @@ def test_undoing_a_creation_closes_its_tabs(app_window: PandaMainWindow, qtbot: 
     new_project(qtbot, app_window)
     context = app_window.app_context
     source = Dataset(id=SOURCE_ID, name="Source", data=pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "y": [2.0, 4.0, 5.0, 9.0]}))
-    context.app_state.current_project.add_item(source)
+    project = context.app_state.current_project
+    assert project is not None
+    project.add_item(source)
 
     def create() -> None:
         assert context.get_command_executor().execute_command(COMMANDS[name](context))
