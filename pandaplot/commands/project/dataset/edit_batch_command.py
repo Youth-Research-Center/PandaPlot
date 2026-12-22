@@ -1,6 +1,8 @@
 from collections import OrderedDict
 from typing import Any, override
 
+import pandas as pd
+
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.dataset.add_columns_command import AddColumnsCommand
@@ -27,6 +29,9 @@ class EditBatchCommand(Command):
         self.end_row = start_row + len(new_data) - 1
         self.end_column = start_column + len(new_data[0]) - 1 if new_data else start_column
         self.old_data = None  # Will store the original data for undo
+        # Whole columns as they were, by position, for the columns whose dtype the edit changed (clearing an int64 cell
+        # makes the column float64). Writing old_data back would leave them with the new dtype.
+        self._columns_before_dtype_change: dict[int, pd.Series] = {}
         self.executed_commands = []  # Track commands executed for expansion (for undo)
         self.project = None
         self.dataset = None
@@ -233,6 +238,9 @@ class EditBatchCommand(Command):
                 self.start_row:self.end_row + 1,
                 self.start_column:self.end_column + 1
             ].copy()
+            self._columns_before_dtype_change = {
+                column: self.dataset.data.iloc[:, column].copy() for column in range(self.start_column, self.end_column + 1)
+            }
 
             # Apply the batch edit
             for i, row_data in enumerate(self.new_data):
@@ -241,6 +249,11 @@ class EditBatchCommand(Command):
                     col_idx = self.start_column + j
                     self.dataset.data.iloc[row_idx, col_idx] = value
 
+            self._columns_before_dtype_change = {
+                column: before
+                for column, before in self._columns_before_dtype_change.items()
+                if self.dataset.data.dtypes.iloc[column] != before.dtype
+            }
             self.dataset.set_data(self.dataset.data)
 
             # Emit event for batch data change
@@ -268,13 +281,17 @@ class EditBatchCommand(Command):
         if self.old_data is None or self.dataset is None or self.dataset.data is None:
             return
         try:
-            self.dataset.data.iloc[
-                self.start_row:self.end_row + 1,
-                self.start_column:self.end_column + 1
-            ] = self.old_data
+            self._restore_cells(self.dataset.data, self.old_data)
         except Exception:
             self.logger.exception("Failed to restore cells after a failed batch edit")
         self.old_data = None
+        self._columns_before_dtype_change = {}
+
+    def _restore_cells(self, data: pd.DataFrame, old_data: pd.DataFrame) -> None:
+        """Write the original cells back, with the original dtype of every edited column."""
+        data.iloc[self.start_row:self.end_row + 1, self.start_column:self.end_column + 1] = old_data
+        for column, before in self._columns_before_dtype_change.items():
+            data.isetitem(column, before.copy())
 
     def _roll_back_expansion(self) -> None:
         """Remove the rows and columns a failed execute() had already added.
@@ -295,10 +312,7 @@ class EditBatchCommand(Command):
         if not rebind_live_dataset(self, "EditBatchCommand.undo"):
             return CommandResult.ABORTED
         if self.old_data is not None and self.dataset and self.dataset.data is not None:
-            self.dataset.data.iloc[
-                self.start_row:self.end_row + 1,
-                self.start_column:self.end_column + 1
-            ] = self.old_data
+            self._restore_cells(self.dataset.data, self.old_data)
 
             for command in reversed(self.executed_commands):
                 try:
@@ -382,6 +396,7 @@ class EditBatchCommand(Command):
         state once this command is dropped from the stacks for good (see
         Command.cleanup)."""
         self.old_data = None
+        self._columns_before_dtype_change = {}
         for command in self.executed_commands:
             try:
                 command.cleanup()

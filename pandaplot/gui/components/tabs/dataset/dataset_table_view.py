@@ -20,6 +20,7 @@ from pandaplot.gui.components.tabs.dataset.pandas_table_model import PandasTable
 from pandaplot.gui.components.tabs.dataset.pheader_view import PHeaderView
 from pandaplot.gui.components.tabs.dataset.row_context_menu import RowHeaderContextMenu
 from pandaplot.models.state.app_context import AppContext
+from pandaplot.utils.errors import UserFacingError
 from pandaplot.utils.pandas import convert_value
 
 
@@ -40,30 +41,30 @@ class DatasetTableView(QTableView):
         self.setModel(model)
         self.setItemDelegate(DateCellDelegate(self))
         self._model = model
-        
+
         # Set up custom horizontal header
         custom_header = PHeaderView(Qt.Orientation.Horizontal, self)
         custom_header.set_dataset(model._dataset)
         self.setHorizontalHeader(custom_header)
-        
+
         # Set up context menu for cells
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.openMenu)
-        
+
         # Configure headers to allow selection
         self.horizontalHeader().setSectionsClickable(True)
         self.verticalHeader().setSectionsClickable(True)
-        
+
         # Enable single and multiple selection modes for headers
         self.horizontalHeader().setSelectionMode(QHeaderView.SelectionMode.ExtendedSelection)
         self.verticalHeader().setSelectionMode(QHeaderView.SelectionMode.ExtendedSelection)
-        
+
         # Set up context menus for headers
         self.horizontalHeader().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.verticalHeader().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.horizontalHeader().customContextMenuRequested.connect(self._on_column_header_context_menu)
         self.verticalHeader().customContextMenuRequested.connect(self._on_row_header_context_menu)
-        
+
         # Configure horizontal header for two-line display
         self.horizontalHeader().setMinimumHeight(50)  # Ensure enough height for two lines
         self.horizontalHeader().setDefaultSectionSize(120)  # Make columns wider to accommodate text
@@ -107,7 +108,7 @@ class DatasetTableView(QTableView):
             self.pasteSelection()
         else:
             super().keyPressEvent(event)
-    
+
     def copySelection(self):
         selection = self.selectionModel().selectedIndexes()
         if not selection:
@@ -153,13 +154,23 @@ class DatasetTableView(QTableView):
             cols += [""] * (width - len(cols))
             new_row = []
             for j, value in enumerate(cols):
-                idx = self._model.index(start_row + i, start_col + j)
-                new_value = convert_value(value, self._model._dataset.data.dtypes.iloc[idx.column()]) if idx.isValid() else value
-                new_row.append(new_value)
+                column = start_col + j
+                # EditBatchCommand refuses a live formula column, and adds the columns that do not exist yet.
+                if column >= self._model.columnCount() or self._model._is_live_formula_column(column):
+                    new_row.append(value)
+                    continue
+                try:
+                    new_row.append(convert_value(value, self._model.column_dtype(column)))
+                except UserFacingError as e:
+                    column_name = self._model.headerData(column, Qt.Orientation.Horizontal)
+                    self.app_context.get_ui_controller().show_warning_message(
+                        "Paste", f'Nothing was pasted. Row {start_row + i + 1}, column "{column_name}": {e}'
+                    )
+                    return
             new_data.append(new_row)
 
         self.app_context.command_executor.execute_command(EditBatchCommand(
-            app_context=self.app_context, 
+            app_context=self.app_context,
             dataset_id=self._model._dataset.id,
             start_row=start_row,
             start_column=start_col,
@@ -176,14 +187,14 @@ class DatasetTableView(QTableView):
         finally:
             if shiboken6.isValid(menu):
                 menu.deleteLater()
-    
+
     def _on_column_header_context_menu(self, position):
         """Handle right-click context menu on column headers."""
         # Get the logical index of the column header that was right-clicked
         logical_index = self.horizontalHeader().logicalIndexAt(position)
         if logical_index == -1:
             return
-            
+
         # Get all selected columns
         selected_columns = []
         selection_model = self.selectionModel()
@@ -196,12 +207,12 @@ class DatasetTableView(QTableView):
                 selected_columns = [logical_index]
         else:
             selected_columns = [logical_index]
-        
+
         # Show context menu
         menu = ColumnHeaderContextMenu(
-            self.app_context, 
-            self, 
-            self._model._dataset.id, 
+            self.app_context,
+            self,
+            self._model._dataset.id,
             selected_columns
         )
         global_position = self.horizontalHeader().mapToGlobal(position)
@@ -210,14 +221,14 @@ class DatasetTableView(QTableView):
         finally:
             if shiboken6.isValid(menu):
                 menu.deleteLater()
-    
+
     def _on_row_header_context_menu(self, position):
         """Handle right-click context menu on row headers."""
         # Get the logical index of the row header that was right-clicked
         logical_index = self.verticalHeader().logicalIndexAt(position)
         if logical_index == -1:
             return
-            
+
         # Get all selected rows
         selected_rows = []
         selection_model = self.selectionModel()
@@ -230,12 +241,12 @@ class DatasetTableView(QTableView):
                 selected_rows = [logical_index]
         else:
             selected_rows = [logical_index]
-        
+
         # Show context menu
         menu = RowHeaderContextMenu(
-            self.app_context, 
-            self, 
-            self._model._dataset.id, 
+            self.app_context,
+            self,
+            self._model._dataset.id,
             selected_rows
         )
         global_position = self.verticalHeader().mapToGlobal(position)
