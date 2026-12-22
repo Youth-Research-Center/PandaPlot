@@ -207,8 +207,8 @@ def _png_bytes() -> bytes:
     return bytes(buffer.data())
 
 
-def test_schema_version_is_8():
-    assert CURRENT_SCHEMA_VERSION == 8
+def test_schema_version_is_9():
+    assert CURRENT_SCHEMA_VERSION == 9
 
 
 def test_cover_image_and_example_info_round_trip(tmp_path, manager):
