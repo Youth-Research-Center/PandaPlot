@@ -5,10 +5,12 @@ from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import add_items, latest
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Image, ImageGallery
+from pandaplot.models.project.project import Project
 from pandaplot.models.state import AppContext, AppState
 
 
@@ -31,6 +33,7 @@ class CopyImagesCommand(Command):
 
         # Store state for undo
         self.created_image_ids: list[str] = []
+        self._images: list[Image] = []
         self.project = None
 
     @override
@@ -78,11 +81,10 @@ class CopyImagesCommand(Command):
 
             new_images = [self._build_copy(original) for original in originals]
 
-            for image in new_images:
-                self.project.add_item(image, parent_id=self.target_gallery_id)
-                self.created_image_ids.append(image.id)
-
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(self.project, image).to_dict())
+            add_items(self.project, new_images, self.target_gallery_id)
+            self._images = new_images
+            self.created_image_ids = [image.id for image in new_images]
+            self._announce_created(self.project)
 
             self.logger.info("CopyImagesCommand: Copied %d image(s) into gallery %s",
                               len(new_images), self.target_gallery_id)
@@ -116,6 +118,7 @@ class CopyImagesCommand(Command):
                     )
                     return CommandResult.FAILURE
 
+                self._images = [latest(project, image) for image in self._images]
                 for image_id in self.created_image_ids:
                     image = project.find_item(image_id)
                     if image is None:
@@ -138,17 +141,26 @@ class CopyImagesCommand(Command):
             return CommandResult.FAILURE
 
     def redo(self) -> CommandResult:
-        """Redo the copy by re-running execute() after clearing prior created ids."""
-        try:
-            if self.created_image_ids and self.app_state.has_project:
-                self.created_image_ids = []
-                return self.execute()
+        """Put the copies execute() made back, under the same ids."""
+        if not self._images:
             return CommandResult.FAILURE
+        try:
+            project = get_current_project(self.app_context)
+            if project is None or not isinstance(project.find_item(self.target_gallery_id), ImageGallery):
+                self.logger.warning("CopyImagesCommand.redo: target gallery '%s' is not available", self.target_gallery_id)
+                return CommandResult.ABORTED
+            add_items(project, self._images, self.target_gallery_id)
+            self._announce_created(project)
+            return CommandResult.SUCCESS
         except Exception as e:
             error_msg = "Couldn't redo image copy."
             self.logger.exception(error_msg)
             self.ui_controller.show_error_message("Redo Error", error_msg, error=e)
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
+
+    def _announce_created(self, project: Project) -> None:
+        for image in self._images:
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, image).to_dict())
 
     @override
     def cleanup(self) -> None:
@@ -156,4 +168,5 @@ class CopyImagesCommand(Command):
         reference held for undo once this command is dropped from the
         stacks for good (see Command.cleanup)."""
         self.created_image_ids = []
+        self._images = []
         self.project = None

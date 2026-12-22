@@ -72,9 +72,11 @@ class CreateSketchCommand(Command):
     def undo(self) -> CommandResult:
         if self.project is None or self.sketch is None:
             return CommandResult.FAILURE
-        if self.project.find_item(self.sketch.id) is not self.sketch:
+        live = self.project.find_item(self.sketch.id)
+        if not isinstance(live, Sketch):
             self.logger.warning("Cannot undo: sketch '%s' is no longer in the project", self.sketch.id)
             return CommandResult.FAILURE
+        self.sketch = live
         parent = self.project.find_item(self.sketch.parent_id) if self.sketch.parent_id is not None else None
         container = parent if isinstance(parent, ItemCollection) else self.project.root
         siblings = list(container.items)

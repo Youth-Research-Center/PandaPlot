@@ -9,6 +9,7 @@ from typing import override
 from pandaplot.analysis import StatsEngine, StatTestResult, StatTestType
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import add_items, latest
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData
 from pandaplot.models.events.event_types import DatasetEvents
@@ -54,6 +55,7 @@ class StatisticalTestCommand(Command):
 
         # State for undo/redo.
         self.result_dataset_id: str | None = None
+        self._dataset: Dataset | None = None
         self.result: StatTestResult | None = None
 
     def run_test(self) -> StatTestResult:
@@ -103,6 +105,7 @@ class StatisticalTestCommand(Command):
                 source_file=None,
             )
             project.add_item(dataset, parent_id=self.folder_id)
+            self._dataset = dataset
 
             self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(project, dataset).to_dict())
 
@@ -126,6 +129,8 @@ class StatisticalTestCommand(Command):
                 return CommandResult.FAILURE
             dataset = project.find_item(self.result_dataset_id)
             if dataset:
+                if self._dataset is not None:
+                    self._dataset = latest(project, self._dataset)
                 removed = DatasetDeletedData.for_item(project, dataset)
                 project.remove_item(dataset)
                 self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, removed.to_dict())
@@ -137,7 +142,22 @@ class StatisticalTestCommand(Command):
 
     @override
     def redo(self) -> CommandResult:
-        return self.execute()
+        """Put the results dataset execute() created back, without running the test again."""
+        if self._dataset is None:
+            self.logger.warning("StatisticalTestCommand.redo: cannot redo, execute() never created a dataset")
+            return CommandResult.FAILURE
+        try:
+            project = get_current_project(self.app_context)
+            if project is None:
+                self.logger.warning("StatisticalTestCommand.redo: no project loaded")
+                return CommandResult.ABORTED
+            add_items(project, [self._dataset], self.folder_id)
+            self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(project, self._dataset).to_dict())
+            return CommandResult.SUCCESS
+        except Exception as e:
+            self.logger.exception("Failed to redo statistical test")
+            self.ui_controller.show_error_message("Redo Error", "Couldn't redo the statistical test.", error=e)
+            return CommandResult.ABORTED
 
     @override
     def cleanup(self) -> None:
@@ -146,6 +166,7 @@ class StatisticalTestCommand(Command):
         Command.cleanup)."""
         self.result_dataset_id = None
         self.result = None
+        self._dataset = None
 
     def _get_source_dataset(self) -> Dataset | None:
         project = get_current_project(self.app_context)

@@ -114,6 +114,7 @@ class CreateImageGalleryCommand(Command):
                     )
                     return CommandResult.FAILURE
 
+                self.created_gallery = gallery  # redo() re-adds the object removed here
                 removed = ProjectItemRemovedData.for_item(project, gallery)
                 project.remove_item(gallery)
 

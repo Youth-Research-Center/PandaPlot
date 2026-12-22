@@ -13,6 +13,7 @@ from PySide6.QtGui import QImage
 from pandaplot.analysis import AnalysisType, SignalAnalysisResult, SignalAnalysisType
 from pandaplot.analysis.stats_types import StatTestType
 from pandaplot.commands.base_command import Command, CommandResult
+from pandaplot.commands.command_executor import CommandExecutor
 from pandaplot.commands.project.chart.analyze_chart_series_command import AnalyzeChartSeriesCommand
 from pandaplot.commands.project.chart.apply_fit_command import ApplyFitCommand
 from pandaplot.commands.project.chart.create_chart_command import CreateChartCommand
@@ -29,11 +30,13 @@ from pandaplot.commands.project.image.create_image_from_bytes_command import Cre
 from pandaplot.commands.project.image.create_image_gallery_command import CreateImageGalleryCommand
 from pandaplot.commands.project.image.import_images_command import ImportImagesCommand
 from pandaplot.commands.project.item.delete_item_command import DeleteItemCommand
+from pandaplot.commands.project.item.rename_item_command import RenameItemCommand
 from pandaplot.commands.project.note.create_note_command import CreateNoteCommand
 from pandaplot.commands.project.sketch.create_sketch_command import CreateSketchCommand
 from pandaplot.models.events.event_bus import EventBus
 from pandaplot.models.events.event_types import ProjectEvents
-from pandaplot.models.project.items import Chart, ColumnRole, Dataset, Folder, Image, ImageGallery, Note
+from pandaplot.models.project.items import Chart, ColumnRole, Dataset, Folder, Image, ImageGallery, Item, ItemCollection, Note
+from pandaplot.models.project.items.chart import DataSeries
 from pandaplot.models.project.project import Project
 from pandaplot.models.state import AppState
 
@@ -222,6 +225,9 @@ def test_creation_announces_each_item(env: Env, name: str) -> None:
     redone = _run(env, command.redo, ADDED)
 
     assert [set(data) for data in redone] == [set(data) for data in executed]
+    if name != "imported images":  # redo re-imports the files under new ids (#729)
+        keys = ("item_id", "item_type", "item_name", "parent_id")
+        assert [[data[key] for key in keys] for data in redone] == [[data[key] for key in keys] for data in executed]
 
 
 def test_delete_announces_each_descendant_with_its_snapshot(env: Env) -> None:
@@ -260,3 +266,142 @@ def test_undo_of_an_already_removed_item_announces_nothing(env: Env, name: str) 
 
     assert command.undo() is CommandResult.SUCCESS
     assert removed == []
+
+
+REPLAYABLE = [name for name in CREATIONS if name != "imported images"]  # #729
+
+
+def _contents(project: Project, item_id: str) -> tuple:
+    """Everything about an item that redo has to bring back, including its place among its siblings."""
+    item = project.find_item(item_id)
+    assert item is not None, f"item {item_id} is missing"
+    parent = project.find_item(item.parent_id) if item.parent_id else project.root
+    assert isinstance(parent, ItemCollection)
+    state = {key: value for key, value in item.to_dict().items() if key not in ("created_at", "modified_at")}
+    extra: list = []
+    if isinstance(item, Dataset) and item.data is not None:
+        extra = [repr(item.data.to_dict()), [item.column_id(column) for column in item.data.columns]]  # repr: NaN != NaN
+    if isinstance(item, Image):
+        extra = [item.get_bytes() if item.storage_mode == "copied" else None]
+    return type(item).__name__, item.parent_id, [child.id for child in parent.get_items()].index(item_id), state, extra
+
+
+def _ids(project: Project) -> set[str]:
+    return {item.id for item in project.get_all_items()}
+
+
+def _executed(env: Env, name: str) -> tuple[CommandExecutor, list[str], set[str]]:
+    """Run the named creation through an executor and return the ids it created, in order."""
+    command = CREATIONS[name](env)
+    before = _ids(env.project)
+    executor = CommandExecutor()
+    assert executor.execute_command(command)
+    created = [item.id for item in env.project.get_all_items() if item.id not in before]
+    assert created
+    return executor, created, before
+
+
+def _change_sources(env: Env) -> None:
+    source = env.project.find_item("source")
+    if isinstance(source, Dataset):
+        assert source.data is not None
+        source.data.loc[:, "x"] = [10.0, 20.0, 30.0, 40.0]
+        source.data.loc[:, "y"] = [1.0, 1.0, 2.0, 3.0]
+
+
+@pytest.mark.parametrize("name", REPLAYABLE)
+def test_redo_restores_the_created_items_without_recomputing(env: Env, name: str) -> None:
+    executor, created, before = _executed(env, name)
+    original = [_contents(env.project, item_id) for item_id in created]
+
+    assert executor.undo()
+    assert _ids(env.project) == before
+    _change_sources(env)
+    assert executor.redo()
+
+    assert _ids(env.project) == before | set(created)
+    assert [_contents(env.project, item_id) for item_id in created] == original
+
+
+@pytest.mark.parametrize("name", REPLAYABLE)
+def test_history_survives_editing_deleting_and_replaying_the_new_items(env: Env, name: str) -> None:
+    """create, rename, delete, undo everything, redo everything: later commands still find the same items."""
+    executor, created, before = _executed(env, name)
+    original = [_contents(env.project, item_id) for item_id in created]
+    for item_id in created:
+        assert executor.execute_command(RenameItemCommand(env.context, item_id, f"renamed {item_id}"))
+    for item_id in created:
+        assert executor.execute_command(DeleteItemCommand(env.context, item_id, confirm=False))
+
+    while executor.can_undo():
+        assert executor.undo()
+    assert _ids(env.project) == before
+
+    assert executor.redo()
+    assert [_contents(env.project, item_id) for item_id in created] == original
+    for item_id in created:  # redo the renames
+        assert executor.redo()
+        item = env.project.find_item(item_id)
+        assert item is not None and item.name == f"renamed {item_id}"
+    while executor.can_redo():
+        assert executor.redo()
+    assert _ids(env.project) == before
+
+
+@pytest.mark.parametrize("name", ["empty dataset", "descriptive statistics", "statistical test", "chart transform", "copied images"])
+def test_failed_redo_adds_nothing_and_cleanup_drops_the_items(env: Env, name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    command = CREATIONS[name](env)
+    assert command.execute() is CommandResult.SUCCESS
+    assert command.undo() is CommandResult.SUCCESS
+    before = _snapshot(env.project)
+    chart = env.project.find_item("chart")
+    series_count = len(chart.data_series) if isinstance(chart, Chart) else 0
+    add_item = env.project.add_item
+    calls: list[object] = []
+    # Fail on the last item, so whatever was added before it has to be taken out again.
+    last = 2 if name == "descriptive statistics" else 1
+
+    def failing_add(item, parent_id=None, index=None) -> None:
+        calls.append(item)
+        if len(calls) == last:
+            raise ValueError("nope")
+        add_item(item, parent_id=parent_id, index=index)
+
+    events: list[dict] = []
+    env.context.event_bus.subscribe(ADDED, events.append)
+    monkeypatch.setattr(env.project, "add_item", failing_add)
+
+    assert command.redo() is CommandResult.ABORTED
+    assert _snapshot(env.project) == before
+    assert events == []
+    assert not isinstance(chart, Chart) or len(chart.data_series) == series_count
+
+    monkeypatch.undo()
+    assert command.redo() is CommandResult.SUCCESS
+    command.cleanup()
+    held = [entry for value in vars(command).values() for entry in (value if isinstance(value, list) else [value])]
+    assert not [entry for entry in held if isinstance(entry, (Item, DataSeries))]
+
+
+def test_transform_redo_without_its_chart_is_aborted(env: Env) -> None:
+    command = CREATIONS["chart transform"](env)
+    assert command.execute() is CommandResult.SUCCESS
+    assert command.undo() is CommandResult.SUCCESS
+    env.project.remove_item_by_id("chart")
+    before = _snapshot(env.project)
+
+    assert command.redo() is CommandResult.ABORTED
+    assert _snapshot(env.project) == before
+
+
+def test_transform_redo_restores_the_series_it_added(env: Env) -> None:
+    command = CREATIONS["chart transform"](env)
+    assert command.execute() is CommandResult.SUCCESS
+    chart = env.project.find_item("chart")
+    assert isinstance(chart, Chart)
+    original = [repr(series) for series in chart.data_series]
+
+    assert command.undo() is CommandResult.SUCCESS
+    assert command.redo() is CommandResult.SUCCESS
+
+    assert [repr(series) for series in chart.data_series] == original

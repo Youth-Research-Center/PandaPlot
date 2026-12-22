@@ -13,6 +13,7 @@ from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import latest
 from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData
 from pandaplot.models.events.event_types import DatasetEvents
 from pandaplot.models.project.items import Dataset
@@ -60,6 +61,7 @@ class AddImportedDatasetsCommand(Command):
             self.logger.warning("AddImportedDatasetsCommand.undo: no project is currently loaded")
             return CommandResult.FAILURE
         try:
+            self.datasets = [latest(project, dataset) for dataset in self.datasets]
             for dataset_id in self.dataset_ids:
                 dataset = project.find_item(dataset_id)
                 if dataset:

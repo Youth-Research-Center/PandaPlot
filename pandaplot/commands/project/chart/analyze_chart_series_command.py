@@ -29,6 +29,7 @@ from pandaplot.commands.project.chart.series_xy import (
     unique_sibling_name,
 )
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import latest
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_data import ProjectItemAddedData
 from pandaplot.models.events.event_types import ProjectEvents
@@ -227,8 +228,11 @@ class AnalyzeChartSeriesCommand(Command):
     @override
     def undo(self) -> CommandResult:
         try:
-            if not self.result_dataset_id or get_current_project(self.app_context) is None:
+            project = get_current_project(self.app_context)
+            if not self.result_dataset_id or project is None:
                 return CommandResult.FAILURE
+            if self._dataset is not None:
+                self._dataset = latest(project, self._dataset)
             remove_result_dataset(self.app_state, self.result_dataset_id)
             return CommandResult.SUCCESS
         except Exception:

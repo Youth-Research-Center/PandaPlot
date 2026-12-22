@@ -9,6 +9,7 @@ import pandas as pd
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.chart.chart_finder import ChartFinder
 from pandaplot.commands.project.chart.fit_guard import reject_if_fit_disallowed
+from pandaplot.commands.project.item_replay import latest
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.chart.fit_style import FitStyle
 from pandaplot.models.events import ChartEvents
@@ -221,6 +222,11 @@ class ApplyFitCommand(Command):
         self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, note).to_dict())
 
     def _remove_report(self, project) -> None:
+        if self._report_note is not None:
+            self._report_note = latest(project, self._report_note)
+        if self._result_dataset is not None:
+            self._result_dataset = latest(project, self._result_dataset)
+
         if self.report_note_id:
             note = project.find_item(self.report_note_id)
             if note:

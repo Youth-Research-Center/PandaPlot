@@ -109,6 +109,7 @@ class CreateNoteCommand(Command):
                     )
                     return CommandResult.FAILURE
 
+                self.created_note = note  # redo() re-adds the object removed here
                 removed = ProjectItemRemovedData.for_item(project, note)
                 project.remove_item(note)
 

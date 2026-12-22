@@ -126,11 +126,11 @@ def test_create_empty_dataset_undo_failure_shows_a_short_sentence(env):
 def test_create_empty_dataset_redo_failure_shows_a_short_sentence(env):
     app_context, project, ui_controller = env
     error = RuntimeError("boom")
-    project.find_item.side_effect = error
+    project.add_item.side_effect = error
     command = CreateEmptyDatasetCommand(app_context, dataset_name="New")
-    command.execute = Mock(side_effect=error)
+    command._dataset = Dataset(id="ds-new", name="New", data=pd.DataFrame())
 
-    assert command.redo() is CommandResult.FAILURE
+    assert command.redo() is CommandResult.ABORTED
 
     args, kwargs = ui_controller.show_error_message.call_args
     assert args[1] == "Couldn't redo creating the dataset."

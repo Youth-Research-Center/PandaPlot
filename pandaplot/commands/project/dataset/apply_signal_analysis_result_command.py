@@ -14,6 +14,7 @@ from typing import override
 from pandaplot.analysis import SignalAnalysisResult
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import latest
 from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData
 from pandaplot.models.events.event_types import DatasetEvents
 from pandaplot.models.project.items import Dataset
@@ -89,6 +90,8 @@ class ApplySignalAnalysisResultCommand(Command):
 
             dataset = project.find_item(self.result_dataset_id)
             if dataset:
+                if self._dataset is not None:
+                    self._dataset = latest(project, self._dataset)
                 removed = DatasetDeletedData.for_item(project, dataset)
                 project.remove_item(dataset)
                 self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, removed.to_dict())

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QDialog
 
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import add_items, latest
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.gui.dialogs.dataset.new_dataset_dialog import NewDatasetDialog
 from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData
@@ -34,6 +35,7 @@ class CreateEmptyDatasetCommand(Command):
 
         # Store state for undo
         self.dataset_id: str | None = None
+        self._dataset: Dataset | None = None
         self.project = None
 
         # Store the dataset shape/fill so redo() reuses the values chosen on
@@ -74,8 +76,6 @@ class CreateEmptyDatasetCommand(Command):
             elif self.rows is None:
                 # First execute() with a programmatically-provided dataset_name (no dialog).
                 self.rows, self.cols, self.fill_value = 1, 3, ""
-            # else: this is a redo() -- self.rows/self.cols/self.fill_value already hold
-            # the values chosen the first time this command ran; reuse them as-is.
 
             if not self.dataset_name:
                 return CommandResult.FAILURE  # User cancelled
@@ -99,6 +99,7 @@ class CreateEmptyDatasetCommand(Command):
 
             # Add dataset to project
             self.project.add_item(dataset, parent_id=self.folder_id)
+            self._dataset = dataset
 
             # Emit event
             self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(self.project, dataset).to_dict())
@@ -129,6 +130,8 @@ class CreateEmptyDatasetCommand(Command):
                 if project:
                     dataset = project.find_item(self.dataset_id)
                     if dataset:
+                        if self._dataset is not None:
+                            self._dataset = latest(project, self._dataset)
                         removed = DatasetDeletedData.for_item(project, dataset)
                         project.remove_item(dataset)
                         self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, removed.to_dict())
@@ -149,18 +152,22 @@ class CreateEmptyDatasetCommand(Command):
             return CommandResult.FAILURE
 
     def redo(self) -> CommandResult:
-        """Redo the create empty dataset command."""
-        try:
-            if self.dataset_name:
-                return self.execute()
-            self.logger.warning(
-                "CreateEmptyDatasetCommand.redo: cannot redo, no dataset_name recorded (execute() likely never succeeded)"
-            )
+        """Put the dataset created by execute() back, under the same id."""
+        if self._dataset is None:
+            self.logger.warning("CreateEmptyDatasetCommand.redo: cannot redo, execute() never created a dataset")
             return CommandResult.FAILURE
+        try:
+            project = get_current_project(self.app_context)
+            if project is None:
+                self.logger.warning("CreateEmptyDatasetCommand.redo: no project loaded")
+                return CommandResult.ABORTED
+            add_items(project, [self._dataset], self.folder_id)
+            self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(project, self._dataset).to_dict())
+            return CommandResult.SUCCESS
         except Exception as e:
             self.logger.exception("Failed to redo dataset creation")
             self.ui_controller.show_error_message("Redo Error", "Couldn't redo creating the dataset.", error=e)
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
 
     @override
     def cleanup(self) -> None:
@@ -168,4 +175,5 @@ class CreateEmptyDatasetCommand(Command):
         for undo once this command is dropped from the stacks for good (see
         Command.cleanup)."""
         self.dataset_id = None
+        self._dataset = None
         self.project = None

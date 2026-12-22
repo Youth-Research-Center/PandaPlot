@@ -99,8 +99,9 @@ class CreateImageFromBytesCommand(Command):
             if not project:
                 return CommandResult.FAILURE
             image = project.find_item(self.created_image_id)
-            if image is None:
+            if not isinstance(image, Image):
                 return CommandResult.FAILURE
+            self.created_image = image  # redo() re-adds the object removed here
             removed = ProjectItemRemovedData.for_item(project, image)
             project.remove_item(image)
             self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())

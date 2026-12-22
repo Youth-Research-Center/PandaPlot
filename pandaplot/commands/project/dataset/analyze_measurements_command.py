@@ -126,6 +126,7 @@ class AnalyzeMeasurementsCommand(Command):
             project.remove_item(dataset)
             self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
             self._result_index = index
+            self._dataset = dataset
             return CommandResult.SUCCESS
         except Exception:
             self.logger.exception("Failed to undo measurement analysis")

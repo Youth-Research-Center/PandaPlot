@@ -34,13 +34,15 @@ from pandaplot.commands.project.chart.series_xy import (
     resolve_series_xy,
 )
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import add_items, latest
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.chart.chart_type_spec import CHART_TYPE_SPECS
 from pandaplot.models.chart.series_type import SeriesType
 from pandaplot.models.chart.series_type_spec import SERIES_TYPE_SPECS
-from pandaplot.models.events import ChartEvents
-from pandaplot.models.events.event_data import ChartUpdatedData
-from pandaplot.models.project.items.chart import Chart
+from pandaplot.models.events import ChartEvents, ProjectEvents
+from pandaplot.models.events.event_data import ChartUpdatedData, ProjectItemAddedData
+from pandaplot.models.project.items.chart import Chart, DataSeries
+from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state import AppContext, AppState
 from pandaplot.services.transform import expression_engine
 from pandaplot.utils.errors import UserFacingError
@@ -76,6 +78,8 @@ class TransformChartSeriesCommand(Command):
         # State for undo/redo.
         self.result_dataset_id: str | None = None
         self.added_series_index: int | None = None
+        self._dataset: Dataset | None = None
+        self._series: DataSeries | None = None
         self._chart_finder = ChartFinder(app_context)
 
     def _get_chart(self) -> Chart | None:
@@ -234,6 +238,7 @@ class TransformChartSeriesCommand(Command):
                 self.app_state, self.folder_id, self.result_name or default_name, results_df,
             )
             self.result_dataset_id = dataset.id
+            self._dataset = dataset
             name = dataset.name
 
             # The result dataframe's columns are always (x column, y column),
@@ -291,11 +296,17 @@ class TransformChartSeriesCommand(Command):
     @override
     def undo(self) -> CommandResult:
         try:
-            if not self.result_dataset_id or get_current_project(self.app_context) is None:
+            project = get_current_project(self.app_context)
+            if not self.result_dataset_id or project is None:
                 return CommandResult.FAILURE
+
+            if self._dataset is not None:
+                self._dataset = latest(project, self._dataset)
 
             chart = self._get_chart()
             if chart is not None and self.added_series_index is not None:
+                if self.added_series_index < len(chart.data_series):
+                    self._series = chart.data_series[self.added_series_index]
                 chart.remove_data_series(self.added_series_index)
                 self.app_state.event_bus.emit(ChartEvents.CHART_UPDATED, ChartUpdatedData(
                     chart_id=self.chart_id,
@@ -311,4 +322,36 @@ class TransformChartSeriesCommand(Command):
 
     @override
     def redo(self) -> CommandResult:
-        return self.execute()
+        """Put the dataset and series execute() created back, without transforming again."""
+        if self._dataset is None:
+            self.logger.warning("TransformChartSeriesCommand.redo: cannot redo, execute() never created a dataset")
+            return CommandResult.FAILURE
+        try:
+            project = get_current_project(self.app_context)
+            chart = self._get_chart() if project is not None else None
+            if project is None or chart is None or self._series is None:
+                self.logger.warning("TransformChartSeriesCommand.redo: chart '%s' or its series is not available", self.chart_id)
+                return CommandResult.ABORTED
+
+            add_items(project, [self._dataset], self.folder_id)
+            chart.data_series.append(self._series)
+            chart.update_modified_time()
+            self.added_series_index = len(chart.data_series) - 1
+
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, self._dataset).to_dict())
+            self.app_state.event_bus.emit(ChartEvents.CHART_UPDATED, ChartUpdatedData(
+                chart_id=self.chart_id,
+                update_type="series_added",
+                chart=chart,
+            ).to_dict())
+            return CommandResult.SUCCESS
+        except Exception as e:
+            self.logger.exception("Failed to redo transform-chart-series")
+            self.ui_controller.show_error_message("Redo Error", "Couldn't redo the series transform.", error=e)
+            return CommandResult.ABORTED
+
+    @override
+    def cleanup(self) -> None:
+        """Release the created dataset and series held for redo."""
+        self._dataset = None
+        self._series = None

@@ -53,6 +53,7 @@ class CreateChartCommand(Command):
         try:
             chart = project.find_item(self.chart_id)
             if chart is not None:
+                self.chart = chart  # redo() re-adds the object removed here
                 removed = ProjectItemRemovedData.for_item(project, chart)
                 project.remove_item(chart)
                 self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())

@@ -116,6 +116,7 @@ class CreateFolderCommand(Command):
                     )
                     return CommandResult.FAILURE
 
+                self.created_folder = folder  # redo() re-adds the object removed here
                 removed = ProjectItemRemovedData.for_item(project, folder)
                 project.remove_item(folder)
 
