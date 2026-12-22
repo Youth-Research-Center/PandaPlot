@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 import shiboken6
 from PySide6.QtCore import QPointF, Qt, QTimer
@@ -11,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDia
 from pytestqt.qtbot import QtBot
 
 from pandaplot.commands.project.dataset.create_empty_dataset_command import CreateEmptyDatasetCommand
+from pandaplot.gui.components.sidebar.prediction.prediction_panel import PredictionPanel
 from pandaplot.gui.components.sidebar.project.project_view_panel import ProjectViewPanel
 from pandaplot.gui.components.tabs.note.note_tab import NoteTab
 from pandaplot.gui.components.tabs.sketch.sketch_tab import SketchTab
@@ -22,6 +25,7 @@ from pandaplot.gui.dialogs.examples_dialog import ExamplesDialog
 from pandaplot.gui.dialogs.import_wizard_dialog import ImportWizardDialog
 from pandaplot.gui.dialogs.sketch.export_sketch_dialog import ExportSketchDialog
 from pandaplot.gui.main_window import PandaMainWindow
+from pandaplot.models.project import Project
 from pandaplot.models.project.items import Chart, Dataset, Sketch
 from pandaplot.models.project.items.sketch import RectangleElement
 from pandaplot.services.data_managers.project_manager import ProjectManager
@@ -642,3 +646,42 @@ def test_declining_to_replace_a_modified_project_opens_no_example_tab(
     assert prompts == ["Open Project"]
     assert state.current_project is before
     assert set(tabs.tabs) == tabs_before
+
+
+def test_forecast_a_column_in_the_prediction_panel_add_it_and_undo(app_window: PandaMainWindow, qtbot: QtBot) -> None:
+    steps = np.arange(36)
+    dataset = Dataset(
+        id="dataset-sales",
+        name="Monthly sales",
+        data=pd.DataFrame({"month": pd.date_range("2021-01-31", periods=36, freq="ME"), "sales": 20.0 + 1.5 * steps + np.sin(steps)}),
+    )
+    project = Project(name="Forecast workflow")
+    project.add_item(dataset)
+    app_window.app_context.app_state.load_project(project)
+    app_window.tab_container.open_tab(dataset.id)
+    sidebar = app_window.sidebar
+    qtbot.waitUntil(lambda: sidebar.icon_bar.panels["prediction"].isVisible())
+    sidebar.show_panel("prediction")
+    qtbot.waitUntil(lambda: sidebar.active_panel == "prediction")
+    panel = next(info["panel"] for info in app_window.sidebar_panel_coordinator.panel_setup_manager.panels if info["name"] == "prediction")
+    assert isinstance(panel, PredictionPanel)
+    assert (panel.x_combo.currentText(), panel.y_combo.currentText()) == ("month", "sales")
+    panel.model_combo.setCurrentIndex(panel.model_combo.findText("Trend line (regression)"))
+
+    # The forecast runs on the real thread pool.
+    qtbot.mouseClick(panel.run_btn, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(panel.add_btn.isEnabled, timeout=20000)
+    assert "Model used: Straight trend line" in panel.results_text.toPlainText()
+    qtbot.mouseClick(panel.add_btn, Qt.MouseButton.LeftButton)
+
+    def added() -> Dataset | None:
+        return next((item for item in project.get_all_items() if isinstance(item, Dataset) and item.id != dataset.id), None)
+
+    qtbot.waitUntil(lambda: added() is not None)
+    forecast = added()
+    assert forecast.name == "sales forecast (Trend line (regression))"
+    assert list(forecast.data.columns) == ["month", "sales", "sales forecast", "sales lower 95%", "sales upper 95%"]
+    assert len(forecast.data) == 36 + 10
+
+    click_menu(qtbot, app_window, "Edit", app_window.main_menu.undo_action.text())
+    qtbot.waitUntil(lambda: project.find_item(forecast.id) is None)

@@ -266,6 +266,14 @@ View descriptive and inferential statistics for dataset columns:
 - **Descriptive Statistics**: Count, mean, standard deviation, minimum, maximum, median, 25%/75% quartiles, skewness, and kurtosis.
 - **Statistical Testing**: Normality tests (Shapiro-Wilk, D'Agostino-Pearson) and hypothesis tests ($t$-test, ANOVA).
 
+### Prediction (Forecasting)
+Open a dataset and click the **Prediction** panel (trend-up arrow icon) to forecast how a numeric column continues past the last X value:
+1. **Data**: choose **X (time)**, a date or numeric column that grows in steps, and the column to **Forecast**.
+2. **Model**: keep **Compare all models (recommended)** or pick one: a naive baseline (repeat the last value), a trend line (`scikit-learn` linear regression, optionally polynomial), exponential smoothing / Holt-Winters (`statsmodels` ETS, with an optional season length), ARIMA (orders chosen by AIC), or the machine-learning models random forest and gradient boosting (`scikit-learn`, learning from the previous values after removing the trend).
+3. **Data Check**: before anything runs, the panel shows how many points can be used, whether the X values are evenly spaced (calendar steps such as month ends count), and for each model whether it is OK, has a warning, or is not available, and why. For example ARIMA needs 30 points to learn from, and the models that count steps need evenly spaced X values.
+4. **Run**: the models are fitted in a background thread on all but the last 20% of the points (the share is adjustable) and checked on those last points. The Results box lists their errors (RMSE, MAE and MASE; a MASE below 1 means the model beat repeating the previous value), and the model with the lowest RMSE refits on all points and makes the forecast with a 95% prediction interval.
+5. **Add to Project**: saves the forecast as a new dataset with the X column, the measured values, the forecast, and its lower and upper bounds. Plot the measured and forecast columns against X on one line chart. **Edit > Undo** removes it again.
+
 ### Repeated-Measurement Summary
 Open a dataset and click **Analyze Measurements**, or right-click a dataset in the **Project View** and select **Analyze Measurements...**, to create grouped statistics for an experiment:
 1. Review the suggested **Controlled** (group keys), **Fixed** (constant context), **Measured** (numeric values to summarize), or **Unused** role for each column. Suggestions use column names and observed values, and can be changed before continuing.

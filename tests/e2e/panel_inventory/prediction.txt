@@ -1,0 +1,22 @@
+label | "Prediction" |
+button | "?" |
+group | "Data" |
+combo | "X (time):" | value="time" items=["time", "signal", "reference"]
+combo | "Forecast:" | value="signal" items=["time", "signal", "reference"]
+group | "Model" |
+combo | "Model:" | value="Compare all models (recommended)" items=["Compare all models (recommended)", "Naive (last value)", "Trend line (regression)", "Exponential smoothing (Holt-Winters)", "ARIMA", "Random forest (machine learning)", "Gradient boosting (machine learning)"]
+label | "Checks every model that has enough data on the last part of the series and forecasts with the one that made the smallest error there." |
+group | "Settings" |
+number | "Steps ahead:" | value=10 range=1..1000 decimals=0
+number | "Check on last:" | value=20 range=10..50 decimals=0 suffix=" %"
+number | "Trend degree:" | value=1 range=1..5 decimals=0
+number | "Season length:" | value=0 range=0..500 decimals=0 special="None"
+number | "Lags:" | value=5 range=1..50 decimals=0
+group | "Data Check" |
+label | "There is enough data for a forecast." |
+label | "100 usable points of 100 rows. X step: 0.1.\nThe models learn from 80 points and are checked on the last 20.\n\nNaive (last value): OK\nTrend line (regression): OK\nExponential smoothing (Holt-Winters): OK\nARIMA: OK\nRandom forest (machine learning): OK\nGradient boosting (machine learning): OK" |
+group | "Results" |
+button | "Run" |
+text | "" | value="" placeholder="Run a forecast to see the model comparison and the forecast here..." read-only
+button | "Add to Project" | disabled
+button | "Clear" |

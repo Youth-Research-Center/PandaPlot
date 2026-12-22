@@ -229,7 +229,7 @@ class TestAllModules:
         assert unresolved == []
 
     def test_related_ids_to_other_modules_follow_the_agreed_naming(self, catalog: HelpCatalog) -> None:
-        agreed_prefixes = ("stats.", "preprocessing.", "signal.", "fit.", "descriptive.", "charts.")
+        agreed_prefixes = ("stats.", "preprocessing.", "signal.", "prediction.", "fit.", "descriptive.", "charts.")
         own_prefixes = ("analysis.", "transforms.", "measurements.", "panel.")
         for topic in catalog.topics():
             for related_id in topic.related:

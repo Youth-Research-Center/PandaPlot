@@ -9,7 +9,7 @@ PandaPlot is a Python-based desktop application for scientific data visualizatio
 | GUI | PySide6 (Qt6) |
 | Data processing | pandas, numpy |
 | Visualization | matplotlib |
-| Scientific computing | scipy, statsmodels |
+| Scientific computing | scipy, statsmodels, scikit-learn |
 | Persistence | ZIP-based `.pplot` files (JSON + Parquet) |
 | Build system | uv (Python 3.12+) |
 
@@ -21,7 +21,8 @@ pandaplot/
 ├── models/             # Data models and event/state infrastructure
 ├── commands/           # Command pattern (~50 commands, undo/redo)
 ├── analysis/           # Analysis algorithms (scipy-based): fitting,
-│                       # descriptive stats, preprocessing, signal processing
+│                       # descriptive stats, preprocessing, signal processing,
+│                       # forecasting (prediction)
 ├── services/           # Config, theme, task scheduling, curve fitting,
 │                       # data import, data managers, note rendering/search,
 │                       # autosave, transform, session management

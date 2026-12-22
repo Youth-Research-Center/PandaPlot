@@ -25,6 +25,7 @@ from pandaplot.gui.components.sidebar.panels.panel_conditions import (
     is_chart_tab_active,
     is_dataset_tab_active,
 )
+from pandaplot.gui.components.sidebar.prediction.prediction_panel import PredictionPanel
 from pandaplot.gui.components.sidebar.preprocessing.preprocessing_panel import PreprocessingPanel
 from pandaplot.gui.components.sidebar.project.project_view_panel import ProjectViewPanel
 from pandaplot.gui.components.sidebar.search.search_panel import SearchPanel
@@ -42,8 +43,8 @@ class PanelSetupManager:
         self.panels: list[dict] = []
 
     def register_default_panels(self):
-        # TODO(#216): this should happen differently as it ideally should be driven 
-        # by app registration and support plugin architecture with 
+        # TODO(#216): this should happen differently as it ideally should be driven
+        # by app registration and support plugin architecture with
         # distributed panel registration
         self.register_panel(ProjectViewPanel(app_context=self.app_context), "explorer", lambda _: True)
         self.register_panel(SearchPanel(app_context=self.app_context), "search", lambda _: True)
@@ -54,6 +55,7 @@ class PanelSetupManager:
         self.register_panel(DescriptiveStatsPanel(self.app_context), "descriptive", is_dataset_tab_active)
         self.register_panel(StatisticsPanel(self.app_context), "statistics", is_dataset_tab_active)
         self.register_panel(SignalPanel(self.app_context), "signal", is_dataset_tab_active)
+        self.register_panel(PredictionPanel(self.app_context), "prediction", is_dataset_tab_active)
         self.register_panel(ChartPropertiesPanel(self.app_context), "chart_properties", is_chart_tab_active)
         self.register_panel(FitPanel(self.app_context), "fit", is_chart_tab_active)
         self.register_panel(ChartAnalysisPanel(self.app_context), "chart_analysis", is_chart_tab_active)

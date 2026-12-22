@@ -1,7 +1,7 @@
 import subprocess
 import sys
 
-HEAVY_MODULES = ["scipy", "matplotlib", "markdown", "statsmodels", "openpyxl"]
+HEAVY_MODULES = ["scipy", "matplotlib", "markdown", "statsmodels", "openpyxl", "sklearn"]
 
 
 def test_app_import_does_not_pull_heavy_optional_modules():

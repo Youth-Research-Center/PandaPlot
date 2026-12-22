@@ -112,7 +112,7 @@ class TestBuildCatalog:
     def test_content_modules_listed_in_order(self):
         assert [name.rsplit(".", 1)[-1] for name in CONTENT_MODULES] == [
             "panels", "charts", "chart_types", "statistics", "descriptive", "preprocessing", "analysis",
-            "signal", "fitting", "transforms", "measurements",
+            "signal", "prediction", "fitting", "transforms", "measurements",
         ]
 
     def test_content_modules_match_the_modules_the_builder_uses(self):
