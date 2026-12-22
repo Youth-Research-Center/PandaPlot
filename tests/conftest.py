@@ -3,6 +3,9 @@ from pathlib import Path
 
 import pytest
 
+# Registers the autouse fixture that deletes the windows each test leaves behind.
+from tests.widget_sweep import sweep_leaked_windows  # noqa: F401
+
 # Registers the crash-safe xdist scheduler on the controller (`pytest_plugins` is not allowed here).
 from tests.xdist_crash_safe import pytest_xdist_make_scheduler  # noqa: F401
 
