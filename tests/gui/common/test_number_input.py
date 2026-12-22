@@ -12,7 +12,7 @@ import pytest
 from PySide6.QtCore import QEvent, QLocale, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QKeyEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from pandaplot.gui.components.common.number_input import DecimalInput, IntegerInput, NumberInput
 from pandaplot.models.state.config import Theme
@@ -1060,3 +1060,68 @@ class TestMixed:
 
         assert widget.isMixed()
         assert widget.text() == "Mixed"
+
+
+def test_set_tab_order_moves_number_input_and_its_focus_proxy() -> None:
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    before = QPushButton("Before", host)
+    after = QPushButton("After", host)
+    decimal = DecimalInput(host)
+    integer = IntegerInput(host)
+    for item in (before, after, decimal, integer):
+        layout.addWidget(item)
+
+    QWidget.setTabOrder(before, decimal)
+    QWidget.setTabOrder(decimal, integer)
+
+    chain: list[QWidget] = []
+    widget = host.nextInFocusChain()
+    while widget is not None and widget is not host and widget not in chain:
+        if host.isAncestorOf(widget) and widget.focusProxy() is None and bool(widget.focusPolicy() & Qt.FocusPolicy.TabFocus):
+            chain.append(widget)
+        widget = widget.nextInFocusChain()
+
+    assert chain == [before, decimal._edit, integer._edit, after]
+
+
+@pytest.mark.parametrize("target", ["_increase", "_decrease", "_suffix_label"])
+def test_clicking_beside_the_text_leaves_keyboard_focus_where_it_was(qapp, target: str) -> None:
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    other = QLineEdit(host)
+    number = DecimalInput(host)
+    number.setSuffix(" mm")
+    layout.addWidget(other)
+    layout.addWidget(number)
+    host.show()
+    host.activateWindow()
+    other.setFocus()
+    qapp.processEvents()
+    assert QApplication.focusWidget() is other
+
+    QTest.mouseClick(getattr(number, target), Qt.MouseButton.LeftButton)
+
+    assert QApplication.focusWidget() is other
+    host.close()
+
+
+def test_clicking_the_text_and_tabbing_still_focus_the_field(qapp) -> None:
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    other = QLineEdit(host)
+    number = DecimalInput(host)
+    layout.addWidget(other)
+    layout.addWidget(number)
+    host.show()
+    host.activateWindow()
+    other.setFocus()
+    qapp.processEvents()
+
+    QTest.keyClick(other, Qt.Key.Key_Tab)
+    assert QApplication.focusWidget() is number._edit
+
+    other.setFocus()
+    QTest.mouseClick(number._edit, Qt.MouseButton.LeftButton)
+    assert QApplication.focusWidget() is number._edit
+    host.close()
