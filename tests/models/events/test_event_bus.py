@@ -728,15 +728,17 @@ class TestEventBusHierarchy:
 
         project_changed_callback.assert_called_once()
 
-    def test_dataset_deleted_does_not_bubble_to_project_item_removed(self):
-        """dataset.deleted carries "dataset_id", not the "item_id" that PROJECT_ITEM_REMOVED subscribers read."""
+    def test_dataset_deleted_bubbles_to_project_item_removed_once(self):
+        """Regression (#502): tabs close on PROJECT_ITEM_REMOVED, so a deleted dataset must reach it."""
         event_bus = EventBus()
         item_removed_callback = Mock()
         event_bus.subscribe("project.item_removed", item_removed_callback)
 
-        event_bus.emit("dataset.deleted", {"dataset_id": "ds-1"})
+        event_bus.emit("dataset.deleted", {"item_id": "ds-1", "dataset_id": "ds-1"})
 
-        item_removed_callback.assert_not_called()
+        item_removed_callback.assert_called_once_with(
+            {"item_id": "ds-1", "dataset_id": "ds-1", "event_type": "project.item_removed", "original_event": "dataset.deleted"}
+        )
 
     def test_analysis_completed_does_not_bubble_to_dataset_column_added(self):
         """Regression (#322): the analysis.completed payload is not shaped like DatasetColumnsAddedData.

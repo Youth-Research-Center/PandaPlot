@@ -163,10 +163,11 @@ class TestCreateFolderCommand:
         event_bus = app_state.event_bus
         event_bus.emit.assert_called_once_with(ProjectEvents.PROJECT_ITEM_ADDED, {
             "project": sample_project,
-            "folder_id": command.created_folder_id,
-            "folder_name": folder_name,
-            "parent_id": None,
-            "folder": command.created_folder
+            "item_id": command.created_folder_id,
+            "item_type": "folder",
+            "item_name": folder_name,
+            "parent_id": sample_project.root.id,
+            "item": command.created_folder
         })
 
     def test_execute_with_parent_id(self, mock_app_context, sample_project):
@@ -265,7 +266,7 @@ class TestCreateFolderCommand:
         assert event_bus.emit.call_count == 2  # One for create, one for delete
         delete_event_call = event_bus.emit.call_args_list[1]
         assert delete_event_call[0][0] == ProjectEvents.PROJECT_ITEM_REMOVED
-        assert delete_event_call[0][1]["folder_id"] == command.created_folder_id
+        assert delete_event_call[0][1]["item_id"] == command.created_folder_id
 
     def test_undo_no_folder_id(self, mock_app_context, sample_project):
         """Test undo when no folder_id is set."""
@@ -502,6 +503,7 @@ class TestCreateFolderCommand:
         
         folder_name = "Event Test Folder"
         parent_id = "test-parent"
+        sample_project.add_item(Folder(id=parent_id, name="Parent"))
         command = CreateFolderCommand(app_context, folder_name, parent_id)
         
         result = command.execute()
@@ -514,11 +516,12 @@ class TestCreateFolderCommand:
         assert event_call[0][0] == ProjectEvents.PROJECT_ITEM_ADDED
         event_data = event_call[0][1]
         
-        expected_keys = {"project", "folder_id", "folder_name", "parent_id", "folder"}
+        expected_keys = {"project", "item_id", "item_type", "item_name", "parent_id", "item"}
         assert set(event_data.keys()) == expected_keys
-        
-        assert event_data["project"] == sample_project
-        assert event_data["folder_id"] == command.created_folder_id
-        assert event_data["folder_name"] == folder_name
+
+        assert event_data["project"] is sample_project
+        assert event_data["item_id"] == command.created_folder_id
+        assert event_data["item_type"] == "folder"
+        assert event_data["item_name"] == folder_name
         assert event_data["parent_id"] == parent_id
-        assert event_data["folder"] == command.created_folder
+        assert event_data["item"] is command.created_folder

@@ -14,6 +14,8 @@ into the GitHub Release notes automatically (see `.github/workflows/release_inst
 ## [Unreleased]
 
 ### Fixed
+- Undoing the creation of a note or dataset, an import, a descriptive statistics or statistical test result or a signal analysis result now closes its open tab, and dataset menu actions are disabled again when the last dataset goes (#502).
+- Redoing the creation of an item now brings back the same item instead of a new copy of it, so later undo and redo steps keep working on it (#783).
 - After deleting a dataset and undoing the delete, undoing or redoing an earlier edit of that dataset (adding, deleting or renaming columns and rows, cell edits and pastes, dtype changes, transforms, preprocessing, analysis results, formula recomputes) now changes the dataset you see, instead of reporting success while nothing happened (#666).
 - Undoing and redoing a command that added columns (**Add Columns**, **Add Rows / Columns**, a paste that grew the table, an analysis result or a preprocessing column) now brings the columns back with the same identity, so formula columns, chart series and fits created from them afterwards still find them (#667).
 - A project save that fails partway, for example because the disk is full, no longer destroys the existing project file: PandaPlot now writes to a temporary file next to it and only replaces the original once the new file is complete, keeping its permissions and any symlink (#665).

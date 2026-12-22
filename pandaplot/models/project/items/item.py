@@ -189,8 +189,11 @@ class ItemCollection(Item):
     
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ItemCollection":
-        """Create collection from dictionary."""
-        # TODO(#219): We should consider getting rid of this method, or changing the scope
+        """Create a collection from dictionary, without its items.
+
+        Restores the collection's own fields only and ignores ``data["items"]``;
+        ProjectDataManager rebuilds the tree.
+        """
         collection = cls(
             id=data.get("id"),
             name=data.get("name", "Collection")
@@ -200,5 +203,4 @@ class ItemCollection(Item):
         collection.modified_at = data.get("modified_at", collection.created_at)
         collection.metadata = data.get("metadata", {})
 
-        # TODO(#219): Parse nested items when their specific types are implemented
         return collection

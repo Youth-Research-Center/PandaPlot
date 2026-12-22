@@ -3,12 +3,11 @@ from typing import override
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.require_project import ensure_project_or_offer_create
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import ItemCollection, Sketch
 from pandaplot.models.project.project import Project
 from pandaplot.models.state import AppContext
-
-SKETCH_ITEM_TYPE = "sketch"
 
 
 class CreateSketchCommand(Command):
@@ -36,16 +35,6 @@ class CreateSketchCommand(Command):
     def _default_name(self, project: Project) -> str:
         count = sum(isinstance(item, Sketch) for item in project.get_all_items())
         return f"New Sketch {count + 1}"
-
-    def _emit(self, event: str, project: Project, sketch: Sketch) -> None:
-        self.app_context.event_bus.emit(event, {
-            "project": project,
-            "item_id": sketch.id,
-            "item_type": SKETCH_ITEM_TYPE,
-            "item_name": sketch.name,
-            "item": sketch,
-            "parent_id": self.folder_id,
-        })
 
     @override
     def execute(self) -> CommandResult:
@@ -75,7 +64,7 @@ class CreateSketchCommand(Command):
             return CommandResult.FAILURE
         self.sketch = sketch
         self.project = project
-        self._emit(ProjectEvents.PROJECT_ITEM_ADDED, project, sketch)
+        self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, sketch).to_dict())
         self.logger.info("Created sketch '%s' (id=%s) in %s", name, sketch.id, self.folder_id or "root")
         return CommandResult.SUCCESS
 
@@ -83,15 +72,18 @@ class CreateSketchCommand(Command):
     def undo(self) -> CommandResult:
         if self.project is None or self.sketch is None:
             return CommandResult.FAILURE
-        if self.project.find_item(self.sketch.id) is not self.sketch:
+        live = self.project.find_item(self.sketch.id)
+        if not isinstance(live, Sketch):
             self.logger.warning("Cannot undo: sketch '%s' is no longer in the project", self.sketch.id)
             return CommandResult.FAILURE
+        self.sketch = live
         parent = self.project.find_item(self.sketch.parent_id) if self.sketch.parent_id is not None else None
         container = parent if isinstance(parent, ItemCollection) else self.project.root
         siblings = list(container.items)
         self._index = siblings.index(self.sketch.id) if self.sketch.id in siblings else None
+        removed = ProjectItemRemovedData.for_item(self.project, self.sketch)
         self.project.remove_item(self.sketch)
-        self._emit(ProjectEvents.PROJECT_ITEM_REMOVED, self.project, self.sketch)
+        self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
         return CommandResult.SUCCESS
 
     @override
@@ -103,7 +95,7 @@ class CreateSketchCommand(Command):
         except ValueError:
             self.logger.exception("Cannot redo creation of sketch '%s'", self.sketch.id)
             return CommandResult.FAILURE
-        self._emit(ProjectEvents.PROJECT_ITEM_ADDED, self.project, self.sketch)
+        self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(self.project, self.sketch).to_dict())
         return CommandResult.SUCCESS
 
     @override

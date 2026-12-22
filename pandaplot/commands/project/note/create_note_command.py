@@ -5,6 +5,7 @@ from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.require_project import ensure_project_or_offer_create
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Note
 from pandaplot.models.state import AppContext, AppState
@@ -72,13 +73,7 @@ class CreateNoteCommand(Command):
             self.project.add_item(self.created_note, parent_id=self.folder_id)
 
             # Emit dotted event only (legacy underscore events removed)
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                "project": self.project,
-                "note_id": self.created_note_id,
-                "note_name": note_name,
-                "folder_id": self.folder_id,
-                "note": self.created_note
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(self.project, self.created_note).to_dict())
             self.logger.info(
                 "CreateNoteCommand: Created note '%s' (id=%s) in folder %s",
                 note_name,
@@ -114,14 +109,12 @@ class CreateNoteCommand(Command):
                     )
                     return CommandResult.FAILURE
 
+                self.created_note = note  # redo() re-adds the object removed here
+                removed = ProjectItemRemovedData.for_item(project, note)
                 project.remove_item(note)
 
                 # Emit dotted delete event
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                    "project": project,
-                    "note_id": self.created_note_id,
-                    "note": self.created_note
-                })
+                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
                 self.logger.info(
                     "CreateNoteCommand: Undo creation of note id=%s (name=%s)",
                     self.created_note_id,
@@ -155,13 +148,7 @@ class CreateNoteCommand(Command):
                 project.add_item(self.created_note, parent_id=self.folder_id)
 
                 # Emit dotted event only
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                    "project": project,
-                    "note_id": self.created_note_id,
-                    "note_name": self.created_note.name,
-                    "folder_id": self.folder_id,
-                    "note": self.created_note
-                })
+                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, self.created_note).to_dict())
                 self.logger.info(
                     "CreateNoteCommand: Redo creation of item '%s' (id=%s) in folder %s",
                     self.created_note.name,

@@ -15,8 +15,10 @@ from pandaplot.gui.components.tabs.image.image_lightbox_dialog import ImageLight
 from pandaplot.gui.resources.icon_library import build_icon
 from pandaplot.gui.resources.themed_icons import IconRole
 from pandaplot.models.events.event_bus import EventBus
+from pandaplot.models.events.event_data import ProjectItemRemovedData
 from pandaplot.models.events.event_types import ThemeEvents
 from pandaplot.models.project.items import Image, ImageGallery
+from pandaplot.models.project.project import Project
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.models.state.config import Theme
 from pandaplot.services.theme.theme_manager import ThemeManager
@@ -173,6 +175,20 @@ class TestEventConcernsThisGallery:
         event_data = {"project": Mock(), "image_id": "some-other-id-never-in-this-gallery"}
 
         assert tab._event_concerns_this_gallery(event_data) is False
+
+    def test_removing_the_displayed_gallery_matches_although_it_names_its_parent(self, app_context):
+        """Undoing the creation of the displayed gallery removes it from its parent; the payload's
+        parent_id is that parent, which must not rule the event out."""
+        project = Project(name="P")
+        parent = ImageGallery(name="Trip")
+        project.add_item(parent)
+        gallery = ImageGallery(name="Day 1")
+        project.add_item(gallery, parent_id=parent.id)
+        tab = ImageGalleryTab(app_context=app_context, gallery=gallery, parent=None)
+        removed = ProjectItemRemovedData.for_item(project, gallery)
+        project.remove_item(gallery)
+
+        assert tab._event_concerns_this_gallery(removed.to_dict()) is True
 
 
 class TestImageGalleryTabNavigation:

@@ -29,7 +29,9 @@ from pandaplot.commands.project.chart.series_xy import (
     unique_sibling_name,
 )
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import latest
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import ProjectItemAddedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.project.items.chart import Chart
@@ -213,22 +215,7 @@ class AnalyzeChartSeriesCommand(Command):
             dataset = self._dataset
 
             project.add_item(dataset, parent_id=self.folder_id)
-            reported_folder_id = (
-                self.folder_id
-                if self.folder_id is not None and project.find_item(self.folder_id) is not None
-                else None
-            )
-            self.app_state.event_bus.emit(
-                ProjectEvents.PROJECT_ITEM_ADDED,
-                {
-                    "project": project,
-                    "item_id": dataset.id,
-                    "item_type": "dataset",
-                    "item_name": dataset.name,
-                    "item": dataset,
-                    "folder_id": reported_folder_id,
-                },
-            )
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, dataset).to_dict())
 
             self.logger.info("Created chart-analysis dataset '%s' (%s)", dataset.name, self.result_dataset_id)
             return CommandResult.SUCCESS
@@ -241,8 +228,11 @@ class AnalyzeChartSeriesCommand(Command):
     @override
     def undo(self) -> CommandResult:
         try:
-            if not self.result_dataset_id or get_current_project(self.app_context) is None:
+            project = get_current_project(self.app_context)
+            if not self.result_dataset_id or project is None:
                 return CommandResult.FAILURE
+            if self._dataset is not None:
+                self._dataset = latest(project, self._dataset)
             remove_result_dataset(self.app_state, self.result_dataset_id)
             return CommandResult.SUCCESS
         except Exception:

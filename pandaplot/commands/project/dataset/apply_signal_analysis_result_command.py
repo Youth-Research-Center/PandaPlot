@@ -14,6 +14,8 @@ from typing import override
 from pandaplot.analysis import SignalAnalysisResult
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import latest
+from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData
 from pandaplot.models.events.event_types import DatasetEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.state import AppContext, AppState
@@ -65,16 +67,7 @@ class ApplySignalAnalysisResultCommand(Command):
 
             project.add_item(dataset, parent_id=self.folder_id)
 
-            self.app_state.event_bus.emit(
-                DatasetEvents.DATASET_CREATED,
-                {
-                    "project": project,
-                    "dataset_id": self.result_dataset_id,
-                    "dataset_name": dataset.name,
-                    "folder_id": self.folder_id,
-                    "dataset_data": dataset.data,
-                },
-            )
+            self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(project, dataset).to_dict())
             self.logger.info(
                 "Created signal analysis dataset '%s' (%s)", dataset.name, self.result_dataset_id,
             )
@@ -97,15 +90,11 @@ class ApplySignalAnalysisResultCommand(Command):
 
             dataset = project.find_item(self.result_dataset_id)
             if dataset:
+                if self._dataset is not None:
+                    self._dataset = latest(project, self._dataset)
+                removed = DatasetDeletedData.for_item(project, dataset)
                 project.remove_item(dataset)
-                self.app_state.event_bus.emit(
-                    DatasetEvents.DATASET_DELETED,
-                    {
-                        "project": project,
-                        "dataset_id": self.result_dataset_id,
-                        "dataset_name": dataset.name,
-                    },
-                )
+                self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, removed.to_dict())
             return CommandResult.SUCCESS
 
         except Exception:
