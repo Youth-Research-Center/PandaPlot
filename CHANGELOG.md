@@ -13,6 +13,7 @@ into the GitHub Release notes automatically (see `RELEASING.md`).
 ## [Unreleased]
 
 ### Fixed
+- The Shapiro-Wilk normality test on a column with a single repeated value says that normality cannot be assessed with every SciPy version, instead of finding no evidence against normality with SciPy older than 1.18.
 - PandaPlot no longer crashes now and then while starting: the background loading of Matplotlib could block the main window's own loading of it.
 - Pressing **Tab** in the Statistical Tests, Signal Analysis, Chart Signal Analysis, Chart Analysis and Analysis Operations side panels now moves top to bottom through the input and parameter fields before reaching **Run**, **Preview**, **Apply** or **Clear**, including after switching the test or analysis method (#757).
 - After deleting a dataset and undoing the delete, undoing or redoing an earlier edit of that dataset (adding, deleting or renaming columns and rows, cell edits and pastes, dtype changes, transforms, preprocessing, analysis results, formula recomputes) now changes the dataset you see, instead of reporting success while nothing happened (#666).

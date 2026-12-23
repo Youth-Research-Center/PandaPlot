@@ -1,6 +1,7 @@
 """Golden paths through the real window, dialogs, commands and background import."""
 
-from collections.abc import Callable
+import shutil
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -386,6 +387,51 @@ def test_edit_project_details_from_the_file_menu_with_undo_and_redo(app_window: 
     app_window.main_menu.redo_action.trigger()
     assert project.name == "Renamed project"
     assert project.example_info.tag_ids == ("physics",)
+
+
+@pytest.fixture
+def read_only_examples(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Install one example into a read-only directory, as in a system-wide Python that the user cannot write to."""
+    directory = tmp_path / "site-packages" / "examples"
+    directory.mkdir(parents=True)
+    example = directory / "example.pplot"
+    shutil.copyfile(discover_example_projects()[0].path, example)
+    monkeypatch.setattr("pandaplot.utils.examples.get_examples_dir", lambda: directory)
+    example.chmod(0o444)
+    directory.chmod(0o555)
+    try:
+        yield directory
+    finally:
+        directory.chmod(0o755)
+        example.chmod(0o644)
+
+
+def test_saving_an_example_from_a_read_only_install_asks_for_a_new_location(
+    read_only_examples: Path, app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression (#658): nothing may be written next to the example, neither the project nor a temporary file."""
+    (example,) = discover_example_projects(read_only_examples)
+    original_bytes = Path(example.path).read_bytes()
+    state = app_window.app_context.app_state
+    saved_path = tmp_path / "my_copy.pplot"
+    monkeypatch.setattr(
+        "pandaplot.gui.controllers.ui_controller.QFileDialog.getSaveFileName", lambda *args, **kwargs: (str(saved_path), "Project files")
+    )
+
+    app_window.tab_container.command_manager.handle_example_project(example.path)
+    qtbot.waitUntil(lambda: state.has_project, timeout=10000)
+    assert state.project_file_path is None
+    app_window.app_context.get_command_executor().execute_command(
+        CreateEmptyDatasetCommand(app_window.app_context, dataset_name="Edit after opening")
+    )
+    click_menu(qtbot, app_window, "File", "Save")
+    qtbot.waitUntil(lambda: any(title == "Project Saved" for title, _ in app_window.test_messages), timeout=10000)
+
+    assert state.project_file_path == str(saved_path)
+    saved = app_window.app_context.get_manager(ProjectManager).load_project(str(saved_path))
+    assert "Edit after opening" in [item.name for item in saved.get_all_items()]
+    assert [path.name for path in read_only_examples.iterdir()] == ["example.pplot"]
+    assert Path(example.path).read_bytes() == original_bytes
 
 
 def test_example_opens_as_untitled_copy_and_save_never_overwrites_it(

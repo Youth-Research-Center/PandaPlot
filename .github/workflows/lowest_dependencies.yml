@@ -1,0 +1,45 @@
+name: Lowest dependencies
+
+# The whole test suite with the oldest version of every dependency that pyproject.toml allows, so that the declared floors stay true.
+# The other workflows run with the versions in uv.lock, or with the newest ones.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pandaplot/**"
+      - "pyproject.toml"
+      - ".github/workflows/lowest_dependencies.yml"
+  pull_request:
+    paths:
+      - "pyproject.toml"
+      - ".github/workflows/lowest_dependencies.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+      # `uv run` in the tests must keep this environment instead of syncing it back to uv.lock.
+      UV_NO_SYNC: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install Qt runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libdbus-1-3
+      - name: Install the lowest allowed dependencies
+        run: uv sync --resolution lowest-direct --group dev
+      - name: Run tests
+        run: uv run pytest tests --durations=25

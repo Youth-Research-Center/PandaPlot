@@ -448,8 +448,12 @@ class StatsEngine:
         name = str(columns[0].name)
         StatsEngine._require(condition=len(sample) >= 3, requirement="at least 3 valid observations")
 
-        res = stats.shapiro(sample)
-        stat, p = float(res.statistic), float(res.pvalue)
+        if np.ptp(sample) == 0:
+            # Undefined for a constant sample, but SciPy before 1.18 reports W = 1 and p = 1, which reads as "normal".
+            stat = p = float("nan")
+        else:
+            res = stats.shapiro(sample)
+            stat, p = float(res.statistic), float(res.pvalue)
 
         rows = [
             ("Test", "Shapiro-Wilk normality test"),

@@ -87,9 +87,9 @@ class TestStatsEngine:
         assert dict(result.rows)["Conclusion"] == result.conclusion
 
     def test_shapiro_undefined_p_value_reports_could_not_be_computed(self):
-        # Shapiro-Wilk on a constant column yields NaN for both the statistic and p-value.
-        with pytest.warns(RuntimeWarning):
-            result = StatsEngine.run_test(StatTestType.SHAPIRO, _cols(A=np.full(10, 3.0)))
+        # Undefined for a constant column, whatever the installed SciPy returns (p = 1 before SciPy 1.18).
+        result = StatsEngine.run_test(StatTestType.SHAPIRO, _cols(A=np.full(10, 3.0)))
+        assert np.isnan(result.statistic)
         assert np.isnan(result.p_value)
         assert "could not be computed" in result.conclusion
         assert "A" in result.conclusion
