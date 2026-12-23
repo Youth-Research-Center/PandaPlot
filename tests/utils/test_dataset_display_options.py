@@ -61,3 +61,38 @@ def test_non_dataset_items_are_excluded():
     options = dataset_display_options(project)
 
     assert [item_id for item_id, _ in options] == [dataset.id]
+
+
+def test_duplicates_in_the_same_folder_are_numbered():
+    project = Project(name="Test Project")
+    runs = Folder(name="Runs")
+    project.add_item(runs)
+    first, second, root_dataset = (Dataset(name="Data") for _ in range(3))
+    project.add_item(first, runs.id)
+    project.add_item(second, runs.id)
+    project.add_item(root_dataset)
+
+    options = dict(dataset_display_options(project))
+
+    assert options == {first.id: "Data  (Runs) #1", second.id: "Data  (Runs) #2", root_dataset.id: "Data  (project root)"}
+
+
+def test_a_name_that_looks_like_a_suffixed_label_stays_plain_and_unique():
+    project = Project(name="Test Project")
+    runs = Folder(name="Runs")
+    project.add_item(runs)
+    nested, root_dataset = Dataset(name="Data"), Dataset(name="Data")
+    project.add_item(nested, runs.id)
+    project.add_item(root_dataset)
+    lookalike, numbered_lookalike = Dataset(name="Data  (Runs)"), Dataset(name="Data  (Runs) #1")
+    project.add_item(lookalike)
+    project.add_item(numbered_lookalike)
+
+    options = dict(dataset_display_options(project))
+
+    assert options == {
+        nested.id: "Data  (Runs) #2",
+        root_dataset.id: "Data  (project root)",
+        lookalike.id: "Data  (Runs)",
+        numbered_lookalike.id: "Data  (Runs) #1",
+    }

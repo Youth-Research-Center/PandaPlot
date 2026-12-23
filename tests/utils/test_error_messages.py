@@ -68,6 +68,8 @@ _ROWS = [
     ("not_a_directory", _raise(NotADirectoryError("x")), "A folder was used", "Choose the file again."),
     ("disk_full", _raise(OSError(errno.ENOSPC, "x")), "not enough free disk space", "Free some space"),
     ("other_os_error", _raise(OSError(errno.EIO, "x")), "could not read or write", "file name and location"),
+    ("timeout", _raise(TimeoutError("x")), "took too long", "network drive"),
+    ("connection_reset", _raise(ConnectionResetError("x")), "connection was interrupted", "network drive"),
     ("bad_zip", lambda: zipfile.ZipFile(io.BytesIO(b"x")), "damaged or is not the type", "backup copy"),
     ("json", lambda: json.loads("x"), "Part of this file is damaged", "backup copy"),
     ("unicode", lambda: b"\xff".decode("utf-8"), "different encoding", "Latin-1"),

@@ -43,7 +43,7 @@ To build the executable installer locally:
 uv run python scripts/build_installer.py
 ```
 
-On Windows, the packaged executable runs without a console window (`--windows-console-mode=disable` in `pysidedeploy.spec`); logs still go to `~/.pandaplot/application.log` for debugging (set `PANDAPLOT_DEBUG=1` for verbose file logging).
+On Windows, the packaged executable runs without a console window (`--windows-console-mode=disable` in `pysidedeploy.spec`); logs still go to `~/.pandaplot/application.log` for debugging, with the previous log kept as `application.log.1` once it passes 5 MB (set `PANDAPLOT_DEBUG=1` for verbose file logging).
 
 ### GitHub Actions Release Workflow
 Builds are triggered manually via GitHub Actions under the **Actions** tab -> **Build Release Installer** workflow (`workflow_dispatch`), with two inputs:
