@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, locked_element_ids
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, locked_element_ids, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch, SketchElement
 from pandaplot.models.state import AppContext
 
@@ -68,6 +68,8 @@ class DeleteSketchElementsCommand(Command):
     def undo(self) -> CommandResult:
         if not self._removed:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "DeleteSketchElementsCommand.undo"):
+            return CommandResult.ABORTED
         if any(self.sketch.get_layer(layer_id) is None for layer_id, _index, _element in self._removed):
             self.logger.warning("Cannot undo delete: a layer of the deleted elements is gone from sketch '%s'", self.sketch.id)
             return CommandResult.FAILURE
@@ -83,6 +85,8 @@ class DeleteSketchElementsCommand(Command):
     def redo(self) -> CommandResult:
         if not self._removed:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "DeleteSketchElementsCommand.redo"):
+            return CommandResult.ABORTED
         removed = self._remove_all()
         if removed is None:
             self.logger.warning("Cannot redo delete: not every element of %s is in sketch '%s'", self.element_ids, self.sketch.id)

@@ -1,7 +1,7 @@
 from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch
 from pandaplot.models.state import AppContext
 
@@ -55,10 +55,14 @@ class RenameSketchLayerCommand(Command):
     def undo(self) -> CommandResult:
         if self._old_name is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "RenameSketchLayerCommand.undo"):
+            return CommandResult.ABORTED
         return self._set_name(self._old_name, "undo")
 
     @override
     def redo(self) -> CommandResult:
         if self._old_name is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "RenameSketchLayerCommand.redo"):
+            return CommandResult.ABORTED
         return self._set_name(self.new_name, "redo")

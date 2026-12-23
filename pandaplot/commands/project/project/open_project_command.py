@@ -29,6 +29,12 @@ class OpenProjectCommand(Command):
         return False
 
     @override
+    def occupies_undo_slot(self) -> bool:
+        """The wrapped LoadProjectCommand records itself for undo once the
+        project is installed."""
+        return False
+
+    @override
     def execute(self) -> CommandResult:
         """Execute the open project command."""
         try:
