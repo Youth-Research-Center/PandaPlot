@@ -71,7 +71,7 @@ Repository settings → Environments → New environment. The names are the ones
 
 ## Before a release
 
-1. CI is green on `main`.
+1. CI is green on `main`, including the Lowest dependencies workflow.
 2. The milestone's issues are closed.
 3. Every user-facing change has its entry under `[Unreleased]` in `CHANGELOG.md`.
 
