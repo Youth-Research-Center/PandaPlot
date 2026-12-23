@@ -23,6 +23,7 @@ class AppState:
         # whether a *newer* edit landed before its completion callback runs,
         # so it doesn't clobber that edit's dirty flag. See mark_saved().
         self._modification_revision: int = 0
+        self._project_request: int = 0
         # Single source of truth for "is a save of the current project
         # writing to disk right now" -- SaveProjectCommand (manual or
         # auto-save) is the only writer, but it's not the only place that
@@ -114,6 +115,19 @@ class AppState:
         self._is_modified = False
         self.event_bus.emit(ProjectEvents.PROJECT_MODIFIED_CHANGED, {"is_modified": False})
 
+    def begin_project_request(self) -> int:
+        """Register a request to change the open project, and return its number.
+
+        Every change of project counts as one, so work that finishes later can ask
+        is_latest_project_request() whether the user has chosen another project since.
+        """
+        self._project_request += 1
+        return self._project_request
+
+    def is_latest_project_request(self, request: int) -> bool:
+        """Whether no other project was opened, created, requested or closed after this request."""
+        return request == self._project_request
+
     def load_project(self, project: Project):
         """
         Load a project into the application state.
@@ -123,6 +137,8 @@ class AppState:
         """
         self.logger.info("Loading project: %s", project.name)
         old_project = self._current_project
+        if project is not old_project:
+            self.begin_project_request()
         self._current_project = project
         # A just-(re)loaded project -- new, opened from disk, or reloaded
         # after a save -- has no changes relative to what's on disk yet.
@@ -151,6 +167,7 @@ class AppState:
             # TODO(#210): add support for multiple projects
             old_project = self._current_project
 
+            self.begin_project_request()
             self._current_project = None
             # See load_project()'s matching comment: route through
             # mark_saved() rather than a direct assignment so a true

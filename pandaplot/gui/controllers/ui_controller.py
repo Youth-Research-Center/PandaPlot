@@ -1,4 +1,5 @@
 
+import os
 from typing import Literal
 
 from PySide6.QtGui import QColor
@@ -70,16 +71,25 @@ class UIController:
             default_name (str): Default filename
             
         Returns:
-            str: Selected file path, or None if cancelled
+            str: Selected file path, always ending in .pplot, or None if cancelled
         """
         file_path, _ = QFileDialog.getSaveFileName(
             self.parent_widget,
             "Save Project",
             default_name,
-            "Project files (*.pplot);;JSON files (*.json);;All files (*.*)"
+            "Project files (*.pplot)"
         )
-        
-        return file_path if file_path else None
+        if not file_path or file_path.lower().endswith(".pplot"):
+            return file_path or None
+
+        # Not every system dialog adds the extension. Where it did not, it also
+        # has not asked about replacing the file that will really be written.
+        file_path += ".pplot"
+        if os.path.exists(file_path) and not self.show_confirmation(
+            "Save Project", f"'{os.path.basename(file_path)}' already exists.\n\nDo you want to replace it?"
+        ):
+            return None
+        return file_path
     
     def show_new_project_dialog(self, default_name: str = "New Project") -> str | None:
         """

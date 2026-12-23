@@ -151,7 +151,7 @@ class AutoSaveManager:
         from pandaplot.commands.project.project.save_project_command import SaveProjectCommand
 
         self._logger.debug("Auto-saving project '%s'", project.name)
-        self._current_save = SaveProjectCommand(self._app_context)
+        self._current_save = SaveProjectCommand(self._app_context, flush_edits=False)
         try:
             self._app_context.get_command_executor().execute_command(self._current_save, track_undo=False)
         except Exception:

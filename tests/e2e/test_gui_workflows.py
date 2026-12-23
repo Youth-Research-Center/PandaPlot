@@ -642,3 +642,26 @@ def test_declining_to_replace_a_modified_project_opens_no_example_tab(
     assert prompts == ["Open Project"]
     assert state.current_project is before
     assert set(tabs.tabs) == tabs_before
+
+
+def test_save_right_after_typing_in_a_note_includes_the_text(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The editor commits text two seconds after the last key, and saving must not miss it (#798)."""
+    _project, note_id = _open_example_start_note(app_window, qtbot, "basic_statistics", previous=None)
+    tab = app_window.tab_container.tabs[note_id]
+    assert isinstance(tab, NoteTab)
+    saved_path = tmp_path / "typed.pplot"
+    monkeypatch.setattr(
+        "pandaplot.gui.controllers.ui_controller.QFileDialog.getSaveFileName",
+        lambda *args, **kwargs: (str(saved_path), "Project files"),
+    )
+
+    tab.note_editor.text_edit.setFocus()
+    qtbot.keyClicks(tab.note_editor.text_edit, "just typed")
+    assert tab.has_unsaved_changes()
+    click_menu(qtbot, app_window, "File", "Save")
+    qtbot.waitUntil(lambda: any(title == "Project Saved" for title, _ in app_window.test_messages), timeout=10000)
+
+    saved = app_window.app_context.get_manager(ProjectManager).load_project(str(saved_path))
+    assert "just typed" in saved.find_item(note_id).content

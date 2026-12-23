@@ -1,6 +1,9 @@
 from collections import OrderedDict
 from typing import Any, override
 
+import numpy as np
+import pandas as pd
+
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.dataset.add_columns_command import AddColumnsCommand
@@ -178,11 +181,8 @@ class EditBatchCommand(Command):
                 cols_to_add = self.end_column - current_cols + 1
                 self.logger.info(f"Need to add {cols_to_add} columns")
 
-                # Generate column names for new columns
-                new_column_names = []
-                for i in range(cols_to_add):
-                    new_col_index = current_cols + i
-                    new_column_names.append(f"Column_{new_col_index}")
+                new_column_names = self._unused_column_names(cols_to_add)
+                default_values = self._suit_values_to_new_columns(current_cols - self.start_column)
 
                 # Use AddColumnsCommand to add the required columns
                 if current_cols == 0:
@@ -204,7 +204,7 @@ class EditBatchCommand(Command):
                     column_names=new_column_names,
                     reference_positions=[current_cols - 1] * cols_to_add,  # Reference last column
                     side="right",  # Insert to the right of the last column
-                    default_values=[0] * cols_to_add  # Default to 0 for new columns
+                    default_values=default_values,
                 )
 
                 if add_columns_command.execute() is not CommandResult.SUCCESS:
@@ -262,6 +262,50 @@ class EditBatchCommand(Command):
             self.dataset = None
             self.project = None
             return CommandResult.FAILURE
+
+    def _unused_column_names(self, count: int) -> list[str]:
+        """Names for new columns that no column of the dataset has."""
+        assert self.dataset is not None and self.dataset.data is not None
+        used = {str(name) for name in self.dataset.data.columns}
+        names: list[str] = []
+        index = len(self.dataset.data.columns)
+        while len(names) < count:
+            name = f"Column_{index}"
+            if name not in used:
+                names.append(name)
+            index += 1
+        return names
+
+    def _suit_values_to_new_columns(self, first_new: int) -> list[Any]:
+        """Turn the values for new columns into numbers where a whole column is numeric.
+
+        Pasted cells arrive as text, and the columns they are for have no type yet.
+
+        Args:
+            first_new: Index in each row of new_data of the first value for a new column.
+
+        Returns:
+            For each new column, the value for its rows outside the edited range.
+        """
+        rows = [list(row) for row in self.new_data]
+        defaults: list[Any] = []
+        for column in range(first_new, len(rows[0])):
+            values = pd.Series([row[column] for row in rows], dtype="object")
+            present = values.map(lambda value: not (pd.api.types.is_scalar(value) and (pd.isna(value) or value == "")))
+            try:
+                numbers = pd.to_numeric(values.where(present, np.nan))
+            except (ValueError, TypeError):
+                numbers = None
+            if numbers is None or not present.any() or pd.api.types.is_bool_dtype(numbers.dtype):
+                defaults.append("")
+                converted = [str(value) if shown else "" for value, shown in zip(values, present, strict=True)]
+            else:
+                defaults.append(0 if pd.api.types.is_integer_dtype(numbers.dtype) else 0.0)
+                converted = numbers.tolist()
+            for row, value in zip(rows, converted, strict=True):
+                row[column] = value
+        self.new_data = rows
+        return defaults
 
     def _roll_back_cells(self) -> None:
         """Put back the cells a failed execute() had already overwritten."""

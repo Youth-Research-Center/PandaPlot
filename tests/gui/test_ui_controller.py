@@ -165,3 +165,31 @@ def test_show_error_message_deletes_the_box_after_it_closes(mock_message_box_cls
         UIController(None).show_error_message("Title", "Couldn't.", error=_description())
 
     box.deleteLater.assert_called_once_with()
+
+
+@pytest.mark.parametrize(("chosen", "exists", "replace", "expected"), [
+    ("lab.pplot", True, None, "lab.pplot"),
+    ("lab.PPLOT", False, None, "lab.PPLOT"),
+    ("lab", False, None, "lab.pplot"),
+    ("lab.v2", False, None, "lab.v2.pplot"),
+    ("lab", True, True, "lab.pplot"),
+    ("lab", True, False, None),
+])
+@patch("pandaplot.gui.controllers.ui_controller.QFileDialog.getSaveFileName")
+def test_save_project_dialog_adds_the_extension(mock_save, tmp_path, chosen, exists, replace, expected):
+    """Where the system dialog did not add it, replacing a file is asked here (#798)."""
+    if exists:
+        (tmp_path / "lab.pplot").write_text("other project", encoding="utf-8")
+    mock_save.return_value = (str(tmp_path / chosen), "")
+    controller = UIController()
+
+    with patch.object(controller, "show_confirmation", return_value=replace) as confirm:
+        path = controller.show_save_project_dialog("lab.pplot")
+
+    assert path == (str(tmp_path / expected) if expected else None)
+    assert confirm.call_count == (0 if replace is None else 1)
+
+
+@patch("pandaplot.gui.controllers.ui_controller.QFileDialog.getSaveFileName", return_value=("", ""))
+def test_cancelled_save_project_dialog_returns_none(_mock_save):
+    assert UIController().show_save_project_dialog() is None

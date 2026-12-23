@@ -225,3 +225,19 @@ def test_read_json_lines(tmp_path):
     path.write_text('{"a": 1}\n{"a": 2}\n', encoding="utf-8")
     df = read_dataframe(str(path), default_options(str(path)))
     assert df["a"].tolist() == [1, 2]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Time,300,350\n0,1.5,2.5\n1,1.6,2.6\n", True),
+    ("Time,300\n0,\n1,1.6\n", True),
+    ("NA,300\n0,1.5\n1,1.6\n", False),
+    ("-,300\n0,1.5\n1,1.6\n", False),
+    ("a,1\nb,2\nc,3\n", False),
+    ("a,300\n1,2\nx,3\n", False),
+])
+def test_detect_has_header_with_numeric_column_names(tmp_path, text, expected):
+    """A name above numbers makes a header, although other names are numbers (#798)."""
+    path = tmp_path / "data.csv"
+    path.write_text(text, encoding="utf-8")
+
+    assert detect_has_header(str(path), ",") is expected

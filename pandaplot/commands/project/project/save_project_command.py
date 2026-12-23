@@ -3,7 +3,7 @@ from typing import Any, override
 
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
-from pandaplot.commands.project.project.unsaved_changes import refuse_save_into_examples_dir, remember_session_project
+from pandaplot.commands.project.project.unsaved_changes import flush_pending_edits, refuse_save_into_examples_dir, remember_session_project
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.project import Project
@@ -20,9 +20,16 @@ class SaveProjectCommand(Command):
     This will save the project to its current file path, or prompt for a new path if needed.
     """
 
-    def __init__(self, app_context: AppContext):
+    def __init__(self, app_context: AppContext, *, flush_edits: bool = True):
+        """
+        Args:
+            app_context: The application context.
+            flush_edits: Commit text still being typed in an open note first, so the file includes it.
+                Auto-save leaves it out, because that text is committed moments later anyway.
+        """
         super().__init__()
         self.app_context = app_context
+        self.flush_edits = flush_edits
         self.app_state: AppState = app_context.get_app_state()
         self.ui_controller: UIController = app_context.get_ui_controller()
         self.task_scheduler: TaskScheduler = app_context.get_task_scheduler()
@@ -81,6 +88,12 @@ class SaveProjectCommand(Command):
                 self.logger.warning("SaveProjectCommand.execute: no project is currently loaded to save")
                 self.ui_controller.show_warning_message("Save Project", "No project is currently loaded to save.")
                 return CommandResult.FAILURE
+
+            if self.flush_edits and not flush_pending_edits(self.app_context):
+                self.logger.warning("SaveProjectCommand.execute: an open note could not be committed before saving")
+                self.ui_controller.show_warning_message(
+                    "Save Project", "The latest text in an open note could not be added to the project. The rest of the project will be saved."
+                )
 
             current_path = self.app_state.project_file_path
             if is_in_examples_dir(current_path):
