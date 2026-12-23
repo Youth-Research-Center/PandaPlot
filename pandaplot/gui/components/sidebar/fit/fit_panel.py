@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pandaplot.analysis.date_axis import is_date_axis
 from pandaplot.commands.base_command import CommandResult
 from pandaplot.commands.project.chart.apply_fit_command import ApplyFitCommand
 from pandaplot.commands.project.fit.perform_fit_command import PerformFitCommand
@@ -621,6 +622,9 @@ class FitPanel(SidebarPanel):
             )
             return None
 
+        if is_date_axis(df[x_column]) or is_date_axis(df[y_column]):
+            return None  # _fit_unavailable_reason() tells the user why
+
         mask = ~(pd.isna(df[x_column]) | pd.isna(df[y_column]))
         x_data = df[x_column][mask].values
         y_data = df[y_column][mask].values
@@ -809,6 +813,10 @@ class FitPanel(SidebarPanel):
         x_column = resolve_series_column(dataset, series.x_column_id, series.x_column)
         if not x_column or x_column not in dataset.data.columns:
             return "This series has no X column for curve fitting. Select an XY series or choose Custom... with X and Y columns."
+        y_column = resolve_series_column(dataset, series.y_column_id, series.y_column)
+        for column in (x_column, y_column):
+            if column in dataset.data.columns and is_date_axis(dataset.data[column]):
+                return f"Curve fits need numbers, but '{column}' contains dates. Use a numeric column, such as elapsed days."
         return None
 
     def _minimum_fit_points(self) -> int:

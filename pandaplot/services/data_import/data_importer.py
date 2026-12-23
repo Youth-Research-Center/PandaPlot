@@ -10,6 +10,7 @@ full-file import.
 
 import csv
 import os
+from collections.abc import Iterable
 from dataclasses import replace
 
 import pandas as pd
@@ -274,9 +275,27 @@ def _read_json(file_path: str, options: ImportOptions, nrows: int | None) -> pd.
 def _finalize_columns(df: pd.DataFrame, *, has_header: bool) -> pd.DataFrame:
     """
     Give headerless data friendly ``Column 1..N`` names instead of the integer
-    positions pandas assigns, so the imported dataset is readable.
+    positions pandas assigns, so the imported dataset is readable. Headers that
+    are not text (a year in an Excel header cell) become text, because column
+    names are text everywhere else in the app.
     """
     if not has_header:
         df = df.copy()
         df.columns = [f"Column {i + 1}" for i in range(df.shape[1])]
+    elif not all(isinstance(label, str) for label in df.columns):
+        df = df.copy()
+        df.columns = _unique_text_labels(df.columns)
     return df
+
+
+def _unique_text_labels(labels: Iterable[object]) -> list[str]:
+    """Return `labels` as text, numbering repeats the way pandas does (``2020``, ``2020.1``)."""
+    names: list[str] = []
+    for label in labels:
+        name = base = str(label)
+        repeat = 0
+        while name in names:
+            repeat += 1
+            name = f"{base}.{repeat}"
+        names.append(name)
+    return names

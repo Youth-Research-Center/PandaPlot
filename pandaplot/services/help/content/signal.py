@@ -68,7 +68,8 @@ _EXPLANATIONS: dict[SignalAnalysisType, str] = {
         "have been dropped, so it can differ from the row number in the table), its Value and, depending on the "
         "settings, extra columns such as Prominence. The four settings only keep peaks that pass every test, so adding "
         "restrictions can only remove peaks. All four start at values that remove nothing, except that Minimum height starts "
-        "at 0, which leaves out peaks lying below zero."
+        "at 0, which leaves out peaks lying below zero.\n\n"
+        "In the Chart Signal Analysis panel the result starts with the X position of each peak, so plotting it marks the peaks on the curve."
     ),
 }
 

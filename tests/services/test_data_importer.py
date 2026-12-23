@@ -225,3 +225,13 @@ def test_read_json_lines(tmp_path):
     path.write_text('{"a": 1}\n{"a": 2}\n', encoding="utf-8")
     df = read_dataframe(str(path), default_options(str(path)))
     assert df["a"].tolist() == [1, 2]
+
+
+def test_numeric_excel_headers_become_text(tmp_path):
+    path = tmp_path / "years.xlsx"
+    pd.DataFrame([[1, 2, 3]], columns=[2020, 2021, "2020"]).to_excel(path, index=False)
+
+    df = read_dataframe(str(path), default_options(str(path)))
+
+    assert df.columns.tolist() == ["2020", "2021", "2020.1"]
+    assert df.iloc[0].tolist() == [1, 2, 3]

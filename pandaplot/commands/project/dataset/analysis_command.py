@@ -71,6 +71,7 @@ class AnalysisCommand(BackgroundTaskCommand):
         self.dataset: Dataset | None = None
         self.column_existed_before = False
         self.original_data = None
+        self._dispatched_data: pd.DataFrame | None = None
 
         # Extract config
         self.analysis_type = AnalysisType(analysis_config["analysis_type"])
@@ -123,6 +124,7 @@ class AnalysisCommand(BackgroundTaskCommand):
             needed_columns = list(dict.fromkeys([self.x_column, self.y_column]))
             analysis_df = df[needed_columns].copy()
 
+            self._dispatched_data = analysis_df
             self._capture_dispatch_project(self.app_context)
             self._dispatch_task(
                 self.task_scheduler,
@@ -177,6 +179,12 @@ class AnalysisCommand(BackgroundTaskCommand):
             # stale column_existed_before/original_data would silently drop
             # or misrestore that other command's contribution on undo.
             current_dataset = self._get_dataset()
+            if self._source_data_changed(current_dataset):
+                message = "The data changed while the analysis was running. The result was discarded. Run the analysis again."
+                self.logger.warning(message)
+                self.ui_controller.show_warning_message("Analysis Cancelled", message)
+                self._notify_complete(CommandResult.FAILURE)
+                return
             if current_dataset is not None and current_dataset.data is not None:
                 self._store_original_state(current_dataset.data)
 
@@ -191,6 +199,16 @@ class AnalysisCommand(BackgroundTaskCommand):
             self.logger.exception("Error applying analysis result")
             self.ui_controller.show_error_message("Analysis Error", "Couldn't add the analysis result to the dataset.", error=e)
             self._notify_complete(CommandResult.FAILURE)
+
+    def _source_data_changed(self, dataset: Dataset | None) -> bool:
+        """Return whether the analyzed columns differ from the ones the result was computed from."""
+        if self._dispatched_data is None or dataset is None or dataset.data is None:
+            return False
+        dispatched, self._dispatched_data = self._dispatched_data, None
+        columns = list(dispatched.columns)
+        if any(column not in dataset.data.columns for column in columns):
+            return True
+        return not dataset.data[columns].equals(dispatched)
 
     def _build_apply_command(self, result: AnalysisResult, current_dataset: Dataset | None) -> Command:
         """The undoable command that stores `result`.

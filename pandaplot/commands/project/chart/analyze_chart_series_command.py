@@ -21,6 +21,7 @@ from typing import override
 import pandas as pd
 
 from pandaplot.analysis import AnalysisEngine, AnalysisType
+from pandaplot.analysis.date_axis import dates_from_elapsed_days, elapsed_days, is_date_axis
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.chart.chart_finder import ChartFinder
 from pandaplot.commands.project.chart.series_xy import (
@@ -109,7 +110,7 @@ class AnalyzeChartSeriesCommand(Command):
         except (ValueError, AttributeError):
             return 0
 
-    def resolve_point(self, index: int) -> tuple[float, float] | None:
+    def resolve_point(self, index: int) -> tuple[float | pd.Timestamp | pd.Timedelta, float] | None:
         """Return the resolved (x, y) at a source-series index, or None.
 
         Used by the UI to show the actual data point a segment start/end
@@ -122,7 +123,8 @@ class AnalyzeChartSeriesCommand(Command):
             x, y, _x_label, _y_label = self._resolve_xy_cached(chart)
             if not (0 <= index < len(x)):
                 return None
-            return float(x.iloc[index]), float(y.iloc[index])
+            x_value = x.iloc[index]
+            return x_value if is_date_axis(x) else float(x_value), float(y.iloc[index])
         except (ValueError, AttributeError):
             return None
 
@@ -149,12 +151,13 @@ class AnalyzeChartSeriesCommand(Command):
             return AnalysisEngine.interpolate_data(x, y, method, num_points, start, end)
         raise ValueError(f"Unsupported analysis type: {self.analysis_type}")
 
-    def _value_label(self, x_label: str, y_label: str) -> str:
-        """Build a descriptive name for the result column."""
+    def _value_label(self, x_label: str, y_label: str, *, date_x: bool = False) -> str:
+        """Build a descriptive name for the result column. With a date X
+        (`date_x`), slopes and areas are computed in days, so name the unit."""
         if self.analysis_type == AnalysisType.DERIVATIVE:
-            return f"d({y_label})/d{x_label}"
+            return f"d({y_label})/d{x_label}" + (" (per day)" if date_x else "")
         if self.analysis_type == AnalysisType.INTEGRAL:
-            return f"∫ {y_label} d{x_label}"
+            return f"∫ {y_label} d{x_label}" + (" (days)" if date_x else "")
         if self.analysis_type == AnalysisType.ARC_LENGTH:
             return f"arc length of {y_label}"
         if self.analysis_type == AnalysisType.SMOOTHING:
@@ -177,11 +180,19 @@ class AnalyzeChartSeriesCommand(Command):
         if len(x) < 2:
             raise UserFacingError("Series has too few points to analyze.")
 
-        result = self._run_engine(x, y)
-        value_label = self._value_label(x_label, y_label)
+        date_x = is_date_axis(x)
+        result = self._run_engine(elapsed_days(x) if date_x else x, y)
+        value_label = self._value_label(x_label, y_label, date_x=date_x)
+
+        result_x = pd.Series(result.x_data)
+        if date_x:
+            if self.analysis_type == AnalysisType.INTERPOLATION:
+                result_x = dates_from_elapsed_days(result_x, x)
+            else:
+                result_x = x.loc[result_x.index]
 
         results_df = pd.DataFrame({
-            x_label: pd.Series(result.x_data).reset_index(drop=True),
+            x_label: result_x.reset_index(drop=True),
             value_label: pd.Series(result.result_data).reset_index(drop=True),
         })
         op = self.analysis_type.value.replace("_", " ").title()

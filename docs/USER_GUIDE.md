@@ -221,6 +221,7 @@ Calculations are computed asynchronously in background threads via the `TaskSche
 #### Derivatives
 - Calculates numerical derivatives $dy/dx$ using standard second-order central finite differences (`numpy.gradient`).
 - Handles unequally spaced $x$-coordinates.
+- In **Chart Analysis**, a date X axis is measured in days: slopes are per day, and integrals are in days.
 
 #### Integration
 - Computes cumulative numerical integrals $Y(x) = \int_{x_0}^x y(t)\,dt$ using cumulative trapezoidal integration (`scipy.integrate.cumulative_trapezoid`).
@@ -231,7 +232,7 @@ Calculations are computed asynchronously in background threads via the `TaskSche
 
 #### Interpolation
 - Resamples or interpolates datasets to uniform grids or higher resolutions using cubic spline interpolation (`scipy.interpolate.CubicSpline`).
-- The result has its own X values, so it is added to the project as a new dataset (X and interpolated Y) instead of a column. **Points** may be larger than the number of rows, and only the rows in the Data Range are interpolated.
+- The result has its own X values, so it is added to the project as a new dataset (X and interpolated Y) instead of a column. **Points** may be larger than the number of rows, and only the rows in the Data Range are interpolated. Rows may be in any order, but cubic and quadratic interpolation need each X value to appear once.
 
 ### Curve Fitting
 Interactive curve fitting is available through the **Fit Panel** sidebar when viewing a Chart tab:
@@ -258,7 +259,7 @@ Interactive curve fitting is available through the **Fit Panel** sidebar when vi
 ### Signal Processing
 Access the **Signal Panel** for frequency-domain and peak detection tools:
 - **Fast Fourier Transform (FFT)**: Computes real FFT power spectral density distributions.
-- **Peak Detection**: Identifies local maxima/minima using height, prominence, and distance thresholds (`scipy.signal.find_peaks`).
+- **Peak Detection**: Identifies local maxima/minima using height, prominence, and distance thresholds (`scipy.signal.find_peaks`). In **Chart Signal Analysis**, the result lists the X position of each peak.
 - **Filtering**: Applies Butterworth low-pass, high-pass, band-pass, and band-stop digital filters (`scipy.signal.butter` and `filtfilt`).
 
 ### Statistical Analysis

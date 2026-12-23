@@ -8,6 +8,7 @@ series or a fitted curve — and stores the result as a new dataset.
 
 from typing import override
 
+import pandas as pd
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
@@ -28,6 +29,7 @@ from pandaplot.commands.project.chart.analyze_chart_series_command import (
 from pandaplot.commands.project.chart.create_chart_with_analysis_series_command import (
     build_quick_plot_command,
 )
+from pandaplot.commands.project.chart.series_xy import quick_plot_y_axis
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.number_input import IntegerInput
 from pandaplot.gui.components.common.p_button import PButton
@@ -38,6 +40,7 @@ from pandaplot.gui.components.sidebar.chart.chart_series_context_mixin import (
 from pandaplot.gui.components.sidebar.chart.series_result_messages import (
     format_apply_failure,
     format_preview_error,
+    format_series_point,
     format_series_result_preview,
 )
 from pandaplot.gui.components.sidebar.chart.series_source_picker import (
@@ -352,6 +355,7 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
                 command,
                 target_chart_id=target_chart_id,
                 folder_id=command.folder_id,
+                y_axis=quick_plot_y_axis(self.current_chart, command.source_index, target_chart_id, command.analysis_type),
             )
             success = executor.execute_command(CompositeCommand([command, plot_command], display_name="Analyze chart series"))
         else:
@@ -414,11 +418,10 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self._auto_name()
         self._update_range_labels()
 
-    def _format_point(self, point: tuple[float, float] | None) -> str:
+    def _format_point(self, point: tuple[float | pd.Timestamp | pd.Timedelta, float] | None) -> str:
         if point is None:
             return "–"
-        x, y = point
-        return f"x={x:.4g}, y={y:.4g}"
+        return format_series_point(*point)
 
     def _update_range_labels(self):
         source = self._selected_source()

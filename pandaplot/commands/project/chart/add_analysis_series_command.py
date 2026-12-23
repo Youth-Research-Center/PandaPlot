@@ -8,7 +8,7 @@ from pandaplot.commands.project.chart.add_series_command import AddSeriesCommand
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.models.chart.chart_type_spec import get_chart_type_spec, quick_plot_compatible
 from pandaplot.models.chart.series_type import SeriesType
-from pandaplot.models.project.items.chart import Chart, DataSeries
+from pandaplot.models.project.items.chart import Chart, DataSeries, YAxis
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state import AppContext
 
@@ -18,11 +18,12 @@ class AddAnalysisSeriesCommand(Command):
     and adds the dataset's result as a new data series on a specified chart.
     """
 
-    def __init__(self, app_context: AppContext, chart_id: str, dataset_command: Command):
+    def __init__(self, app_context: AppContext, chart_id: str, dataset_command: Command, *, y_axis: YAxis = YAxis.PRIMARY):
         super().__init__()
         self.app_context = app_context
         self.chart_id = chart_id
         self.dataset_command = dataset_command
+        self.y_axis = y_axis
         self._delegate: AddSeriesCommand | None = None
 
     @override
@@ -71,7 +72,7 @@ class AddAnalysisSeriesCommand(Command):
 
         # Result datasets follow "first two columns are the (x, y) curve,
         # any further columns are optional per-point metadata" -- e.g. Peak
-        # Detection always leads with Index/Value and only conditionally
+        # Detection always leads with X/Value and only conditionally
         # appends Height/Prominence/threshold columns depending on which
         # scipy properties were requested, so a >2-column result is normal
         # there and the trailing columns should just be ignored. STFT is the
@@ -120,6 +121,7 @@ class AddAnalysisSeriesCommand(Command):
             y_column=y_name,
             label=y_name,
             series_type=series_type,
+            y_axis=self.y_axis,
         )
 
         self._delegate = AddSeriesCommand(
