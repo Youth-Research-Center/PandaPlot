@@ -690,7 +690,7 @@ class TestDeleteItemCommandChartSeriesCascade:
 
         command.execute()
 
-        app_context.event_bus.emit.assert_any_call(ChartEvents.CHART_UPDATED, {"chart_id": chart.id})
+        app_context.event_bus.emit.assert_any_call(ChartEvents.CHART_UPDATED, {"chart_id": chart.id, "chart": chart})
 
     def test_execute_leaves_unrelated_charts_untouched(self, mock_app_context, project_with_chart):
         """A chart with no series referencing the deleted dataset must not
@@ -718,7 +718,7 @@ class TestDeleteItemCommandChartSeriesCascade:
 
         restored_chart = project.find_item("chart-1")
         assert [s.dataset_id for s in restored_chart.data_series] == ["ds-1", "ds-other"]
-        app_context.event_bus.emit.assert_any_call(ChartEvents.CHART_UPDATED, {"chart_id": chart.id})
+        app_context.event_bus.emit.assert_any_call(ChartEvents.CHART_UPDATED, {"chart_id": chart.id, "chart": chart})
 
     def test_redo_removes_the_series_again(self, mock_app_context, project_with_chart):
         """Regression: redo must re-strip the series undo() just restored,

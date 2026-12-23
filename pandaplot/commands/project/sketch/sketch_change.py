@@ -1,8 +1,43 @@
-"""Helpers shared by the sketch element commands."""
+"""Helpers shared by the sketch commands."""
+import logging
+from typing import Protocol
+
+from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.models.events import SketchEvents
 from pandaplot.models.events.event_data import SketchChangedData
 from pandaplot.models.project.items.sketch import Sketch
 from pandaplot.models.state import AppContext
+
+
+class SketchCommand(Protocol):
+    """A command that changed one sketch and kept it as ``sketch``."""
+
+    app_context: AppContext
+    sketch: Sketch
+    logger: logging.Logger
+
+
+def rebind_live_sketch(command: SketchCommand, action: str) -> bool:
+    """Point ``command.sketch`` at the live sketch with the same id before an undo or redo.
+
+    Deleting a sketch and undoing the delete puts a copy in the project, so the object
+    the command changed in execute() may be detached, and edits to it would never be seen.
+
+    Args:
+        command: The command about to undo or redo.
+        action: What is being attempted, such as ``"RenameSketchLayerCommand.undo"``, for the warning.
+
+    Returns:
+        False, with a warning logged, if the sketch is not in the current project. The caller then
+        returns ``CommandResult.ABORTED`` without changing anything.
+    """
+    project = get_current_project(command.app_context)
+    item = project.find_item(command.sketch.id) if project is not None else None
+    if not isinstance(item, Sketch):
+        command.logger.warning("%s: sketch '%s' no longer exists; nothing changed", action, command.sketch.id)
+        return False
+    command.sketch = item
+    return True
 
 
 def emit_sketch_changed(app_context: AppContext, sketch: Sketch) -> None:

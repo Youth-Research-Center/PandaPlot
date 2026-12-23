@@ -13,10 +13,11 @@ from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.dataset.column_change_events import emit_columns_changed
 from pandaplot.commands.project.dataset.column_identity import keep_created_column_ids
-from pandaplot.commands.project.dataset.formula_guard import refuse_live_formula_edit
+from pandaplot.commands.project.dataset.formula_guard import detach_formulas, refuse_live_formula_edit, restore_formulas
 from pandaplot.commands.project.dataset.live_dataset import rebind_live_dataset
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.project.items import Dataset
+from pandaplot.models.project.items.formula_column import FormulaColumnSpec
 from pandaplot.models.state.app_context import AppContext
 
 
@@ -57,6 +58,8 @@ class PreprocessColumnCommand(Command):
         self.dataset: Dataset | None = None
         self._undo_state: list[tuple[str, bool, pd.Series | None]] = []
         self._created_column_ids: dict[str, str] = {}
+        # Formulas of replaced columns, put back by undo().
+        self._detached_formulas: dict[str, FormulaColumnSpec] = {}
 
     def _target_name(self, source_column: str) -> str:
         """Resolve the result column name for a source column."""
@@ -105,6 +108,7 @@ class PreprocessColumnCommand(Command):
                 df[target] = result.data
 
             self.dataset.set_data(df)
+            self._detached_formulas = detach_formulas(self.dataset, replaced_columns)
             # redo() re-runs execute(): give the created columns back their first ids (#667).
             self._created_column_ids = keep_created_column_ids(self.dataset, added_columns, self._created_column_ids)
             emit_columns_changed(
@@ -148,6 +152,7 @@ class PreprocessColumnCommand(Command):
                     df = df.drop(columns=[target])
 
             self.dataset.set_data(df)
+            restore_formulas(self.dataset, self._detached_formulas)
             self._emit_undo_events(removed_positions, restored_columns)
             self.logger.info("Preprocessing undone (%s)", self.method.value)
             return CommandResult.SUCCESS
@@ -202,6 +207,7 @@ class PreprocessColumnCommand(Command):
         """Release the per-column undo state held for undo once this
         command is dropped from the stacks for good (see Command.cleanup)."""
         self._undo_state = []
+        self._detached_formulas = {}
 
     def _get_dataset(self) -> Dataset | None:
         """Get the dataset from the app context."""

@@ -40,6 +40,12 @@ class ChangeSettingsCommand(Command):
         return False
 
     @override
+    def invalidates_redo(self) -> bool:
+        """Settings are independent of the project, so undone project edits
+        can still be redone."""
+        return False
+
+    @override
     def execute(self) -> CommandResult:
         before = self.config_manager.as_dict()
         self.old_mapping = self._extract_matching(before, self.new_mapping)

@@ -1170,7 +1170,7 @@ class TestChartDependencyHook:
     def test_dependency_update_event_returns_chart_updated(self):
         chart = Chart(id="chart-1", name="Chart")
 
-        assert chart.dependency_update_event() == (ChartEvents.CHART_UPDATED, {"chart_id": "chart-1"})
+        assert chart.dependency_update_event() == (ChartEvents.CHART_UPDATED, {"chart_id": "chart-1", "chart": chart})
 
     def test_on_items_removed_is_a_no_op_when_only_a_fit_overlaps(self):
         """A chart whose only reference to a removed dataset is via a

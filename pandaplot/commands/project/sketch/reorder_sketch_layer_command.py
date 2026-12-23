@@ -1,7 +1,7 @@
 from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch
 from pandaplot.models.state import AppContext
 
@@ -48,10 +48,14 @@ class ReorderSketchLayerCommand(Command):
     def undo(self) -> CommandResult:
         if self._old_index is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "ReorderSketchLayerCommand.undo"):
+            return CommandResult.ABORTED
         return self._move_to(self._old_index, "undo")
 
     @override
     def redo(self) -> CommandResult:
         if self._old_index is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "ReorderSketchLayerCommand.redo"):
+            return CommandResult.ABORTED
         return self._move_to(self.new_index, "redo")

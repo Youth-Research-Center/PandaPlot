@@ -596,7 +596,8 @@ class DeleteColumnsCommand(Command):
             if self.dataset and self.original_data is not None and self.column_positions:
                 # Restore original data, then the saved id registry so restored
                 # columns keep their original ids (see execute()).
-                self.dataset.set_data(self.original_data)
+                # A copy: earlier commands in the history edit the dataset's frame in place.
+                self.dataset.set_data(self.original_data.copy())
                 if self.original_column_ids is not None:
                     self.dataset.column_ids = OrderedDict(self.original_column_ids)
                 if self.original_column_roles is not None:

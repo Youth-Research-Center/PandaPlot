@@ -89,3 +89,18 @@ def test_reset_status_ignores_editor_deleted_before_timer_fires():
     widget._reset_status()  # must not raise
 
     widget.update_status.assert_called_once_with("Ready")
+
+
+def test_save_content_of_an_unchanged_note_counts_as_saved():
+    """EditNoteCommand is a no-op when the note already has this text, which execute_command() reports as False."""
+    widget = _widget(execute_command_result=False)
+    executor = widget.app_context.get_command_executor.return_value
+
+    def execute(command, **_kwargs):
+        command.unchanged = True
+        return False
+
+    executor.execute_command.side_effect = execute
+
+    assert widget.save_content() is True
+    assert widget.is_modified is False

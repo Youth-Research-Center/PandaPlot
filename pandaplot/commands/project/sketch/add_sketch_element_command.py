@@ -1,7 +1,7 @@
 from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch, SketchElement
 from pandaplot.models.state import AppContext
 
@@ -9,7 +9,7 @@ from pandaplot.models.state import AppContext
 class AddSketchElementCommand(Command):
     """Add a drawn element to a layer of a sketch.
 
-    Redo re-inserts the same element object at the same index, so later
+    Redo re-inserts the element that undo removed at the same index, so later
     commands that refer to its id keep working.
     """
 
@@ -52,8 +52,11 @@ class AddSketchElementCommand(Command):
     def undo(self) -> CommandResult:
         if self._inserted_index is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "AddSketchElementCommand.undo"):
+            return CommandResult.ABORTED
         try:
-            self.sketch.remove_element(self.element.id)
+            # Keep the element the sketch held: later undos may have changed a copy of ours.
+            _layer, self.element, _index = self.sketch.remove_element(self.element.id)
         except KeyError:
             self.logger.warning("Cannot undo add: element '%s' is no longer in sketch '%s'", self.element.id, self.sketch.id)
             return CommandResult.FAILURE
@@ -64,6 +67,8 @@ class AddSketchElementCommand(Command):
     def redo(self) -> CommandResult:
         if self._inserted_index is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "AddSketchElementCommand.redo"):
+            return CommandResult.ABORTED
         try:
             self.sketch.add_element(self.layer_id, self.element, self._inserted_index)
         except (KeyError, ValueError):

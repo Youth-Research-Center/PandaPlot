@@ -36,6 +36,7 @@ class DeleteItemCommand(Command):
         self._deleted_snapshot: Item | None = None
         self.parent_item: Item | None = None
         self._deleted_index: int | None = None
+        self._parent_modified_at: str | None = None
 
         # Items whose on_items_removed() hook fired because they referenced
         # something being deleted, keyed by item id -- captured fresh in
@@ -83,9 +84,14 @@ class DeleteItemCommand(Command):
                 item.restore_removed_items_snapshot(snapshot)
                 self._emit_dependency_update_event(item)
 
+    def _parent_collection(self, project, item: Item) -> Item:
+        """The collection that holds `item`; the project root for a top-level item."""
+        parent = project.find_item(item.parent_id) if item.parent_id else None
+        return parent if parent is not None else project.root
+
     def _sibling_index(self, project, item: Item) -> int | None:
         """Position of `item` among its siblings, so undo() can put it back."""
-        parent = project.find_item(item.parent_id) if item.parent_id else project.root
+        parent = self._parent_collection(project, item)
         if not isinstance(parent, ItemCollection):
             return None
         keys = list(parent.items.keys())
@@ -192,6 +198,7 @@ class DeleteItemCommand(Command):
             item_data = item.to_dict()
             item_snapshot = deepcopy(item)
             sibling_index = self._sibling_index(project, item)
+            parent_modified_at = self._parent_collection(project, item).modified_at
             descendants = self._descendant_removal_payloads(item)
             self._apply_dependency_cleanup(project, self._collect_ids_under(item))
 
@@ -199,6 +206,7 @@ class DeleteItemCommand(Command):
             self._remove_with_rollback(project, item)
 
             self._deleted_index = sibling_index
+            self._parent_modified_at = parent_modified_at
             self.deleted_item_class = item_class
             self.deleted_item_data = item_data
             self._deleted_snapshot = item_snapshot
@@ -259,6 +267,8 @@ class DeleteItemCommand(Command):
 
             # Add the item back to the project
             project.add_item(restored_item, parent_id=parent_id, index=self._deleted_index)
+            if self._parent_modified_at is not None:
+                self._parent_collection(project, restored_item).modified_at = self._parent_modified_at
 
             # Restore any items this delete had cascaded into.
             self._restore_dependency_cleanup(project)
@@ -317,6 +327,7 @@ class DeleteItemCommand(Command):
             item_data = item.to_dict()
             item_snapshot = deepcopy(item)
             sibling_index = self._sibling_index(project, item)
+            parent_modified_at = self._parent_collection(project, item).modified_at
             descendants = self._descendant_removal_payloads(item)
 
             # Re-run the dependency cascade -- undo() put those references
@@ -339,6 +350,7 @@ class DeleteItemCommand(Command):
                 return CommandResult.ABORTED
             self.deleted_item_data = item_data
             self._deleted_index = sibling_index
+            self._parent_modified_at = parent_modified_at
             self._deleted_snapshot = item_snapshot
 
             # Get item info for logging and events
