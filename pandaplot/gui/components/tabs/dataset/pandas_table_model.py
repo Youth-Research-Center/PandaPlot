@@ -23,7 +23,7 @@ from pandaplot.models.events.event_data import (
 from pandaplot.models.events.event_types import DatasetEvents, DatasetOperationEvents
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state.app_context import AppContext
-from pandaplot.utils.datetime import parse_timestamp_or_nat
+from pandaplot.utils.errors import UserFacingError
 from pandaplot.utils.pandas import convert_value
 
 LIVE_FORMULA_CELL_TOOLTIP = "Computed by a live formula. Edit its source column to change this value."
@@ -44,7 +44,7 @@ class PandasTableModel(QAbstractTableModel):
         # actual WidgetExtension descendants.
         self._subscriptions: list[tuple[str, Any]] = []
         self.setup_event_subscriptions()
-    
+
     @override
     def rowCount(self, parent: QModelIndex | None = None) -> int:
         """Return the number of rows in the DataFrame."""
@@ -54,7 +54,7 @@ class PandasTableModel(QAbstractTableModel):
     def columnCount(self, parent: QModelIndex | None = None) -> int:
         """Return the number of columns in the DataFrame."""
         return len(self._dataset.data.columns)
-    
+
     def _is_live_formula_column(self, column: int) -> bool:
         """Whether the column at ``column`` is derived data that can't be edited by hand (#154)."""
         columns = self._dataset.data.columns
@@ -79,7 +79,7 @@ class PandasTableModel(QAbstractTableModel):
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             return "" if pd.isna(value) else str(value)
         return None
-    
+
     def _is_for_other_dataset(self, event: dict) -> bool:
         """Whether ``event`` is about a dataset other than the one this model shows.
 
@@ -138,7 +138,7 @@ class PandasTableModel(QAbstractTableModel):
         positions = event_data.row_positions
         self.beginInsertRows(QModelIndex(), min(positions), max(positions))
         self.endInsertRows()
-    
+
     def on_remove_row_event(self, event):
         if self._is_for_other_dataset(event):
             return
@@ -176,21 +176,6 @@ class PandasTableModel(QAbstractTableModel):
         """Return the current dtype, including changes after import/undo."""
         return self._dataset.data.dtypes.iloc[column]
 
-    def _datetime_value(self, value: Any, dtype: Any) -> Any:
-        if value is None or (isinstance(value, str) and not value.strip()) or pd.isna(value):
-            return pd.NaT
-        timestamp = parse_timestamp_or_nat(value)
-        if pd.isna(timestamp):
-            raise ValueError(f"Invalid date/time value: {value!r}")
-        timezone = getattr(dtype, "tz", None)
-        if timezone is not None:
-            if timestamp.tzinfo is None:
-                return timestamp.tz_localize(timezone, ambiguous="raise", nonexistent="raise")
-            return timestamp.tz_convert(timezone)
-        if timestamp.tzinfo is not None:
-            raise ValueError("A timezone-aware value cannot be entered in a naive datetime column")
-        return timestamp
-
     def setData(self, index: QModelIndex, value: Any, role: int = Qt.ItemDataRole.EditRole) -> bool:
         """
         Set data for the given index.
@@ -206,35 +191,36 @@ class PandasTableModel(QAbstractTableModel):
         if not index.isValid():
             self.logger.debug("setData failed - invalid index")
             return False
-            
+
         if role != Qt.ItemDataRole.EditRole:
             self.logger.debug("setData failed - wrong role: %s", role)
             return False
-        
+
         row = index.row()
         col = index.column()
         if self._is_live_formula_column(col):
             self.logger.debug("setData refused - column %s is a live formula column", col)
             return False
+        if isinstance(value, str) and value == self.data(index, Qt.ItemDataRole.EditRole):
+            return True  # The editor was closed without changing the text.
         dtype = self.column_dtype(col)
-        if pd.api.types.is_datetime64_any_dtype(dtype):
-            try:
-                converted_value = self._datetime_value(value, dtype)
-                # Validate the column's actual unit/range before dispatching
-                # an undoable mutation (e.g. datetime64[ns] has finite bounds).
-                pd.array([converted_value], dtype=dtype)
-            except (ValueError, TypeError, OverflowError):
-                return False
+        is_date_column = pd.api.types.is_datetime64_any_dtype(dtype)
+        try:
+            converted_value = convert_value(value, dtype)
+        except UserFacingError as e:
+            self.logger.debug("setData refused - value does not fit column %s: %s", col, e)
+            # The date editor stays open and explains the format itself.
+            if not is_date_column:
+                self.app_context.get_ui_controller().show_warning_message("Edit Cell", str(e))
+            return False
+        if is_date_column:
             old_value = self._dataset.data.iloc[row, col]
             if (pd.isna(old_value) and pd.isna(converted_value)) or old_value == converted_value:
                 return True
-        else:
-            converted_value = convert_value(value, dtype)
-        #self._dataset.data.iloc[row, col] = converted_value
         editCommand = EditCommand(self.app_context, self._dataset.id, (row, col,), self._dataset.data.iloc[row, col], converted_value)
         return self.app_context.command_executor.execute_command(editCommand)
-    
-    def headerData(self, section: int, orientation: Qt.Orientation, 
+
+    def headerData(self, section: int, orientation: Qt.Orientation,
                    role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         """
         Return header data for the given section and orientation.
@@ -258,7 +244,7 @@ class PandasTableModel(QAbstractTableModel):
             return str(self._dataset.data.columns[section])
         else:
             return str(section + 1)  # 1-based row numbers like Excel
-    
+
     def flags(self, index: QModelIndex) -> Qt.ItemFlag:
         """
         Return the flags for the given index.
@@ -271,7 +257,7 @@ class PandasTableModel(QAbstractTableModel):
         """
         if not index.isValid():
             return Qt.ItemFlag.NoItemFlags
-        
+
         # Cells are selectable, enabled, and editable (Excel-like) -- except in
         # a live formula column, whose values follow from its source columns.
         flags = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled

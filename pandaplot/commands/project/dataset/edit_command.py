@@ -1,5 +1,7 @@
 from typing import override
 
+import pandas as pd
+
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.dataset.formula_guard import refuse_live_formula_edit
@@ -21,6 +23,9 @@ class EditCommand(Command):
         self.index = index
         self.new_value = new_value
         self.old_value = old_value
+
+        # The whole column as it was, kept only when the edit changed its dtype (clearing an int64 cell makes it float64).
+        self._column_before_dtype_change: pd.Series | None = None
 
         self.project = None
         self.dataset = None
@@ -87,7 +92,10 @@ class EditCommand(Command):
                 self.project = None
                 return CommandResult.FAILURE
 
+            column_before = self.dataset.data.iloc[:, self.index[1]].copy()
             self.dataset.data.iloc[self.index[0], self.index[1]] = self.new_value
+            if self.dataset.data.dtypes.iloc[self.index[1]] != column_before.dtype:
+                self._column_before_dtype_change = column_before
             self.dataset.set_data(self.dataset.data)
             self.app_context.event_bus.emit(DatasetEvents.DATASET_DATA_CHANGED, DatasetDataChangedData(
                     dataset_id=self.dataset_id,
@@ -112,7 +120,10 @@ class EditCommand(Command):
             )
             return CommandResult.FAILURE
 
-        self.dataset.data.iloc[self.index[0], self.index[1]] = self.old_value
+        if self._column_before_dtype_change is not None:
+            self.dataset.data.isetitem(self.index[1], self._column_before_dtype_change.copy())
+        else:
+            self.dataset.data.iloc[self.index[0], self.index[1]] = self.old_value
         self.dataset.set_data(self.dataset.data)
         self.app_context.event_bus.emit(DatasetEvents.DATASET_DATA_CHANGED, DatasetDataChangedData(
                     dataset_id=self.dataset_id,
@@ -142,8 +153,9 @@ class EditCommand(Command):
 
     @override
     def cleanup(self) -> None:
-        """Release the live Dataset/project references held for undo once
-        this command is dropped from the stacks for good (see
+        """Release the live Dataset/project references and the column held
+        for undo once this command is dropped from the stacks for good (see
         Command.cleanup)."""
+        self._column_before_dtype_change = None
         self.dataset = None
         self.project = None
