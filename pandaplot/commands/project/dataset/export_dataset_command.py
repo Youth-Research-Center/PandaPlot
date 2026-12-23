@@ -1,6 +1,9 @@
 import os
 from collections.abc import Callable
+from functools import partial
 from typing import Any, ClassVar, override
+
+import pandas as pd
 
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
@@ -8,7 +11,9 @@ from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.models.state.app_state import AppState
+from pandaplot.services.data_export.dataset_writers import write_excel, write_html, write_json_records
 from pandaplot.services.qtasks import TaskScheduler
+from pandaplot.utils.atomic_file import replace_on_success
 from pandaplot.utils.error_messages import describe_error, describe_failure
 
 
@@ -33,13 +38,13 @@ class ExportDatasetCommand(Command):
         "Excel Workbook": {
             "extension": ".xlsx",
             "method": "to_excel",
-            "kwargs": {"index": False},
+            "kwargs": {},
             "description": "Excel files"
         },
         "JSON (Records format)": {
             "extension": ".json",
             "method": "to_json",
-            "kwargs": {"orient": "records", "indent": 2},
+            "kwargs": {},
             "description": "JSON files"
         },
         "Parquet": {
@@ -51,7 +56,7 @@ class ExportDatasetCommand(Command):
         "HTML Table": {
             "extension": ".html",
             "method": "to_html",
-            "kwargs": {"index": False},
+            "kwargs": {},
             "description": "HTML files"
         },
         "Pickle (pandas format)": {
@@ -60,6 +65,12 @@ class ExportDatasetCommand(Command):
             "kwargs": {},
             "description": "Pickle files"
         }
+    }
+
+    WRITERS: ClassVar[dict[str, Callable[[pd.DataFrame, str], None]]] = {
+        "to_json": write_json_records,
+        "to_excel": write_excel,
+        "to_html": write_html,
     }
 
     def __init__(self, app_context: AppContext, dataset_id: str):
@@ -220,7 +231,6 @@ class ExportDatasetCommand(Command):
             if progress_callback:
                 progress_callback(0.3)  # Format info retrieved
                 
-            # Get the export method from pandas DataFrame
             if not hasattr(self.dataset.data, method_name):
                 error_msg = f"DataFrame does not have method: {method_name}"
                 self.logger.error(error_msg)
@@ -231,7 +241,13 @@ class ExportDatasetCommand(Command):
                     "path": None,
                 }
             
-            export_method = getattr(self.dataset.data, method_name)
+            # A writer of our own where the pandas method changes the data.
+            writer = self.WRITERS.get(method_name)
+            if writer is not None:
+                export_method = partial(writer, self.dataset.data)
+                method_kwargs = {}
+            else:
+                export_method = getattr(self.dataset.data, method_name)
             
             if progress_callback:
                 progress_callback(0.4)  # Export method ready
@@ -248,7 +264,7 @@ class ExportDatasetCommand(Command):
             if method_name == "to_excel":
                 # For Excel, we might need to install openpyxl
                 try:
-                    export_method(self.export_path, **method_kwargs)
+                    self._write(export_method, method_kwargs)
                 except ImportError as e:
                     if "openpyxl" in str(e):
                         return {
@@ -261,7 +277,7 @@ class ExportDatasetCommand(Command):
             elif method_name == "to_parquet":
                 # For Parquet, we might need to install pyarrow or fastparquet
                 try:
-                    export_method(self.export_path, **method_kwargs)
+                    self._write(export_method, method_kwargs)
                 except ImportError as e:
                     if any(lib in str(e) for lib in ["pyarrow", "fastparquet"]):
                         return {
@@ -273,7 +289,7 @@ class ExportDatasetCommand(Command):
                     raise
             else:
                 # Standard export
-                export_method(self.export_path, **method_kwargs)
+                self._write(export_method, method_kwargs)
             
             if progress_callback:
                 progress_callback(0.9)  # Export complete
@@ -289,6 +305,12 @@ class ExportDatasetCommand(Command):
             error_msg = f"Error during data export: {e!s}"
             self.logger.exception(error_msg)
             return {"success": False, "error": error_msg, "error_description": describe_error(e), "path": None}
+
+    def _write(self, export_method: Callable[..., Any], method_kwargs: dict[str, Any]) -> None:
+        """Run the export so that a failure leaves an existing file as it was."""
+        assert self.export_path is not None
+        with replace_on_success(self.export_path) as temp_path:
+            export_method(temp_path, **method_kwargs)
 
     def _on_export_result(self, result: dict):
         """Handle successful completion of export task."""

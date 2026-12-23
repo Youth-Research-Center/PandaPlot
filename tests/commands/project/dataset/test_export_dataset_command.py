@@ -4,9 +4,11 @@ Only exercises the warning-logging behavior added when execute()/redo()
 early-return on a genuine failure condition; not a full command test suite.
 """
 
+import json
 import logging
 from unittest.mock import Mock
 
+import openpyxl
 import pandas as pd
 import pytest
 
@@ -158,7 +160,7 @@ class TestExportFailureMessages:
         assert result["success"] is False
         description = result["error_description"]
         assert isinstance(description, ErrorDescription)
-        assert description.reason == "The computer could not read or write the file."
+        assert description.reason == "A folder was used where a file was expected, or the other way round."
         assert description.details
 
     def test_non_exception_failure_keeps_its_plain_reason(self, mock_app_context):
@@ -383,16 +385,94 @@ class TestExportTask:
         assert result["error"].startswith("Error during data export:")
         assert "install" not in result["error"]
 
-    @pytest.mark.parametrize(("export_format", "method_name"), [("Excel Workbook", "to_excel"), ("Parquet", "to_parquet")])
-    def test_optional_writer_formats_call_the_pandas_writer(self, mock_app_context, tmp_path, monkeypatch, export_format, method_name):
-        target = str(tmp_path / "out.bin")
-        command = self._command(mock_app_context, target, export_format)
-        writer = Mock()
-        monkeypatch.setattr(pd.DataFrame, method_name, writer)
+    def test_parquet_uses_the_pandas_writer(self, mock_app_context, tmp_path, monkeypatch):
+        target = tmp_path / "out.parquet"
+        command = self._command(mock_app_context, str(target), "Parquet")
+
+        def write(_data, path, *, index):
+            assert index is False
+            with open(path, "wb") as handle:
+                handle.write(b"parquet")
+
+        monkeypatch.setattr(pd.DataFrame, "to_parquet", write)
 
         assert command._export_data_task(None)["success"] is True
 
-        writer.assert_called_once_with(target, index=False)
+        assert target.read_bytes() == b"parquet"
+
+    def test_excel_text_stays_text(self, mock_app_context, tmp_path):
+        """Text that starts with "=" must not become a formula (#795)."""
+        target = tmp_path / "out.xlsx"
+        command = self._command(mock_app_context, str(target), "Excel Workbook")
+        command.dataset.data = pd.DataFrame({"t": ["=1+1", "#N/A", "ok"], "=n": [1.5, 2.5, 3.5]})
+
+        assert command._export_data_task(None)["success"] is True
+
+        rows = list(openpyxl.load_workbook(target).active.iter_rows())
+        assert [[cell.value for cell in row] for row in rows] == [["t", "=n"], ["=1+1", 1.5], ["#N/A", 2.5], ["ok", 3.5]]
+        assert [[cell.data_type for cell in row] for row in rows] == [["s", "s"], ["s", "n"], ["s", "n"], ["s", "n"]]
+
+    def test_json_keeps_precision_dates_and_infinity(self, mock_app_context, tmp_path):
+        target = tmp_path / "out.json"
+        command = self._command(mock_app_context, str(target), "JSON (Records format)")
+        command.dataset.data = pd.DataFrame({
+            "f": [0.12345678901234567, float("inf"), float("nan")],
+            "s": pd.Series([0.1, float("-inf"), 2.0], dtype="float32"),
+            "d": pd.to_datetime(["2024-01-31 12:30", None, "2024-02-01 00:00"]),
+            "i": pd.Series([1, None, 2**60], dtype="Int64"),
+            "c": pd.Series(["é", None, "é"], dtype="category"),
+            "b": [True, False, True],
+        })
+
+        assert command._export_data_task(None)["success"] is True
+
+        assert json.loads(target.read_text(encoding="utf-8")) == [
+            {"f": 0.12345678901234567, "s": 0.1, "d": "2024-01-31T12:30:00", "i": 1, "c": "é", "b": True},
+            {"f": "Infinity", "s": "-Infinity", "d": None, "i": None, "c": None, "b": False},
+            {"f": None, "s": 2.0, "d": "2024-02-01T00:00:00", "i": 2**60, "c": "é", "b": True},
+        ]
+
+    def test_json_refuses_duplicate_column_names(self, mock_app_context, tmp_path):
+        command = self._command(mock_app_context, str(tmp_path / "out.json"), "JSON (Records format)")
+        command.dataset.data = pd.DataFrame([[1, 2]], columns=["a", "a"])
+
+        result = command._export_data_task(None)
+
+        assert result["success"] is False
+        assert result["error_description"].reason == "Column names must be unique to export as JSON."
+
+    def test_html_keeps_precision_and_long_text(self, mock_app_context, tmp_path):
+        target = tmp_path / "out.html"
+        command = self._command(mock_app_context, str(target), "HTML Table")
+        command.dataset.data = pd.DataFrame({"f": [0.12345678901234567], "t": ["x" * 200]})
+
+        assert command._export_data_task(None)["success"] is True
+
+        html = target.read_text(encoding="utf-8")
+        assert str(0.12345678901234567) in html and "x" * 200 in html
+
+    @pytest.mark.parametrize("export_format", [CSV_FORMAT, "Excel Workbook", "JSON (Records format)", "HTML Table", "Pickle (pandas format)"])
+    def test_a_failed_export_keeps_the_existing_file(self, mock_app_context, tmp_path, export_format):
+        class _Unwritable:
+            def __str__(self) -> str:
+                raise RuntimeError("cannot be written")
+
+            __repr__ = __str__
+
+            def __reduce__(self):
+                raise RuntimeError("cannot be written")
+
+        target = tmp_path / f"out{ExportDatasetCommand.SUPPORTED_FORMATS[export_format]['extension']}"
+        target.write_bytes(b"earlier export")
+        command = self._command(mock_app_context, str(target), export_format)
+        command.dataset.data = pd.DataFrame({"a": [1.0, 2.0], "b": pd.Series(["x", _Unwritable()], dtype="object")})
+
+        result = command._export_data_task(None)
+
+        assert result["success"] is False
+        assert "cannot be written" in result["error"]
+        assert target.read_bytes() == b"earlier export"
+        assert [path.name for path in tmp_path.iterdir()] == [target.name]
 
 
 class TestExportCallbacks:

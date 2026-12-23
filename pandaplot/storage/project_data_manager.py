@@ -2,7 +2,6 @@ import contextlib
 import json
 import logging
 import os
-import secrets
 import shutil
 import zipfile
 import zlib
@@ -15,6 +14,7 @@ from pandaplot.models.migrations.schema_version import CURRENT_SCHEMA_VERSION
 from pandaplot.models.project import Project
 from pandaplot.models.project.items import Item
 from pandaplot.storage.item_data_manager_factory import ItemDataManagerFactory
+from pandaplot.utils.atomic_file import create_sibling_temp_file
 from pandaplot.utils.errors import UserFacingError
 
 COVER_IMAGE_ENTRY = "cover.png"
@@ -65,30 +65,6 @@ def read_cover_entry(entry: object, names: Collection[str], read: Callable[[str]
     return data
 
 
-def _create_sibling_temp_file(target: str) -> tuple[str, int]:
-    """Create an empty, uniquely named temporary file in the directory of ``target``.
-
-    The file sits in the same directory so ``os.replace`` onto ``target`` is a same-filesystem rename. It is created
-    with ``os.open(..., 0o666)`` rather than ``tempfile.mkstemp`` so that, like a file opened normally, a newly saved
-    project gets the permissions the user's umask allows instead of owner-only ``0o600``.
-
-    Args:
-        target: The resolved path of the file that will be replaced.
-
-    Returns:
-        The temporary file's path and an open, writable file descriptor for it.
-    """
-    directory, name = os.path.split(target)
-    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    while True:
-        temp_path = os.path.join(directory, f".{name}.{secrets.token_hex(4)}.tmp")
-        try:
-            mode = 0o600 if os.path.exists(target) else 0o666
-            return temp_path, os.open(temp_path, flags, mode)
-        except FileExistsError:
-            continue
-
-
 class _ZipBytesProxy:
     """Mimics zipfile.ZipFile.read() using pre-loaded bytes so managers need no changes."""
     def __init__(self, raw_data: dict):
@@ -123,7 +99,7 @@ class ProjectDataManager:
         """
         self.logger.info(f"Saving project {project.name} to {filepath}")
         target = os.path.realpath(filepath)
-        temp_path, fd = _create_sibling_temp_file(target)
+        temp_path, fd = create_sibling_temp_file(target)
         try:
             with os.fdopen(fd, "w+b") as handle:
                 with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as zf:

@@ -14,6 +14,7 @@ from pandaplot.models.events.event_types import DatasetEvents
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.models.state.app_state import AppState
+from pandaplot.utils.errors import UserFacingError
 
 
 class ChangeColumnDtypeCommand(Command):
@@ -197,7 +198,9 @@ class ChangeColumnDtypeCommand(Command):
 
             if self.target_dtype == "int64":
                 # Convert to integer
-                converted_data = pd.to_numeric(original_series, errors="coerce").astype("Int64")
+                numbers = pd.to_numeric(original_series, errors="coerce")
+                self._refuse_fractions(column_name, numbers)
+                converted_data = numbers.astype("Int64")
                 errors_count = converted_data.isna().sum() - original_series.isna().sum()
 
             elif self.target_dtype == "float64":
@@ -231,12 +234,16 @@ class ChangeColumnDtypeCommand(Command):
                             return False
                     return np.nan
 
-                converted_data = original_series.apply(convert_to_bool)
+                # As objects, because apply() on a category column gives a category column back.
+                converted_data = original_series.astype("object").apply(convert_to_bool)
                 errors_count = converted_data.isna().sum() - original_series.isna().sum()
 
             elif self.target_dtype == "datetime64[ns]":
                 # Convert to datetime
-                converted_data = pd.to_datetime(original_series, errors="coerce")
+                if pd.api.types.is_numeric_dtype(original_series.dtype):
+                    converted_data = self._numbers_to_dates(column_name, original_series)
+                else:
+                    converted_data = pd.to_datetime(original_series, errors="coerce")
                 errors_count = converted_data.isna().sum() - original_series.isna().sum()
 
             else:
@@ -257,6 +264,47 @@ class ChangeColumnDtypeCommand(Command):
             self.logger.exception("Error converting column data")
             self.ui_controller.show_error_message("Change Column Type Error", "Couldn't change the column type.", error=e)
             return None
+
+    @staticmethod
+    def _refuse_fractions(column_name: Hashable, numbers: pd.Series) -> None:
+        """Raise UserFacingError, naming a value, if any number is not whole."""
+        if pd.api.types.is_float_dtype(numbers.dtype):
+            fractions = numbers.dropna()
+            fractions = fractions[~np.isfinite(fractions) | (fractions % 1 != 0)]
+            if not fractions.empty:
+                raise UserFacingError(
+                    f"Column '{column_name}' has {len(fractions)} value(s) that are not whole numbers, such as {fractions.iloc[0]}. "
+                    "Round them first, for example with np.round(x) in the Transform panel."
+                )
+
+    @staticmethod
+    def _numbers_to_dates(column_name: Hashable, numbers: pd.Series) -> pd.Series:
+        """Read numbers as dates where their meaning is clear.
+
+        pandas reads any number as a time since 1970, so the year 2020 would become 1970-01-01. Years (2020) and
+        compact dates (20240131) are read as such, and numbers too large for either as the time since 1970 that
+        converting a date column to integers gives.
+
+        Raises:
+            UserFacingError: If the numbers are none of these.
+        """
+        present = numbers.dropna().astype("float64")
+        if present.empty:
+            return pd.to_datetime(numbers, errors="coerce")
+        if not pd.api.types.is_bool_dtype(numbers.dtype) and (present % 1 == 0).all():
+            for date_format, low, high in (("%Y", 1000, 9999), ("%Y%m%d", 10000101, 99991231)):
+                if present.between(low, high).all():
+                    text = numbers.astype("Int64").astype("string")
+                    dates = pd.to_datetime(text, format=date_format, errors="coerce")
+                    if dates.notna().sum() == len(present):
+                        return dates
+            for unit, low in (("ns", 1e17), ("us", 1e14)):
+                if (present.abs() >= low).all():
+                    return pd.to_datetime(numbers, unit=unit, errors="coerce")
+        raise UserFacingError(
+            f"PandaPlot can't tell which dates the numbers in column '{column_name}' stand for, such as {numbers.dropna().iloc[0]}. "
+            "Years (2020) and dates written as 20240131 can be converted."
+        )
 
     def undo(self) -> CommandResult:
         """Restore the original column data and dtype."""
