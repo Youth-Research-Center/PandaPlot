@@ -15,7 +15,7 @@ from pandaplot.commands.project.chart.convert_series_to_fit_command import (
 from pandaplot.models.chart.fit_style import FitStyle
 from pandaplot.models.chart.series_type import SeriesType
 from pandaplot.models.project.items import Dataset
-from pandaplot.models.project.items.chart import Chart
+from pandaplot.models.project.items.chart import Chart, YAxis
 
 
 @pytest.fixture
@@ -517,3 +517,35 @@ def test_converting_a_fill_target_keeps_dependent_fills_pointing_at_its_slot(app
 
     assert command.undo() == CommandResult.SUCCESS
     assert chart.data_series[1].style.fill_to_index == 0
+
+
+@pytest.mark.parametrize("y_axis, twin_axis, tag", [
+    (YAxis.PRIMARY, YAxis.SECONDARY, "Y₂"), (YAxis.SECONDARY, YAxis.PRIMARY, "Y₁"),
+])
+def test_twin_y_trace_stays_as_its_own_series(app_context_with_chart, dataset, y_axis, twin_axis, tag):
+    """A fit has no twin Y column, but converting must not remove a visible trace (#797)."""
+    app_context, chart = app_context_with_chart
+    series = chart.data_series[0]
+    series.y_axis = y_axis
+    series.style.twin_y_column_id = dataset.column_id("y_upper")
+    series.style.twin_y_color = "#123456"
+    series.style.fill_enabled = True
+    series.style.line_width = 5.0
+    chart.add_data_series(dataset.id, label="other")
+    before = chart.to_dict()["data_series"]
+    command = ConvertSeriesToFitCommand(app_context, chart_id="chart-1", series_index=0)
+
+    assert command.execute() is CommandResult.SUCCESS
+
+    assert [s.is_fit for s in chart.data_series] == [True, False, False]
+    twin = chart.data_series[2]
+    assert (twin.dataset_id, twin.x_column_id, twin.y_column_id) == (dataset.id, dataset.column_id("x"), dataset.column_id("y_upper"))
+    assert (twin.y_axis, twin.label, twin.has_twin_y_column) == (twin_axis, f"My Series ({tag})", False)
+    assert (twin.style.color, twin.style.line_width, twin.style.fill_enabled) == ("#123456", 5.0, False)
+    after = chart.to_dict()["data_series"]
+
+    for _ in range(2):
+        assert command.undo() is CommandResult.SUCCESS
+        assert chart.to_dict()["data_series"] == before
+        assert command.redo() is CommandResult.SUCCESS
+        assert chart.to_dict()["data_series"] == after

@@ -184,19 +184,13 @@ class DatasetTableView(QTableView):
         if logical_index == -1:
             return
             
-        # Get all selected columns
-        selected_columns = []
-        selection_model = self.selectionModel()
-        if selection_model:
-            selected_indexes = selection_model.selectedColumns()
-            if selected_indexes:
-                selected_columns = [index.column() for index in selected_indexes]
-            else:
-                # If no columns are selected, use the clicked column
-                selected_columns = [logical_index]
-        else:
+        # The menu acts on the selected columns if the clicked one is among them,
+        # otherwise on the clicked column alone, which becomes the selection.
+        selected_columns = [index.column() for index in self.selectionModel().selectedColumns()]
+        if logical_index not in selected_columns:
+            self.selectColumn(logical_index)
             selected_columns = [logical_index]
-        
+
         # Show context menu
         menu = ColumnHeaderContextMenu(
             self.app_context, 
@@ -218,19 +212,13 @@ class DatasetTableView(QTableView):
         if logical_index == -1:
             return
             
-        # Get all selected rows
-        selected_rows = []
-        selection_model = self.selectionModel()
-        if selection_model:
-            selected_indexes = selection_model.selectedRows()
-            if selected_indexes:
-                selected_rows = [index.row() for index in selected_indexes]
-            else:
-                # If no rows are selected, use the clicked row
-                selected_rows = [logical_index]
-        else:
+        # The menu acts on the selected rows if the clicked one is among them,
+        # otherwise on the clicked row alone, which becomes the selection.
+        selected_rows = [index.row() for index in self.selectionModel().selectedRows()]
+        if logical_index not in selected_rows:
+            self.selectRow(logical_index)
             selected_rows = [logical_index]
-        
+
         # Show context menu
         menu = RowHeaderContextMenu(
             self.app_context, 

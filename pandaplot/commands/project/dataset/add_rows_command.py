@@ -184,6 +184,7 @@ class AddRowsCommand(Command):
         consecutive_groups = self._group_consecutive_positions(self.reference_positions)
 
         # Process each group from bottom to top to avoid position shifts
+        rows_above = sum(len(group) for group in consecutive_groups)
         for group in reversed(consecutive_groups):
             # Determine insertion position for this group
             if self.side == InsertionSide.ABOVE:
@@ -197,12 +198,11 @@ class AddRowsCommand(Command):
             rows_to_insert = len(group)
             result_data = self._insert_row_block(result_data, insertion_pos, rows_to_insert)
 
-            # Track the final positions
-            for i in range(rows_to_insert):
-                self.final_insertion_positions.append(insertion_pos + i)
+            # Track the final positions, shifted by the rows still to be inserted above
+            rows_above -= rows_to_insert
+            self.final_insertion_positions.extend(insertion_pos + rows_above + i for i in range(rows_to_insert))
 
-        # Reverse the final positions since we processed groups in reverse order
-        self.final_insertion_positions.reverse()
+        self.final_insertion_positions.sort()
 
         return result_data
 

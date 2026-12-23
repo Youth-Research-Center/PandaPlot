@@ -1,19 +1,24 @@
 """Command for converting a data series into a FIT-type DataSeries on a chart."""
 
 import copy
+import dataclasses
 from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.chart.chart_finder import ChartFinder
 from pandaplot.commands.project.chart.fit_guard import reject_if_fit_disallowed
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.chart.error_bar_config import ErrorBarConfig
 from pandaplot.models.chart.fit_style import FitStyle
+from pandaplot.models.chart.series_style import LineSeriesStyle, ScatterSeriesStyle
+from pandaplot.models.chart.series_style.twin_y import twin_y_style
 from pandaplot.models.chart.series_type import SeriesType
 from pandaplot.models.events import ChartEvents
 from pandaplot.models.events.event_data import ChartUpdatedData
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.project.items.chart import (
     DataSeries,
+    YAxis,
     resolve_manual_fit_source_data,
 )
 from pandaplot.models.state import AppContext
@@ -31,6 +36,9 @@ class ConvertSeriesToFitCommand(Command):
     resolves column ids live). Error-bar/vector/Z columns configured on
     the source series are dropped -- a FIT series' style has no such
     concepts.
+
+    A twin Y column has no place in a fit either, but it is a trace of its
+    own on the chart, so it stays as a separate series at the end of the list.
     """
 
     def __init__(
@@ -55,6 +63,9 @@ class ConvertSeriesToFitCommand(Command):
         # can put it back in the same data_series slot.
         self.removed_series: DataSeries | None = None
         self._fit: DataSeries | None = None
+        # The converted series' twin Y trace as a series of its own, and its index.
+        self._twin: DataSeries | None = None
+        self._twin_index: int | None = None
         self._chart_finder = ChartFinder(app_context)
 
     def _find_dataset(self, dataset_id: str) -> Dataset | None:
@@ -97,6 +108,25 @@ class ConvertSeriesToFitCommand(Command):
             series_type=SeriesType.FIT,
             style=style,
             precomputed_x_data=x_data, precomputed_y_data=y_data,
+        )
+
+    @staticmethod
+    def _build_twin(series: DataSeries) -> DataSeries | None:
+        """The series' twin Y trace as a separate series that looks the same, or None if it has none."""
+        axis = series.twin_y_axis
+        style = copy.deepcopy(series.style)
+        if axis is None or not isinstance(style, (LineSeriesStyle, ScatterSeriesStyle)):
+            return None
+        y_column_id, y_column = style.twin_y_column_id, style.twin_y_column
+        style = dataclasses.replace(twin_y_style(style), twin_y_column_id="", twin_y_column="", error_bars=ErrorBarConfig())
+        tag = "Y₂" if axis == YAxis.SECONDARY else "Y₁"
+        return DataSeries(
+            dataset_id=series.dataset_id,
+            x_column_id=series.x_column_id, y_column_id=y_column_id,
+            x_column=series.x_column, y_column=y_column,
+            label=f"{series.label} ({tag})" if series.label else "",
+            visible=series.visible, y_axis=axis, alpha=series.alpha,
+            series_type=series.series_type, style=style,
         )
 
     @override
@@ -159,6 +189,7 @@ class ConvertSeriesToFitCommand(Command):
                 )
                 return CommandResult.FAILURE
             self._fit = fit
+            self._twin = self._build_twin(series)
             self.removed_series = copy.deepcopy(series)
 
         # A straight slot swap, not remove+insert: the fit takes over the
@@ -166,6 +197,9 @@ class ConvertSeriesToFitCommand(Command):
         # other series' fill_to_index needs remapping -- a fit is a valid
         # fill target, so fills aimed at this slot keep working).
         chart.data_series[self.series_index] = self._fit
+        if self._twin is not None:
+            self._twin_index = len(chart.data_series)
+            chart.data_series.append(self._twin)
         chart.update_modified_time()
 
         self.app_context.event_bus.emit(ChartEvents.CHART_UPDATED, ChartUpdatedData(
@@ -186,6 +220,9 @@ class ConvertSeriesToFitCommand(Command):
             )
             return CommandResult.FAILURE
 
+        if self._twin_index is not None and self._twin_index < len(chart.data_series):
+            self._twin = chart.data_series[self._twin_index]
+            chart.remove_data_series(self._twin_index)
         chart.data_series[self.series_index] = copy.deepcopy(self.removed_series)
         chart.update_modified_time()
 
@@ -224,3 +261,4 @@ class ConvertSeriesToFitCommand(Command):
         Command.cleanup)."""
         self.removed_series = None
         self._fit = None
+        self._twin = None

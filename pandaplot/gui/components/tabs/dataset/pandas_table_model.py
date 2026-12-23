@@ -6,6 +6,7 @@ interfaces with pandas DataFrames for high-performance data display and editing.
 """
 
 import logging
+from collections.abc import Iterable
 from typing import Any, override
 
 import pandas as pd
@@ -25,6 +26,18 @@ from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.utils.datetime import parse_timestamp_or_nat
 from pandaplot.utils.pandas import convert_value
+
+
+def _contiguous_runs(positions: Iterable[int]) -> list[tuple[int, int]]:
+    """Group positions into ascending (first, last) runs of neighbours."""
+    runs: list[tuple[int, int]] = []
+    for position in sorted(set(positions)):
+        if runs and position == runs[-1][1] + 1:
+            runs[-1] = (runs[-1][0], position)
+        else:
+            runs.append((position, position))
+    return runs
+
 
 LIVE_FORMULA_CELL_TOOLTIP = "Computed by a live formula. Edit its source column to change this value."
 
@@ -75,6 +88,8 @@ class PandasTableModel(QAbstractTableModel):
             return None
         if role == Qt.ItemDataRole.ToolTipRole:
             return LIVE_FORMULA_CELL_TOOLTIP if self._is_live_formula_column(index.column()) else None
+        if index.row() >= self.rowCount() or index.column() >= self.columnCount():
+            return None  # Asked between two runs of a removal; see on_remove_column_event.
         value = self._dataset.data.iloc[index.row(), index.column()]
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             return "" if pd.isna(value) else str(value)
@@ -108,19 +123,22 @@ class PandasTableModel(QAbstractTableModel):
             return
         self.logger.info("On add column event")
         event_data = DatasetColumnsAddedData.from_dict(event)
-        positions = event_data.column_positions
-        self.beginInsertColumns(QModelIndex(), min(positions), max(positions))
-        self.endInsertColumns()
+        # Positions are in the new layout, so inserting from the left puts each run in place.
+        for first, last in _contiguous_runs(event_data.column_positions):
+            self.beginInsertColumns(QModelIndex(), first, last)
+            self.endInsertColumns()
 
     def on_remove_column_event(self, event):
         if self._is_for_other_dataset(event):
             return
         self.logger.info("On remove column event")
         event_data = DatasetColumnsRemovedData.from_dict(event)
-        positions = event_data.column_positions
-        self.beginRemoveColumns(QModelIndex(), min(positions), max(positions))
-
-        self.endRemoveColumns()
+        # Positions are in the old layout, so removing from the right keeps the others valid.
+        # The data has already changed, so until the last run is announced the view has
+        # sections past the end of the data; data() and headerData() return None for those.
+        for first, last in reversed(_contiguous_runs(event_data.column_positions)):
+            self.beginRemoveColumns(QModelIndex(), first, last)
+            self.endRemoveColumns()
 
     def on_rename_column_event(self, event):
         if self._is_for_other_dataset(event):
@@ -135,18 +153,20 @@ class PandasTableModel(QAbstractTableModel):
             return
         self.logger.info("On add row event")
         event_data = DatasetRowsAddedData.from_dict(event)
-        positions = event_data.row_positions
-        self.beginInsertRows(QModelIndex(), min(positions), max(positions))
-        self.endInsertRows()
+        # Positions are in the new layout, so inserting from the top puts each run in place.
+        for first, last in _contiguous_runs(event_data.row_positions):
+            self.beginInsertRows(QModelIndex(), first, last)
+            self.endInsertRows()
     
     def on_remove_row_event(self, event):
         if self._is_for_other_dataset(event):
             return
         self.logger.info("On remove row event")
         event_data = DatasetRowsRemovedData.from_dict(event)
-        positions = event_data.row_positions
-        self.beginRemoveRows(QModelIndex(), min(positions), max(positions))
-        self.endRemoveRows()
+        # Positions are in the old layout, so removing from the bottom keeps the others valid.
+        for first, last in reversed(_contiguous_runs(event_data.row_positions)):
+            self.beginRemoveRows(QModelIndex(), first, last)
+            self.endRemoveRows()
 
     def setup_event_subscriptions(self):
         subscriptions = (
@@ -247,6 +267,9 @@ class PandasTableModel(QAbstractTableModel):
         Returns:
             The header data
         """
+        if orientation == Qt.Orientation.Horizontal and section >= self.columnCount():
+            return None  # Asked between two runs of a removal; see on_remove_column_event.
+
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.ToolTipRole:
             # Explains the "fx" / "fx live" marker PHeaderView paints (#154).
             return formula_tooltip(self._dataset, str(self._dataset.data.columns[section]))

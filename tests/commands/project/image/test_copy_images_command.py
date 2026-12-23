@@ -61,6 +61,20 @@ class TestCopyImagesCommandCopiedMode:
         assert len(command.created_image_ids) == 1
         assert command.created_image_ids[0] != original.id
 
+    def test_a_copied_chart_snapshot_keeps_its_link_to_the_chart(self, app_context_with_project, gallery_id):
+        project = app_context_with_project.get_app_state().current_project
+        original = Image(name="Snapshot", image_ext="png", note_id="note-1", source_chart_id="chart-1", render_dpi=300)
+        original.set_bytes(b"data")
+        project.add_item(original, parent_id=gallery_id)
+
+        command = CopyImagesCommand(app_context_with_project, image_ids=[original.id], target_gallery_id=gallery_id)
+        assert command.execute() is CommandResult.SUCCESS
+
+        copy = project.find_item(command.created_image_ids[0])
+        assert (copy.source_chart_id, copy.render_dpi) == ("chart-1", 300)
+        # The note made the original, not this copy.
+        assert copy.note_id is None
+
 
 class TestCopyImagesCommandExternalMode:
     def test_execute_copy_shares_same_source_file(self, app_context_with_project, gallery_id):
