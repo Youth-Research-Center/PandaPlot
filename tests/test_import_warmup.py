@@ -74,3 +74,36 @@ def test_create_qt_application_schedules_warmup_without_signal_errors():
     assert "Signal source has been deleted" not in result.stderr, result.stderr
 
 
+
+
+def test_warm_up_does_not_deadlock_with_a_matplotlib_import_on_the_main_thread():
+    """Regression: building the window imports matplotlib while the warm-up runs. When the warm-up started with
+    ``matplotlib.backends.backend_qt`` it held the lock of ``matplotlib.backends`` and waited for ``matplotlib``, which the main
+    thread held while waiting for ``matplotlib.backends``, and the application crashed at startup with a _DeadlockError. Without the
+    fix this fails on Python 3.13; the import system of 3.12 does not deadlock here.
+    """
+    code = """
+import sys, threading, time
+import markdown
+from pandaplot.app import _warm_up_heavy_imports
+
+worker = threading.Thread(target=_warm_up_heavy_imports)
+
+class StartWorkerInsideMatplotlib:
+    def find_spec(self, name, path=None, target=None):
+        if name == "matplotlib" and not worker.ident:
+            worker.start()
+            time.sleep(1)
+
+sys.meta_path.insert(0, StartWorkerInsideMatplotlib())
+from matplotlib import font_manager
+assert worker.ident, "the warm-up never ran inside the matplotlib import"
+worker.join(60)
+assert not worker.is_alive()
+"""
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=100, env=env)
+
+    assert result.returncode == 0, result.stderr
+    # The warm-up logs its own import errors instead of raising them.
+    assert "warm-up failed" not in result.stderr

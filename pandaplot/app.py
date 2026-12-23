@@ -192,6 +192,9 @@ def _warm_up_heavy_imports(progress_callback=None) -> None:
     freeze, or fail) normally on first real use instead.
     """
     try:
+        # Before its submodules: importing matplotlib.backends.* first holds the lock of matplotlib.backends while
+        # waiting for matplotlib, which deadlocks when the main thread is importing matplotlib at the same time.
+        import matplotlib  # noqa: F401
         from markdown import markdown  # noqa: F401
         from matplotlib.backends.backend_qt import NavigationToolbar2QT  # noqa: F401
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: F401
