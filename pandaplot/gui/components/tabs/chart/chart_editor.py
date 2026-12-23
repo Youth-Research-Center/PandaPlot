@@ -1,4 +1,3 @@
-import dataclasses
 import logging
 import time
 import warnings
@@ -63,6 +62,7 @@ from pandaplot.models.chart.chart_type_spec import CHART_TYPE_SPECS
 from pandaplot.models.chart.error_bar_config import ErrorBarConfig
 from pandaplot.models.chart.fit_style import FitStyle
 from pandaplot.models.chart.series_style import DensitySeriesStyle, LineSeriesStyle
+from pandaplot.models.chart.series_style.twin_y import twin_y_style
 from pandaplot.models.chart.series_type import SeriesType
 from pandaplot.models.chart.series_type_spec import SERIES_TYPE_SPECS
 from pandaplot.models.events.event_data import SeriesSelectedData
@@ -689,20 +689,6 @@ def render_twin_y_trace(canvas, renderer, series, series_data: SeriesData, targe
     before = children()
     renderer(twin_axes, twin_data, twin_style, twin_label, alpha, visible=series.visible, extra=extra)
     return children() - before
-
-
-def twin_y_style(style):
-    """The series' style recolored for its twin Y trace: `twin_y_color`
-    replaces the line color and any explicit marker colors (blank marker
-    colors keep inheriting), and the area fill is dropped."""
-    color = style.twin_y_color
-    marker = style.marker
-    twin_marker = dataclasses.replace(
-        marker,
-        marker_color=color if marker.marker_color else "",
-        marker_edge_color=color if marker.marker_edge_color else "",
-    )
-    return dataclasses.replace(style, color=color, marker=twin_marker, fill_enabled=False)
 
 
 def resolve_chart_series_data(project, chart) -> list:

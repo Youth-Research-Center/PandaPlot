@@ -218,6 +218,7 @@ class AddColumnsCommand(Command):
         consecutive_groups = self._group_consecutive_positions()
 
         # Process groups from right to left to avoid position shifts
+        columns_before = sum(len(group) for group in consecutive_groups)
         for group in reversed(consecutive_groups):
             group_positions = [item[0] for item in group]
             group_columns = [item[1] for item in group]
@@ -235,9 +236,10 @@ class AddColumnsCommand(Command):
             # Insert all columns for this group as a block
             result_data = self._insert_column_block(result_data, insertion_pos, group_columns, group_defaults)
 
-            # Track final positions for this group
+            # Track final positions for this group, shifted by the columns still to be inserted before it
+            columns_before -= len(group)
             for i, original_idx in enumerate(group_indices):
-                self.final_insertion_positions.append((insertion_pos + i, original_idx))
+                self.final_insertion_positions.append((insertion_pos + columns_before + i, original_idx))
 
         # Sort final positions by original index to match the order of input column names
         self.final_insertion_positions.sort(key=lambda x: x[1])

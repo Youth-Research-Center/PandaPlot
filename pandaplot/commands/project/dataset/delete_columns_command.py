@@ -258,6 +258,8 @@ class DeleteColumnsCommand(Command):
             # Warn if any chart depends on the columns being deleted, since those
             # series/fit curves will be removed from the chart as part of this action
             references = self._find_chart_references(self.column_names)
+            warnings: list[str] = []
+            details = ""
             if references:
                 details = "\n".join(
                     f"{match.chart.name}: " + ", ".join(
@@ -269,18 +271,25 @@ class DeleteColumnsCommand(Command):
                     )
                     for match in references
                 )
-                proceed = self.ui_controller.show_confirmation(
-                    "Delete Columns",
+                warnings.append(
                     f"{len(self.column_names)} column(s) are used by {len(references)} "
                     "chart(s). Deleting them will remove the dependent series/fit "
                     "curves from those charts (series only using the column for "
                     "error bars or another optional role, or fits only using it "
                     "for a confidence band, will "
-                    "keep plotting with that optional data cleared). Continue?",
-                    details=details
+                    "keep plotting with that optional data cleared)."
                 )
-                if not proceed:
-                    return CommandResult.FAILURE
+            dependent_formulas = [self.dataset.column_name(cid) for cid in self._formulas_losing_a_source()]
+            if dependent_formulas:
+                names = ", ".join(f"'{name}'" for name in dependent_formulas)
+                warnings.append(
+                    f"The formulas of these columns read a column you are deleting: {names}. "
+                    "They will keep their current values and become ordinary columns."
+                )
+            if warnings and not self.ui_controller.show_confirmation(
+                "Delete Columns", "\n\n".join(warnings) + " Continue?", details=details,
+            ):
+                return CommandResult.FAILURE
 
             # Store original data and per-column metadata for undo. Restoring
             # the registries keeps deleted columns' ids and roles stable.
@@ -385,6 +394,15 @@ class DeleteColumnsCommand(Command):
                 )
         return matches
 
+    def _formulas_losing_a_source(self) -> list[str]:
+        """Ids of the formula columns that stay but read a column being deleted."""
+        assert self.dataset is not None
+        deleted_ids = {self.dataset.column_id(name) for name in self.column_names}
+        return [
+            column_id for column_id, spec in self.dataset.formula_columns.items()
+            if column_id not in deleted_ids and deleted_ids.intersection(spec.source_column_ids)
+        ]
+
     def _perform_deletion(
         self, references: list[ChartReferenceMatch]
     ) -> None:
@@ -399,6 +417,12 @@ class DeleteColumnsCommand(Command):
 
         # Create new DataFrame with the columns removed
         new_data = self.dataset.data.drop(columns=self.column_names)
+
+        # A formula that lost a source can never be computed again. Kept as a live
+        # formula it would only leave its column out of date and locked.
+        assert self.dataset is not None
+        for column_id in self._formulas_losing_a_source():
+            self.dataset.remove_formula_column(column_id)
 
         # Update dataset
         self.dataset.set_data(new_data)

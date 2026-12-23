@@ -100,11 +100,16 @@ class CopyImagesCommand(Command):
             return CommandResult.FAILURE
 
     def _build_copy(self, original: Image) -> Image:
-        """Build a duplicate Image, independent in-memory bytes for copied mode."""
+        """Build a duplicate Image, independent in-memory bytes for copied mode.
+
+        A chart snapshot keeps its link to the chart. note_id is left out: it
+        names the note that made the snapshot, which did not make the copy.
+        """
         copy = Image(
             id=str(uuid.uuid4()), name=original.name, source_file=original.source_file,
             storage_mode=original.storage_mode, image_ext=original.image_ext,
             width=original.width, height=original.height, size_bytes=original.size_bytes,
+            source_chart_id=original.source_chart_id, render_dpi=original.render_dpi,
         )
         if original.storage_mode == "copied":
             copy.set_bytes(original.get_bytes())
