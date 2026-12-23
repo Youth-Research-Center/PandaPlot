@@ -74,6 +74,11 @@ def _is_network_error(exc: BaseException) -> bool:
     return isinstance(exc, requests.RequestException)
 
 
+def _is_connection_error(exc: BaseException) -> bool:
+    # Downloads go through requests, so these come from elsewhere, for example a file on a network drive.
+    return isinstance(exc, ConnectionError | TimeoutError)
+
+
 def _raised_in_evaluated_code(exc: BaseException) -> bool:
     """True when the innermost frame runs code compiled from a string (a user formula), not a source file."""
     tb: types.TracebackType | None = exc.__traceback__
@@ -128,6 +133,12 @@ _RULES: tuple[_Rule, ...] = (
         "Check the address and your internet connection, then try again.",
     ),
     (
+        # Also subclasses of OSError.
+        _is_connection_error,
+        "The connection was interrupted or took too long.",
+        "Check your network connection and any network drive you are using, then try again.",
+    ),
+    (
         lambda e: isinstance(e, OSError),
         "The computer could not read or write the file.",
         "Check the file name and location, then try again.",
@@ -159,8 +170,8 @@ _RULES: tuple[_Rule, ...] = (
     ),
     (
         lambda e: isinstance(e, ImportError),
-        "A component needed for this file type is not installed.",
-        "Install PandaPlot's full version, or save the file in another format (for example CSV).",
+        "A component PandaPlot needs for this is not installed.",
+        "Reinstall PandaPlot, or use another format (for example CSV).",
     ),
     (
         _is_pandas_key_error,
