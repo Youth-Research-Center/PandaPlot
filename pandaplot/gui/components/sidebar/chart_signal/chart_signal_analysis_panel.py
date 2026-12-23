@@ -15,9 +15,11 @@ Modeled on two sibling panels:
   when nothing has changed since the last successful Run.
 """
 
+import math
 from typing import override
 
 import numpy as np
+import pandas as pd
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
@@ -30,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from pandaplot.analysis import SIGNAL_ANALYSES, SignalAnalysisResult, SignalAnalysisType
+from pandaplot.analysis.date_axis import SECONDS_PER_DAY, elapsed_days, is_date_axis
 from pandaplot.commands.base_command import CommandResult
 from pandaplot.commands.composite_command import CompositeCommand
 from pandaplot.commands.project.chart.chart_signal_analysis_command import (
@@ -38,6 +41,7 @@ from pandaplot.commands.project.chart.chart_signal_analysis_command import (
 from pandaplot.commands.project.chart.create_chart_with_analysis_series_command import (
     build_quick_plot_command,
 )
+from pandaplot.commands.project.chart.series_xy import quick_plot_y_axis
 from pandaplot.commands.project.dataset.apply_signal_analysis_result_command import (
     ApplySignalAnalysisResultCommand,
 )
@@ -49,6 +53,7 @@ from pandaplot.gui.components.common.status_message import StatusKind, StatusMes
 from pandaplot.gui.components.sidebar.chart.chart_series_context_mixin import (
     ChartSeriesContextMixin,
 )
+from pandaplot.gui.components.sidebar.chart.series_result_messages import format_series_point
 from pandaplot.gui.components.sidebar.chart.series_source_picker import (
     populate_chart_target_combo,
     populate_series_fit_sources,
@@ -325,11 +330,9 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         # Sampling interval is a magnitude -- np.abs() so a descending (or
         # mixed-direction) x axis still yields a usable estimate instead of
         # every diff coming back negative and getting filtered out entirely.
-        # resolve_series_xy() coerces non-numeric x values to NaN rather than
-        # dropping them, so a single such value produces a NaN diff -- filter
-        # non-finite diffs out too, or np.median (and the sampling-rate
-        # spinbox) would silently end up NaN instead of using the remaining
-        # valid spacings.
+        if is_date_axis(x_segment):
+            # The rate is in Hz, so measure date spacing in seconds.
+            x_segment = elapsed_days(x_segment) * SECONDS_PER_DAY
         diffs = np.abs(np.diff(x_segment.to_numpy()))
         diffs = diffs[np.isfinite(diffs) & (diffs > 0)]
         if len(diffs) == 0:
@@ -339,7 +342,13 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         if median_diff <= 0:
             return
 
-        self.sampling_rate.setValue(1.0 / median_diff)
+        rate = 1.0 / median_diff
+        # Widely spaced samples (daily data is about 0.0000116 Hz) need more
+        # than the default two decimals and a lower limit, or the rate would
+        # round to zero.
+        self.sampling_rate.setMinimum(min(0.001, rate))
+        self.sampling_rate.setDecimals(max(2, 3 - math.floor(math.log10(rate))) if rate < 1 else 2)
+        self.sampling_rate.setValue(rate)
 
     # -- config ---------------------------------------------------------------
 
@@ -499,11 +508,14 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             )
             executor = self.app_context.get_command_executor()
             if self.plot_result_cb.isChecked() and self.plot_result_cb.isEnabled():
+                target_chart_id = self.plot_target_combo.currentData()
+                _chart_id, source_index, analysis_type, _rate, _parameters = current_params
                 plot_command = build_quick_plot_command(
                     self.app_context,
                     apply_command,
-                    target_chart_id=self.plot_target_combo.currentData(),
+                    target_chart_id=target_chart_id,
                     folder_id=folder_id,
+                    y_axis=quick_plot_y_axis(self.current_chart, source_index, target_chart_id, analysis_type),
                 )
                 success = executor.execute_command(CompositeCommand([apply_command, plot_command], display_name="Analyze chart signal"))
             else:
@@ -686,11 +698,10 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self._update_range_labels()
         self._refresh_sampling_rate_default()
 
-    def _format_point(self, point: tuple[float, float] | None) -> str:
+    def _format_point(self, point: tuple[float | pd.Timestamp | pd.Timedelta, float] | None) -> str:
         if point is None:
             return "–"
-        x, y = point
-        return f"x={x:.4g}, y={y:.4g}"
+        return format_series_point(*point)
 
     def _update_range_labels(self):
         source = self._selected_source()

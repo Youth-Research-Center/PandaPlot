@@ -247,8 +247,8 @@ class AnalysisEngine:
             try:
                 from statsmodels.nonparametric.smoothers_lowess import lowess
                 frac = kwargs.get("frac", 0.2)
-                result = lowess(y_slice, x_slice, frac=frac)
-                smoothed = result[:, 1]
+                # Keep the input row order: by default lowess returns its result sorted by X.
+                smoothed = lowess(y_slice, x_slice, frac=frac, return_sorted=False)
             except ImportError:
                 # Fallback to rolling mean if statsmodels not available
                 window = kwargs.get("window", 5)
@@ -314,6 +314,14 @@ class AnalysisEngine:
         x_slice = x_data.iloc[start_index:end_index]
         y_slice = y_data.iloc[start_index:end_index]
 
+        # The result gets its own X grid, so rows can be dropped and reordered here.
+        usable = np.isfinite(x_slice.to_numpy(dtype=float, na_value=np.nan)) & np.isfinite(y_slice.to_numpy(dtype=float, na_value=np.nan))
+        order = np.argsort(x_slice[usable].to_numpy(dtype=float), kind="stable")
+        x_slice = x_slice[usable].iloc[order].astype(float)
+        y_slice = y_slice[usable].iloc[order].astype(float)
+        if len(x_slice) < 2:
+            raise UserFacingError(f"Interpolation requires at least 2 data points, got {len(x_slice)}.")
+
         # Determine number of interpolation points
         if num_points is None:
             num_points = len(x_slice) * 2
@@ -325,16 +333,16 @@ class AnalysisEngine:
         if len(x_slice) < 4 and method == InterpolationMethod.CUBIC.value:
             method = InterpolationMethod.LINEAR.value
 
+        if method in (InterpolationMethod.CUBIC.value, InterpolationMethod.QUADRATIC.value) and x_slice.duplicated().any():
+            raise UserFacingError(
+                f"{method.capitalize()} interpolation needs a single Y value for each X, but some X values repeat. "
+                "Use linear interpolation or remove the repeated X values."
+            )
+
         # Perform interpolation
         from scipy.interpolate import CubicSpline, interp1d
         if method == InterpolationMethod.CUBIC.value:
-            try:
-                cs = CubicSpline(x_slice, y_slice)
-                y_new = cs(x_new)
-            except Exception:  # noqa: BLE001 -- scipy can raise several error types for degenerate input; fall back to linear interpolation regardless
-                # Fallback to linear interpolation
-                f = interp1d(x_slice, y_slice, kind="linear")
-                y_new = f(x_new)
+            y_new = CubicSpline(x_slice, y_slice)(x_new)
         else:
             f = interp1d(x_slice, y_slice, kind=method)
             y_new = f(x_new)

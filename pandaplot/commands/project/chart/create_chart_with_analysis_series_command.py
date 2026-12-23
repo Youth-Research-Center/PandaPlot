@@ -10,7 +10,7 @@ from pandaplot.commands.project.chart.create_chart_command import CreateChartCom
 from pandaplot.commands.project.chart.series_xy import unique_sibling_name
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.models.chart.chart_type import ChartType
-from pandaplot.models.project.items.chart import Chart
+from pandaplot.models.project.items.chart import Chart, YAxis
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state import AppContext
 
@@ -99,6 +99,7 @@ def build_quick_plot_command(
     *,
     target_chart_id: str | None,
     folder_id: str | None,
+    y_axis: YAxis = YAxis.PRIMARY,
 ) -> Command:
     """Return the command to compose alongside `dataset_command` for the
     "Plot result" destination picker: `target_chart_id` is the destination
@@ -108,12 +109,13 @@ def build_quick_plot_command(
     (ChartAnalysisPanel.apply(), ChartSignalAnalysisPanel's cached
     add_results_to_project() path, and
     ChartSignalAnalysisCommand._on_commit_computed()) so the choice is made
-    identically everywhere.
+    identically everywhere. `y_axis` applies to an existing chart only (see
+    series_xy.quick_plot_y_axis()).
     """
     if target_chart_id is None:
         return CreateChartWithAnalysisSeriesCommand(
             app_context, folder_id=folder_id, dataset_command=dataset_command,
         )
     return AddAnalysisSeriesCommand(
-        app_context=app_context, chart_id=target_chart_id, dataset_command=dataset_command,
+        app_context=app_context, chart_id=target_chart_id, dataset_command=dataset_command, y_axis=y_axis,
     )

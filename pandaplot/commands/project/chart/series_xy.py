@@ -11,10 +11,12 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from pandaplot.analysis import AnalysisType, SignalAnalysisType
+from pandaplot.analysis.date_axis import is_date_axis
 from pandaplot.models.chart.series_type_spec import SERIES_TYPE_SPECS
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Dataset
-from pandaplot.models.project.items.chart import Chart, resolve_series_column
+from pandaplot.models.project.items.chart import Chart, YAxis, resolve_series_column
 from pandaplot.models.state import AppState
 from pandaplot.utils.errors import UserFacingError
 
@@ -32,17 +34,17 @@ def resolve_series_xy(
     so there's no separate "kind" a caller could get out of sync with the
     index (#419).
 
-    `coerce_numeric` (default True) converts both axes to numeric, turning
-    anything that doesn't parse into NaN -- appropriate for
+    `coerce_numeric` (default True) converts both axes to numeric and drops
+    every row where either value is not a finite number -- appropriate for
     AnalyzeChartSeriesCommand's inherently numeric operations (derivative,
-    integral, ...), where a non-numeric axis is meaningless anyway. Pass
+    integral, ...). A date or duration X keeps its dtype, so the caller can
+    pick the unit (see analysis/date_axis.py); a date Y is rejected. Pass
     False (TransformChartSeriesCommand does) to keep each axis's original
     dtype -- a transform may leave one axis untouched (categorical,
     datetime, zero-padded-string, ...) and must round-trip it unchanged,
     and a string-valued axis needs to stay a string for an expression like
-    `x.str.upper()` to see actual text rather than NaN. Only the
-    same-length pairwise-missing-value mask is dtype-agnostic and always
-    applied.
+    `x.str.upper()` to see actual text rather than NaN. Only rows with a
+    missing value are dropped then.
     """
     if not (0 <= source_index < len(chart.data_series)):
         raise UserFacingError("Selected series no longer exists.")
@@ -62,6 +64,8 @@ def resolve_series_xy(
         x_label = resolve_series_column(dataset, series.x_column_id, series.x_column) or "x"
         x = pd.Series(np.asarray(series.precomputed_x_data), dtype="float64")
         y = pd.Series(np.asarray(series.precomputed_y_data), dtype="float64")
+        if coerce_numeric:
+            x, y = _finite_rows(x, y)
         return x, y, x_label, series.label
 
     if not SERIES_TYPE_SPECS[series.series_type].supports_curve_analysis:
@@ -94,10 +98,45 @@ def resolve_series_xy(
     x = x_full[mask].reset_index(drop=True)
     y = y_full[mask].reset_index(drop=True)
     if coerce_numeric:
-        x = pd.to_numeric(x, errors="coerce")
-        y = pd.to_numeric(y, errors="coerce")
+        if is_date_axis(y):
+            raise UserFacingError(f"'{y_name}' contains dates. The Y values must be numbers.")
+        if not is_date_axis(x):
+            x = pd.to_numeric(x, errors="coerce")
+        x, y = _finite_rows(x, pd.to_numeric(y, errors="coerce"))
     label = series.label or y_name
     return x, y, x_label, label
+
+
+def _finite_rows(x: pd.Series, y: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """Return x and y without the rows where either is missing or infinite."""
+    usable = np.isfinite(y.to_numpy(dtype=float, na_value=np.nan))
+    if is_date_axis(x):
+        usable &= x.notna().to_numpy()
+    else:
+        usable &= np.isfinite(x.to_numpy(dtype=float, na_value=np.nan))
+    return x[usable].reset_index(drop=True), y[usable].reset_index(drop=True)
+
+
+# Operations whose result is in the same unit as the source series' Y values.
+_SAME_Y_SCALE = frozenset({AnalysisType.SMOOTHING, AnalysisType.INTERPOLATION, SignalAnalysisType.PEAKS})
+
+
+def quick_plot_y_axis(
+    chart: Chart | None, source_index: int, target_chart_id: str | None, analysis_type: AnalysisType | SignalAnalysisType,
+) -> YAxis:
+    """Return the axis for plotting an analysis result on `target_chart_id`.
+
+    A result on the source series' scale belongs on that series' axis of the
+    same chart. Everything else goes on the primary axis.
+    """
+    if (
+        chart is None
+        or chart.id != target_chart_id
+        or analysis_type not in _SAME_Y_SCALE
+        or not 0 <= source_index < len(chart.data_series)
+    ):
+        return YAxis.PRIMARY
+    return chart.data_series[source_index].y_axis
 
 
 def unique_sibling_name(project, folder_id: str | None, name: str) -> str:

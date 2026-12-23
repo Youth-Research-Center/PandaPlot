@@ -14,6 +14,12 @@ def format_series_result_preview(header_lines: list[str], df: pd.DataFrame) -> s
     return "\n".join(lines)
 
 
+def format_series_point(x: float | pd.Timestamp | pd.Timedelta, y: float) -> str:
+    """Shared label for one data point; X can be a number, a date or a duration."""
+    x_text = str(x) if isinstance(x, (pd.Timestamp, pd.Timedelta)) else f"{x:.4g}"
+    return f"x={x_text}, y={y:.4g}"
+
+
 def format_preview_error(exc: Exception) -> str:
     """Shared preview-exception message."""
     return f"Preview error: {exc}"
