@@ -39,6 +39,12 @@ def main() -> int:
         default=Path("pysidedeploy.spec"),
         help="Path to the deployment spec file (default: pysidedeploy.spec).",
     )
+    parser.add_argument(
+        "--standalone",
+        action="store_true",
+        help="Build an app folder instead of the spec's single self-extracting file "
+        "(what scripts/build_windows_packages.py packages).",
+    )
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -66,6 +72,11 @@ def main() -> int:
     else:
         cmd = ["uv", "run", "pyside6-deploy", "-c", str(spec_path)]
 
+    mode = spec_config.get("nuitka", "mode", fallback="onefile")
+    if args.standalone:
+        mode = "standalone"
+        cmd.extend(["--mode", mode])
+
     if args.dry_run:
         cmd.append("--dry-run")
 
@@ -82,7 +93,6 @@ def main() -> int:
     # print(...)`), so a non-zero returncode above can't be relied on to
     # detect a failed build. Verify the expected output actually exists.
     title = spec_config.get("app", "title", fallback="app")
-    mode = spec_config.get("nuitka", "mode", fallback="onefile")
     output_path = build_cwd / exec_directory / f"{title}{_expected_exe_format(mode)}"
     if not output_path.exists():
         print(

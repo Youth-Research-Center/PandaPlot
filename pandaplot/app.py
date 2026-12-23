@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from pandaplot.commands.command_executor import CommandExecutor
 from pandaplot.commands.project.project import LoadProjectCommand
+from pandaplot.commands.project.project.unsaved_changes import PROJECT_FILE_SUFFIX
 from pandaplot.gui.components.tabs.tab_factory import TabFactory
 from pandaplot.gui.controllers import UIController
 from pandaplot.gui.main_window import PandaMainWindow
@@ -283,8 +285,24 @@ def offer_recovered_untitled_project(app_context: AppContext) -> None:
     app_context.get_command_executor().execute_command(command)
 
 
-def restore_last_session(app_context: AppContext, main_window: PandaMainWindow) -> None:
+def project_path_from_arguments(arguments: Sequence[str]) -> str | None:
+    """Return the project file named on the command line, if any.
+
+    Windows passes the path this way when the user double-clicks a ``.pplot``
+    file. Other arguments (Qt options, files that do not exist) are ignored.
+    """
+    for argument in arguments:
+        if argument.lower().endswith(PROJECT_FILE_SUFFIX) and os.path.isfile(argument):
+            return os.path.abspath(argument)
+    return None
+
+
+def restore_last_session(app_context: AppContext, main_window: PandaMainWindow, *, project_path: str | None = None) -> None:
     """Reopen the project (and tabs) that were open at the end of the previous session.
+
+    ``project_path``, the file the user started the app with, is opened instead
+    of the remembered project; the remembered tabs are only restored when both
+    are the same file.
 
     A remembered titled project is restored as before and the untitled-project
     recovery offer (if a recovery copy exists) follows once its load has ended,
@@ -294,7 +312,8 @@ def restore_last_session(app_context: AppContext, main_window: PandaMainWindow) 
     "no project") or when its file is gone, the offer is shown straight away.
     """
     session_manager = app_context.get_manager(SessionPersistenceManager)
-    last_path = session_manager.last_project_path
+    remembered_path = session_manager.last_project_path
+    last_path = project_path or remembered_path
     if not last_path or not os.path.isfile(last_path):
         offer_recovered_untitled_project(app_context)
         return
@@ -303,6 +322,7 @@ def restore_last_session(app_context: AppContext, main_window: PandaMainWindow) 
     active_tab_id = session_manager.last_active_tab_id
     splitter_sizes = session_manager.last_splitter_sizes
 
+    restore_tabs = bool(remembered_path and os.path.isfile(remembered_path) and os.path.samefile(remembered_path, last_path))
     offered = False
 
     def _offer_once() -> None:
@@ -314,7 +334,8 @@ def restore_last_session(app_context: AppContext, main_window: PandaMainWindow) 
         QTimer.singleShot(0, lambda: offer_recovered_untitled_project(app_context))
 
     def _on_loaded(project) -> None:
-        main_window.tab_container.restore_tab_session(panes_data, active_tab_id, splitter_sizes)
+        if restore_tabs:
+            main_window.tab_container.restore_tab_session(panes_data, active_tab_id, splitter_sizes)
 
     command = LoadProjectCommand(app_context, last_path, on_loaded=_on_loaded, on_finished=_offer_once)
     app_context.get_command_executor().execute_command(command)
@@ -333,7 +354,7 @@ def launch(app_context: AppContext) -> int:
 
     app, main_window = create_qt_application(app_context)
     main_window.show()
-    restore_last_session(app_context, main_window)
+    restore_last_session(app_context, main_window, project_path=project_path_from_arguments(sys.argv[1:]))
 
     # If the app quits while the background import warm-up task is still
     # running, interpreter teardown can race the worker thread's signal

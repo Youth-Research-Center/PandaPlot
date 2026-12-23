@@ -132,3 +132,23 @@ def test_main_defaults_to_deployment_when_exec_directory_unset(tmp_path, build_i
         build_installer.main()
 
     assert (tmp_path / "deployment").is_dir()
+
+
+def test_standalone_flag_overrides_a_onefile_spec(tmp_path, build_installer, monkeypatch):
+    spec_path = tmp_path / "pysidedeploy.spec"
+    spec_config = configparser.ConfigParser()
+    spec_config["app"] = {"exec_directory": "deployment", "title": "PandaPlot"}
+    spec_config["nuitka"] = {"mode": "onefile"}
+    with open(spec_path, "w") as f:
+        spec_config.write(f)
+
+    monkeypatch.setattr(build_installer, "__file__", str(tmp_path / "scripts" / "build_installer.py"))
+    monkeypatch.setattr(sys, "argv", ["build_installer.py", "--spec", str(spec_path), "--standalone"])
+    monkeypatch.setattr(build_installer.sys, "platform", "linux")
+    (tmp_path / "deployment" / "PandaPlot.dist").mkdir(parents=True)
+
+    with patch.object(build_installer.subprocess, "run", return_value=MagicMock(returncode=0)) as run:
+        assert build_installer.main() == 0
+
+    command = run.call_args.args[0]
+    assert command[command.index("--mode") + 1] == "standalone"
