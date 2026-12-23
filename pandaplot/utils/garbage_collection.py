@@ -1,12 +1,12 @@
 """Control over Python's cyclic garbage collector around Qt calls that walk every widget."""
 
 import gc
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 
 @contextmanager
-def paused_garbage_collection() -> Iterator[None]:
+def paused_garbage_collection() -> Generator[None, None, None]:
     """Keep the automatic cyclic GC from running inside the block.
 
     ``QApplication.setStyleSheet`` (and other calls that visit every live widget) work from a snapshot of widget
