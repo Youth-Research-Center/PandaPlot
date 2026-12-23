@@ -21,22 +21,20 @@ A comprehensive guide to using the PandaPlot application for data visualization,
 
 ### Installation & System Requirements
 
-PandaPlot requires Python 3.12 or newer. Environment and dependencies are managed via `uv`:
+PandaPlot requires Python 3.12 or newer. Install it with [pipx](https://pipx.pypa.io/) (or `uv tool install pandaplot`, or `pip install pandaplot` in an environment of your own):
 
 ```bash
-# Clone the repository and navigate to the project directory
-cd pandaplot
-
-# Install dependencies and setup environment
-uv sync
+pipx install pandaplot
 ```
+
+Without Python, use an installer from the [releases page](https://github.com/Youth-Research-Center/PandaPlot/releases). To run PandaPlot from its source code, see the README.
 
 ### First Launch
 
-To run PandaPlot, execute the main entry module from the root directory:
+Start PandaPlot from a terminal:
 
 ```bash
-uv run python -m pandaplot.app
+pandaplot
 ```
 
 On first launch, PandaPlot initializes with a clean workspace displaying the Welcome screen. From here, you can create a new project, open a recently saved `.pplot` file, or explore sample datasets.
@@ -249,7 +247,7 @@ Interactive curve fitting is available through the **Fit Panel** sidebar when vi
 
 #### Walkthrough: fit a straight line
 
-1. Start PandaPlot and import `examples/fit-test-data/f_x_4.2x_minus_2.3.csv` with **File > Import CSV...**. It has `x` and `f(x)` columns.
+1. Start PandaPlot and import [`f_x_4.2x_minus_2.3.csv`](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/examples/fit-test-data/f_x_4.2x_minus_2.3.csv) (download it from the source repository) with **File > Import CSV...**. It has `x` and `f(x)` columns.
 2. Open the imported dataset, choose **Create Chart**, and create a **Scatter** or **Line** chart using `x` for X and `f(x)` for Y.
 3. With the chart open, select **Curve Fitting** in the sidebar. In **Chart Series**, choose the series, select **Polynomial** as the category and **Linear (y = ax + b)** as the model, then click **Perform Fit**.
 4. Read **Fit Results**. The parameter estimates give the fitted values of `a` and `b`; their standard errors show how uncertain those estimates are. **R²** closer to 1 means the fitted line explains more of the variation in the data. A good fit has points close to the line and a high R²; a lower R² or a visible pattern in the residual differences suggests a poor fit or a model that does not describe the data well.
@@ -343,7 +341,7 @@ User preferences are stored in `~/.pandaplot/config.json`:
 3. **Chart wizard help**: Every step of the Chart Creation Wizard has a **?** button at the bottom left, and `F1` opens help for the current step.
 4. **Tooltips**: Hover over control panel inputs and toolbar buttons for brief usage context.
 5. **Documentation**: Refer to `docs/ARCHITECTURE.md` and `docs/USER_GUIDE.md` in the source repository.
-6. **Examples**: Explore sample files provided in the `examples/` directory.
+6. **Examples**: Open a bundled example project from the Examples dialog. More sample data files are in [`pandaplot/examples/`](https://github.com/Youth-Research-Center/PandaPlot/tree/main/pandaplot/examples) in the source repository.
 
 ### Reporting Issues
 When reporting problems, include:

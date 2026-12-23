@@ -192,7 +192,7 @@ def test_heatmap_triangulated_contour_handles_a_ragged_domain():
     irregular (e.g. triangular) domain, which "grid"/"binned"/
     "interpolated" gridding can distort or leave holes in -- "triangulated"
     (tripcontour/tricontourf, no lattice needed) is the mode meant to
-    handle it, matching examples/datasets/sample_symmetric_breaking_eta.csv."""
+    handle it, matching pandaplot/examples/datasets/sample_symmetric_breaking_eta.csv."""
     _qapp()
     project = Project(name="Triangulated Render Project")
     # A ragged/triangular domain: y's range narrows as x grows, so a

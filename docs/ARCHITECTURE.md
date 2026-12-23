@@ -26,6 +26,7 @@ pandaplot/
 │                       # data import, data managers, note rendering/search,
 │                       # autosave, transform, session management
 ├── storage/            # ZIP-based project persistence
+├── examples/           # Bundled example projects and their generator scripts
 ├── utils/              # Shared helpers (logging, pandas utilities, examples)
 └── gui/                # PySide6 UI components and controllers
 

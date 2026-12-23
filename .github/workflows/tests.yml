@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # publish_pypi.yml publishes only when these pass on the released commit.
+  workflow_call:
 
 permissions:
   contents: read

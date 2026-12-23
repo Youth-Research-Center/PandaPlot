@@ -3,7 +3,7 @@
 Generate the example from the repository root:
 
 ```sh
-uv run python examples/basic_statistics/create_basic_statistics_example.py
+uv run python pandaplot/examples/basic_statistics/create_basic_statistics_example.py
 ```
 
 Open `basic_statistics.pplot` in PandaPlot (Help > Open Example Project). The project is a beginner-friendly statistics

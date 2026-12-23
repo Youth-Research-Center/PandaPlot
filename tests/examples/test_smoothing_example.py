@@ -1,6 +1,6 @@
 import numpy as np
 
-from examples.smoothing_derivatives.create_smoothing_example import (
+from pandaplot.examples.smoothing_derivatives.create_smoothing_example import (
     create_project_data_manager,
     create_signal_data,
     create_smoothing_project,

@@ -1,3 +1,4 @@
+import argparse
 import logging
 import os
 import sys
@@ -35,6 +36,7 @@ from pandaplot.storage.project_data_manager import ProjectDataManager
 from pandaplot.storage.sketch_data_manager import SketchDataManager
 from pandaplot.utils.examples import is_in_examples_dir
 from pandaplot.utils.log import setup_logging
+from pandaplot.version import __app_name__, __description__, __version__
 
 
 def create_project_data_manager() -> ProjectDataManager:
@@ -355,8 +357,22 @@ def launch(app_context: AppContext) -> int:
     return app.exec()
 
 
+def _parse_args(argv: list[str] | None = None) -> None:
+    """Handle ``--help`` and ``--version``, which print and exit before the application is created.
+
+    Unknown arguments are left alone, because Qt reads its own options (such as ``-platform``) from ``sys.argv``.
+
+    Args:
+        argv: The arguments without the program name; defaults to ``sys.argv[1:]``.
+    """
+    parser = argparse.ArgumentParser(prog="pandaplot", description=__description__, allow_abbrev=False)
+    parser.add_argument("--version", action="version", version=f"{__app_name__} {__version__}")
+    parser.parse_known_args(argv)
+
+
 def main() -> None:
-    """CLI entry point for `python -m pandaplot.app`."""
+    """Entry point of the ``pandaplot`` command and of ``python -m pandaplot.app``."""
+    _parse_args()
     debug = os.environ.get("PANDAPLOT_DEBUG", "").lower() in ("1", "true", "yes")
     log_file = Path.home() / ".pandaplot" / "application.log"
     logger = setup_logging(log_file=log_file, level=logging.DEBUG if debug else logging.INFO)

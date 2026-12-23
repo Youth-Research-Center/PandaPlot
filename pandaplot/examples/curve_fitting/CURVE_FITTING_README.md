@@ -11,7 +11,7 @@ The generated project is `curve_fitting_examples.pplot`. Open PandaPlot and choo
 To regenerate it from the bundled source data, run this command from the repository root:
 
 ```powershell
-uv run python examples/curve_fitting/create_curve_fitting_example.py
+uv run python pandaplot/examples/curve_fitting/create_curve_fitting_example.py
 ```
 
 The generator creates both the `.pplot` project and this six-chart PNG preview. The project includes a straight-line fit, a weighted straight-line fit using the supplied uncertainties, a quadratic fit, a cosine fit, and two damped-cosine fits. The weighted-linear chart displays the supplied Y error bars. Every fitted curve includes a confidence band, equation, parameter values, and R²; the adjacent note explains why its model was chosen.

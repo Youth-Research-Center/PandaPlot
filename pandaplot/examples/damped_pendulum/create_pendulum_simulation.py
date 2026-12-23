@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 # Add parent directory to path for imports
-sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
 from pandaplot.models.chart.series_style_builder import build_series_style
 from pandaplot.models.project import Project

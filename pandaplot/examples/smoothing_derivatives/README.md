@@ -3,7 +3,7 @@
 Generate the example from the repository root:
 
 ```sh
-uv run python examples/smoothing_derivatives/create_smoothing_example.py
+uv run python pandaplot/examples/smoothing_derivatives/create_smoothing_example.py
 ```
 
 Open `smoothing_derivatives.pplot` in PandaPlot. The project contains one dataset,

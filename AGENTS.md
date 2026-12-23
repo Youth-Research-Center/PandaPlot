@@ -16,7 +16,8 @@ uv add <package>         # Add a new dependency
 
 ## Running the Application
 ```bash
-uv run python -m pandaplot.app
+uv run pandaplot                 # the installed entry point
+uv run python -m pandaplot.app   # the same, as a module
 ```
 
 ## Running Tests
@@ -79,6 +80,9 @@ uv run ty check                          # Type check
 
 `ty` ([Astral](https://github.com/astral-sh/ty)) is still catching up with the existing codebase, so it currently reports pre-existing diagnostics unrelated to any given change -- focus on not introducing new ones in files you touch rather than clearing the full backlog.
 
+## Packaging and Releases
+`uv build` makes the wheel and sdist with hatchling, and `RELEASING.md` describes a release. The version has one source, `version` in `pyproject.toml` (run `uv lock` after changing it, and `uv sync` so the editable install reports it). A file that is read at runtime must be inside `pandaplot/`; locate it relative to `__file__`, never relative to the repository root, and add it to `REQUIRED_FILES` in `scripts/release/check_distributions.py` when the application cannot work without it. The Package workflow installs the built distributions on three systems and runs `scripts/smoke/smoke_check.py` on them.
+
 ## Icons
 Icons are bundled Phosphor SVGs, never downloaded at runtime. To add or change one, add its Phosphor name to `icons` in `pandaplot/gui/resources/icons/icon_manifest.toml`, run `uv run python scripts/icons/build_icon_bundle.py`, and commit the regenerated `icon_bundle.json`, `licenses/` and `THIRD_PARTY_NOTICES.md` (`--check` fails when they are stale). Render icons on toolbars and buttons with `themed_icon(app_context, name)` or, for long-lived actions and buttons, an `ActionIcons` registry (`bind(target, name)` and `retint()` from `_apply_theme`) from `pandaplot/gui/resources/themed_icons.py`; both tint from design tokens (`build_icon` in `icon_library.py` is the low-level renderer). Decorative icons next to text (panel titles, headers) use `IconLabel` (`pandaplot/gui/components/common/icon_label.py`); a sidebar panel declares its icon with the `ICON_NAME` class attribute, which is used for both its title and its icon bar button. Item kinds (project tree, tabs, pickers) use `item_icon(app_context, item_type)` from `pandaplot/gui/resources/item_icons.py`, never an emoji prefix in a label: labels are plain names. Success, error, warning and info messages use `StatusMessage` (`pandaplot/gui/components/common/status_message.py`) next to the text area, not an emoji in the message text. Tests that mock the theme manager take their design tokens from `tests/gui/icon_testing.py` (`ICON_TOKENS`, `strongest_pixel`, `assert_tinted`). Rendered icons are cached (`icon_library.clear_icon_cache()` for tests that need a cold cache). Sidebar panels show messages with `SidebarPanel._show_status(kind, text)` / `_show_error(text)` (override `_status_output()` to return the text area): ERROR means the requested action or preview cannot run or failed (including validation), WARNING means it ran with a caveat. A destructive button's icon is red, with its hover icon in `text_on_danger` (white in light, black in dark): `ActionIcons.bind(button, name, role=IconRole.ERROR, hover_role=IconRole.ON_DANGER)` (Qt does not switch a QSS-styled button to `QIcon.Mode.Active` on hover). Menus (the main menu and every context menu) are plain text without icons. A single icon can come from another library through `[overrides]` in the manifest; the script then bundles that library's licence automatically.
 
@@ -106,6 +110,7 @@ Icons are bundled Phosphor SVGs, never downloaded at runtime. To add or change o
 ## Project Structure
 - `pandaplot/` - Main application package
   - `app.py` - Application entry point
+  - `examples/` - Bundled example projects and the scripts that generate them (only the `.pplot` files are shipped)
   - `analysis/` - Data analysis engine (derivatives, fits, transforms, smoothing)
   - `commands/` - Command pattern implementations for undo/redo
   - `gui/` - PySide6 Qt GUI (views, controllers, dialogs, custom widgets)
@@ -147,7 +152,7 @@ These come from review comments (mostly Copilot's) on previous merged PRs. Each 
 - Deserialization is resilient: unknown or invalid enum values, missing keys, and legacy keys fall back to defaults or are migrated (e.g. `show_grid` to `show_grid_x`/`show_grid_y`) instead of raising. Reject, rather than silently open, project files whose `schema_version` is newer than `CURRENT_SCHEMA_VERSION`. Persisted-format changes need a migration under `pandaplot/models/migrations/` plus a test; do not weaken migration assertions to subset checks. Bump `CURRENT_SCHEMA_VERSION` whenever an older build would silently drop or misread the new data (formula registry, live locks), so its forward-version check rejects the file.
 - Check JSON types before dict lookups (`"type": []` as a discriminator raised `TypeError` and dropped a whole sketch), and treat optional data (cover images, thumbnails) as optional: a damaged ZIP entry is logged and skipped, never fatal for opening the project or listing the example.
 - `Project.add_item()` already rejects an item the parent's `accepts_item()` refuses (`ImageGallery` accepts only images and albums) with `UserFacingError`, before detaching it from its old parent; handle that error rather than re-checking. Paths that detach the item first (`Project.detach_item()` in `MoveItemCommand`) or call `ItemCollection.add_item()` directly bypass that guard: validate before detaching, and roll back so a failed move leaves the item in its old collection at its old index.
-- When replacing a render-time rule with stored state, port the old rule exactly in the migration, the new API's default and every caller (the old fit rule was "secondary if any matching series is on Y2", not "the first match"). When removing or replacing a public model or API, grep `examples/`, `docs/`, in-app help and tests for remaining uses.
+- When replacing a render-time rule with stored state, port the old rule exactly in the migration, the new API's default and every caller (the old fit rule was "secondary if any matching series is on Y2", not "the first match"). When removing or replacing a public model or API, grep `pandaplot/examples/`, `docs/`, in-app help and tests for remaining uses.
 - New column references must be handled by `DeleteColumnsCommand`, `RenameColumnCommand`, `Chart.retype_series()`, `snapshot_chart_state()`/`restore_chart_state()`, and copy/transform commands (carry over `y_axis`, style, and error/confidence columns consistently, or clear them deliberately).
 - No mutable containers in frozen dataclasses (use `frozenset`/tuples). Validate invariants (e.g. style class vs `series_type`) in `__post_init__`. Prefer typed dataclasses and enums over string-keyed dicts and magic strings, and pass required values via the constructor instead of mutating afterwards.
 - Names are not unique: projects allow duplicate item names. Use `pandaplot/utils/item_display_options.py` (`dataset_display_options`, `chart_display_options`, `disambiguated_display_options`) for any picker, and `get_chart_type_spec(chart_type).display_name`, never `value.capitalize()`, for chart-type labels.

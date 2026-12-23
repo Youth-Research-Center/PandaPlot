@@ -1,0 +1,148 @@
+name: Package
+
+# Build the distributions, check their metadata and prove that the wheel and the sdist install and work on Linux, Windows and macOS.
+# It runs on pull requests and when publish_pypi.yml calls it, so a release runs the same jobs on the commit it publishes. It does not run
+# on pushes to main: the pull request already ran it, and a release runs it again before uploading.
+
+on:
+  pull_request:
+    paths:
+      - "pandaplot/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "README.md"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.md"
+      - "scripts/release/**"
+      - "scripts/smoke/**"
+      - ".github/workflows/package.yml"
+  workflow_call:
+    outputs:
+      version:
+        description: The version in pyproject.toml, which both distributions carry.
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# A called workflow runs under the caller's name, so the literal keeps this group apart from any other workflow a release calls.
+concurrency:
+  group: ${{ github.workflow }}-package-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - run: uv build
+      - name: Check the metadata
+        run: uvx twine@7 check --strict dist/*
+      - name: Check the file names and the contents
+        id: version
+        run: uv run --no-project python scripts/release/check_distributions.py dist >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  smoke:
+    name: smoke test (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.12", "3.13"]
+    steps:
+      - name: Install Qt system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libdbus-1-3
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      # Only the smoke script: a checkout into the workspace root would delete dist/.
+      - uses: actions/checkout@v7
+        with:
+          path: checkout
+          sparse-checkout: scripts/smoke
+          sparse-checkout-cone-mode: false
+      - name: Create a virtual environment
+        id: venv
+        run: |
+          python -m venv venv
+          if [ -x venv/Scripts/python.exe ]; then
+            echo "python=$PWD/venv/Scripts/python.exe" >> "$GITHUB_OUTPUT"
+          else
+            echo "python=$PWD/venv/bin/python" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install the wheel
+        env:
+          PY: ${{ steps.venv.outputs.python }}
+        run: |
+          wheel="$(ls dist/*.whl)"
+          "$PY" -m pip install --no-cache-dir "$wheel"
+      - name: Smoke test the wheel
+        timeout-minutes: 15
+        env:
+          PY: ${{ steps.venv.outputs.python }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          mkdir empty
+          cd empty
+          "$PY" -I ../checkout/scripts/smoke/smoke_check.py "$VERSION"
+
+  sdist:
+    name: smoke test (sdist, ubuntu-latest, Python 3.12)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install Qt system libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libdbus-1-3
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/checkout@v7
+        with:
+          path: checkout
+          sparse-checkout: scripts/smoke
+          sparse-checkout-cone-mode: false
+      - name: Create a virtual environment
+        run: python -m venv venv
+      - name: Build and install the sdist
+        run: |
+          sdist="$(ls dist/*.tar.gz)"
+          venv/bin/python -m pip install --no-cache-dir "$sdist"
+      - name: Smoke test the sdist
+        timeout-minutes: 15
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          mkdir empty
+          cd empty
+          ../venv/bin/python -I ../checkout/scripts/smoke/smoke_check.py "$VERSION"

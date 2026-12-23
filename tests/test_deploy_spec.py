@@ -66,3 +66,11 @@ def test_pysidedeploy_spec_ships_the_icon_bundle():
 
     assert included in spec_text
     assert Path("pandaplot/gui/resources/icons/icon_bundle.json").is_file()
+
+
+def test_pysidedeploy_spec_ships_the_examples_and_the_version_metadata():
+    """The installer must find the example projects and the version the same way an installed wheel does."""
+    spec_text = Path("pysidedeploy.spec").read_text(encoding="utf-8")
+
+    assert "--include-data-dir=pandaplot/examples=pandaplot/examples" in spec_text
+    assert "--include-distribution-metadata=pandaplot" in spec_text

@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pandaplot.analysis import DescriptiveStatsEngine, StatsEngine, StatTestResult, StatTestType
