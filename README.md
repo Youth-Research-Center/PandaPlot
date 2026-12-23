@@ -43,12 +43,15 @@ To build the executable installer locally:
 uv run python scripts/build_installer.py
 ```
 
+On Windows, releases ship a setup wizard (licence, install location, Start menu entry, uninstaller) instead of a single executable. Building it, and publishing PandaPlot in the Microsoft Store, is described in [docs/WINDOWS_PACKAGING.md](docs/WINDOWS_PACKAGING.md).
+
 On Windows, the packaged executable runs without a console window (`--windows-console-mode=disable` in `pysidedeploy.spec`); logs still go to `~/.pandaplot/application.log` for debugging (set `PANDAPLOT_DEBUG=1` for verbose file logging).
 
 ### GitHub Actions Release Workflow
-Builds are triggered manually via GitHub Actions under the **Actions** tab -> **Build Release Installer** workflow (`workflow_dispatch`), with two inputs:
+Builds are triggered manually via GitHub Actions under the **Actions** tab -> **Build Release Installer** workflow (`workflow_dispatch`), with three inputs:
 - `dry_run`: inspect the deploy commands without compiling (skips the release step entirely)
-- `version`: the tag to publish under (e.g. `v1.0.0`); required unless `dry_run` is set
+- `version`: the tag to publish under (e.g. `v1.0.0`); required unless `dry_run` is set. It must look like `v1.2.3` or `v1.2.3-rc1`
+- `publish`: untick to build the installers as workflow artifacts without creating a release
 
 The workflow compiles installers across Linux, Windows, and macOS, then publishes them all to a single [GitHub Release](../../releases) under that tag, with SHA256 checksums for every installer listed in the release notes (see [CHANGELOG.md](CHANGELOG.md) for what to move from `Unreleased` into a versioned entry before running a release — the workflow pulls that section into the release notes automatically).
 

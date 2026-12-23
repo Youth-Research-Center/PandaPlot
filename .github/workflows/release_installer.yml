@@ -12,6 +12,11 @@ on:
         description: 'Release tag to publish the installers under (e.g. v1.0.0). Ignored for dry runs.'
         required: false
         type: string
+      publish:
+        description: 'Publish a GitHub release. Untick to only build the installers as workflow artifacts.'
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   build:
@@ -46,17 +51,50 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
+      # The full build takes over an hour, so reject a tag Windows cannot use before starting it.
+      - name: Check the version format (Windows)
+        if: inputs.dry_run == false && runner.os == 'Windows'
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: uv run python scripts/build_windows_packages.py check-version --version "$RELEASE_VERSION"
+        shell: bash
+
       - name: Install C++ compiler tools (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
+      # Windows builds an app folder, which the next steps package; the other platforms build a single file or .app.
       - name: Build Installer Executable
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            uv run python scripts/build_installer.py --dry-run
-          else
-            uv run python scripts/build_installer.py
-          fi
+          args=()
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          if [ "$RUNNER_OS" = "Windows" ]; then args+=(--standalone); fi
+          uv run python scripts/build_installer.py ${args[@]+"${args[@]}"}
+        shell: bash
+
+      - name: Build the setup wizard (Windows)
+        if: inputs.dry_run == false && runner.os == 'Windows'
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: uv run python scripts/build_windows_packages.py setup --version "$RELEASE_VERSION"
+        shell: bash
+
+      # Needs the identity from Partner Center (docs/WINDOWS_PACKAGING.md). The Store rejects versions below 1.0.0.
+      - name: Build the Microsoft Store package (Windows)
+        id: store
+        if: >-
+          inputs.dry_run == false && runner.os == 'Windows' && vars.MSIX_IDENTITY_NAME != '' &&
+          !startsWith(inputs.version, 'v0.') && !startsWith(inputs.version, '0.')
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          uv run python scripts/build_windows_packages.py msix --version "$RELEASE_VERSION" \
+            --identity-name "$IDENTITY_NAME" --publisher "$PUBLISHER" --publisher-display-name "$PUBLISHER_DISPLAY_NAME"
         shell: bash
 
       - name: Archive build output (preserves executable permissions)
@@ -73,7 +111,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pandaplot-installer-${{ runner.os }}
-          path: deployment/
+          path: deployment/packages/*-Setup.exe
+          if-no-files-found: error
+
+      # Not part of the GitHub release: it is unsigned, so Windows only installs it once the Store has signed it.
+      - name: Upload the Microsoft Store package (Windows)
+        if: steps.store.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pandaplot-store-package
+          path: deployment/packages/*.msix
+          if-no-files-found: error
 
       - name: Upload Build Artifacts (Linux/macOS)
         if: inputs.dry_run == false && runner.os != 'Windows'
@@ -85,7 +133,7 @@ jobs:
   release:
     name: Publish Release
     needs: build
-    if: inputs.dry_run == false
+    if: inputs.dry_run == false && inputs.publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -99,6 +147,7 @@ jobs:
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: pandaplot-installer-*
           path: artifacts
 
       - name: Prepare release assets and checksums
@@ -111,7 +160,7 @@ jobs:
               if [ -d "$f" ]; then
                 # The build job archives Linux/macOS output into a .tar.gz
                 # before upload (to preserve executable permissions) and
-                # Windows uploads a single .exe, so a directory here means
+                # Windows uploads only its setup .exe, so a directory here means
                 # that changed without updating this step to match.
                 echo "::error::Unexpected directory artifact '$f' -- build job should upload a single archived/executable file per platform." >&2
                 exit 1

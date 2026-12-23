@@ -1,0 +1,102 @@
+name: Windows Packages
+
+# Packages a small stand-in app, because compiling the real one takes over an hour, and checks that
+# the setup wizard installs and uninstalls and that the Microsoft Store package is valid.
+on:
+  pull_request:
+    paths:
+      - packaging/windows/**
+      - scripts/build_windows_packages.py
+      - .github/workflows/windows_packages.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Create the stand-in app
+        run: |
+          New-Item -ItemType Directory -Force deployment/PandaPlot.dist/examples | Out-Null
+          Copy-Item "$env:SystemRoot/System32/whoami.exe" deployment/PandaPlot.dist/app.exe
+          Set-Content deployment/PandaPlot.dist/examples/demo.pplot "demo"
+
+      - name: Build the packages
+        run: |
+          uv run python scripts/build_windows_packages.py setup --version v1.2.3-rc1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv run python scripts/build_windows_packages.py msix --version v1.2.3-rc1 `
+            --identity-name Example.PandaPlot --publisher "CN=Example & Co" --publisher-display-name "Example & Co"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Install, upgrade and uninstall
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Assert($condition, $message) { if (-not $condition) { throw "FAILED: $message" } else { "ok: $message" } }
+          function Run($file, $arguments) {
+            $process = Start-Process $file -ArgumentList $arguments -Wait -PassThru
+            Assert ($process.ExitCode -eq 0) "$file $arguments exits with 0"
+          }
+          $setup = (Resolve-Path "deployment/packages/PandaPlot-1.2.3-rc1-Setup.exe").Path
+          $scopes = @(
+            @{ Switch = "/CURRENTUSER"; Dir = "$env:LOCALAPPDATA\Programs\PandaPlot"; Hive = "HKCU:"; Menu = "Programs" },
+            @{ Switch = "/ALLUSERS"; Dir = "$env:ProgramFiles\PandaPlot"; Hive = "HKLM:"; Menu = "CommonPrograms" }
+          )
+          foreach ($scope in $scopes) {
+            $dir = $scope.Dir
+            $shortcut = Join-Path ([Environment]::GetFolderPath($scope.Menu)) "PandaPlot.lnk"
+            $arguments = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", $scope.Switch
+            Run $setup $arguments
+            Assert (Test-Path "$dir\PandaPlot.exe") "$dir has PandaPlot.exe"
+            Assert (Test-Path "$dir\LICENSE.txt") "$dir has the licence"
+            Assert (Test-Path $shortcut) "Start menu entry $shortcut exists"
+            $entry = Get-ItemProperty "$($scope.Hive)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" |
+              Where-Object { $_.PSObject.Properties["DisplayName"] -and $_.DisplayName -eq "PandaPlot" }
+            Assert ($entry.DisplayVersion -eq "1.2.3-rc1") "listed in installed apps with its version"
+            $command = (Get-Item "$($scope.Hive)\Software\Classes\PandaPlot.Project\shell\open\command").GetValue("")
+            Assert ($command -eq "`"$dir\PandaPlot.exe`" `"%1`"") "project files open with $command"
+
+            # An upgrade removes examples that no longer ship, but nothing else.
+            Set-Content "$dir\examples\retired.pplot" "old"
+            Set-Content "$dir\user-file.txt" "mine"
+            Run $setup $arguments
+            Assert (-not (Test-Path "$dir\examples\retired.pplot")) "upgrade removes a retired example"
+            Assert (Test-Path "$dir\examples\demo.pplot") "upgrade keeps the current examples"
+            Assert (Test-Path "$dir\user-file.txt") "upgrade keeps other files"
+            Remove-Item "$dir\user-file.txt"
+
+            Run "$dir\unins000.exe" ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+            # The uninstaller hands over to a copy of itself, which may finish slightly later.
+            for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
+            Assert (-not (Test-Path $dir)) "uninstall removes $dir"
+            Assert (-not (Test-Path $shortcut)) "uninstall removes the Start menu entry"
+            Assert (-not (Test-Path "$($scope.Hive)\Software\Classes\PandaPlot.Project")) "uninstall removes the file type"
+            Assert (-not (Test-Path "$($scope.Hive)\Software\Classes\.pplot")) "uninstall removes the file extension"
+          }
+
+          # A first install into a folder with other files must leave them alone.
+          $custom = Join-Path $env:RUNNER_TEMP "My Tools"
+          New-Item -ItemType Directory "$custom\examples" | Out-Null
+          Set-Content "$custom\examples\mine.txt" "mine"
+          Run $setup ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$custom`"")
+          Assert (Test-Path "$custom\PandaPlot.exe") "installs into a chosen folder"
+          Assert (Test-Path "$custom\examples\mine.txt") "a first install keeps existing files"
+
+      - name: Upload the packages
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: stand-in-windows-packages
+          path: deployment/packages/
