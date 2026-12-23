@@ -14,6 +14,7 @@ into the GitHub Release notes automatically (see `.github/workflows/release_inst
 ## [Unreleased]
 
 ### Fixed
+- **File > Save** includes text just typed in a note, and a project saved under a name without `.pplot` gets the extension. Pasting past the last column of a dataset adds columns of numbers or text to fit the values. Opening a project no longer replaces another one that you chose while it was loading, and CSV import recognises a header in which some column names are numbers (#798).
 - Pressing **Tab** in the Statistical Tests, Signal Analysis, Chart Signal Analysis, Chart Analysis and Analysis Operations side panels now moves top to bottom through the input and parameter fields before reaching **Run**, **Preview**, **Apply** or **Clear**, including after switching the test or analysis method (#757).
 - After deleting a dataset and undoing the delete, undoing or redoing an earlier edit of that dataset (adding, deleting or renaming columns and rows, cell edits and pastes, dtype changes, transforms, preprocessing, analysis results, formula recomputes) now changes the dataset you see, instead of reporting success while nothing happened (#666).
 - Undoing and redoing a command that added columns (**Add Columns**, **Add Rows / Columns**, a paste that grew the table, an analysis result or a preprocessing column) now brings the columns back with the same identity, so formula columns, chart series and fits created from them afterwards still find them (#667).

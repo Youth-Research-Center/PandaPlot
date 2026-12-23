@@ -76,6 +76,7 @@ class LoadProjectCommand(Command):
         # AppState.modification_revision as of the moment the background
         # load task was kicked off -- see _on_load_result.
         self._dispatch_revision: int = 0
+        self._project_request: int = 0
 
         # Task state
         self.is_loading = False
@@ -143,6 +144,7 @@ class LoadProjectCommand(Command):
             # landed during the load (one the confirmation above never
             # covered) and needs its own confirmation before being discarded.
             self._dispatch_revision = self.app_state.modification_revision
+            self._project_request = self.app_state.begin_project_request()
             self.is_loading = True
 
             # Run load in background thread
@@ -243,6 +245,11 @@ class LoadProjectCommand(Command):
                 file_path = result.get("file_path")
 
                 if project and file_path:
+                    # Opening a large file can take longer than the next choice of the user.
+                    if not self.app_state.is_latest_project_request(self._project_request):
+                        self.logger.info("Discarding loaded project '%s': another project was chosen during the load", project.name)
+                        return
+
                     # A note left mid-debounce when this callback fires would
                     # otherwise read as an unchanged modification_revision
                     # below, the same race execute()'s own pre-dispatch check

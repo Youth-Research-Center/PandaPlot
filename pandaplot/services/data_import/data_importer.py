@@ -35,6 +35,9 @@ ENCODING_FALLBACKS = ("utf-8", "utf-8-sig", "cp1252", "latin-1")
 # Candidate delimiters offered to csv.Sniffer during auto-detection.
 _SNIFF_DELIMITERS = ",\t;|"
 
+# Text that stands for a missing number rather than naming a column.
+_MISSING_VALUE_MARKERS = {"", "na", "n/a", "#n/a", "null", "none", "-", "--", "?"}
+
 # How many bytes of a text file to sample for delimiter/header sniffing.
 _SNIFF_SAMPLE_BYTES = 64 * 1024
 
@@ -144,14 +147,25 @@ def detect_has_header(file_path: str, delimiter: str, encoding: str = "utf-8") -
         if not first_has_number and rest_has_number:
             return True
         if first_has_number and rest_has_number:
-            # First row already looks like data.
-            return False
+            # A name above a column of numbers makes it a header even if other names are numbers
+            # themselves, such as "Time, 300, 350" for measurements at two temperatures.
+            # Without one, the first row already looks like data.
+            return any(_is_name_above_numbers(column, rest) for column in enumerate(first))
 
     # Fall back to the standard-library sniffer for ambiguous cases.
     try:
         return csv.Sniffer().has_header(sample)
     except csv.Error:
         return True
+
+
+def _is_name_above_numbers(first_cell: tuple[int, str], rest: list[list[str]]) -> bool:
+    """Whether a cell of the first row, given with its column, is text and every value below it is a number."""
+    column, name = first_cell
+    if _looks_numeric(name) or name.strip().lower() in _MISSING_VALUE_MARKERS:
+        return False
+    below = [row[column] for row in rest if column < len(row) and row[column].strip()]
+    return bool(below) and all(_looks_numeric(cell) for cell in below)
 
 
 def _looks_numeric(value: str) -> bool:

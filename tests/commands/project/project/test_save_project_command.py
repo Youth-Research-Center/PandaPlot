@@ -4,6 +4,7 @@ import logging
 from unittest.mock import Mock
 
 import pandas as pd
+import pytest
 
 from pandaplot.commands.base_command import CommandResult
 from pandaplot.commands.project.project.save_project_command import (
@@ -431,6 +432,27 @@ class TestSaveToDisk:
         disk_env.session.update_project.assert_called_once_with(str(path))
         # A plain save to the existing file shows no dialog.
         disk_env.ui_controller.show_info_message.assert_not_called()
+
+    @pytest.mark.parametrize("flushed", [True, False])
+    def test_text_still_being_typed_is_saved_too(self, disk_env, tmp_path, flushed):
+        """A note edit is committed after a pause, which a save must not miss (#798)."""
+        project = _install_project(disk_env)
+        path = tmp_path / "lab.pplot"
+        project.project_file_path = str(path)
+
+        def commit() -> bool:
+            project.description = "just typed"
+            disk_env.app_state.mark_modified()
+            return flushed
+
+        disk_env.unsaved_changes.flush_all.side_effect = commit
+
+        assert SaveProjectCommand(disk_env.app_context).execute() is CommandResult.SUCCESS
+
+        assert disk_env.project_manager.load_project(str(path)).description == "just typed"
+        assert disk_env.app_state.is_modified is False
+        # A note that could not be committed is reported, and everything else is still saved.
+        assert disk_env.ui_controller.show_warning_message.call_count == (0 if flushed else 1)
 
     def test_first_save_of_an_untitled_project_asks_for_a_path_and_adopts_it(self, disk_env, tmp_path):
         project = _install_project(disk_env)
