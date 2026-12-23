@@ -149,7 +149,7 @@ PandaPlot supports multiple data formats:
 
 ### Tabular Spreadsheet Editor
 Double-clicking a Dataset opens the spreadsheet view powered by `QTableView`:
-- **Cell Editing**: Double-click any cell or press `Enter` to modify values. A value that does not fit the column's data type, such as `3.7` or `abc` in a whole-number column, is refused with a message and the old value stays. Use a point for decimals (`1.5`, not `1,5`) and no thousands separators. Clear a cell by leaving it blank.
+- **Cell Editing**: Double-click any cell or press `Enter` to modify values. A value that does not fit the column's data type, such as `3.7` or `abc` in a whole-number column, is refused with a message and the old value stays. Use a point for decimals (`1.5`, not `1,5`) and no thousands separators. Enter dates with the year first (`2026-01-31`) or day first with dots (`31.1.2026`); a date that could mean two days, such as `01/02/2026`, is refused. Clear a cell by leaving it blank.
 - **Pasting**: Paste a block copied from a spreadsheet at the selected cell. If any value does not fit its column, nothing is pasted and the message names the row and column.
 - **Empty Datasets**: A dataset with no rows or no columns shows a hint above the table with an **Add Rows / Columns...** button.
 - **Adding / Deleting Rows**: Use toolbar buttons to append rows or delete selected rows.

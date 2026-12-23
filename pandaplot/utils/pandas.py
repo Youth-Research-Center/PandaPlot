@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from pandaplot.utils.datetime import parse_timestamp_or_nat
+from pandaplot.utils.datetime import parse_timestamp
 from pandaplot.utils.errors import UserFacingError
 
 # Spellings other programs use for an empty cell. Only columns that are not text read them as missing.
@@ -78,9 +78,7 @@ def _to_bool(value: Any) -> bool:
 
 
 def _to_datetime(value: Any, dtype: Any) -> pd.Timestamp:
-    timestamp = parse_timestamp_or_nat(value)
-    if pd.isna(timestamp):
-        raise UserFacingError(f"{_quoted(value)} is not a valid date. Use a date such as 2026-01-31.")
+    timestamp = parse_timestamp(value)
     timezone = getattr(dtype, "tz", None)
     if timezone is None:
         if timestamp.tzinfo is not None:

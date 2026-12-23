@@ -12,11 +12,14 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from pandaplot.utils.datetime import parse_timestamp_or_nat
+from pandaplot.utils.errors import UserFacingError
+from pandaplot.utils.pandas import convert_value
 
 
 class DateCellEditor(QWidget):
@@ -104,5 +107,11 @@ class DateCellDelegate(QStyledItemDelegate):
         if model.setData(index, editor.text.text(), Qt.ItemDataRole.EditRole):
             self.closeEditor.emit(editor, QStyledItemDelegate.EndEditHint.NoHint)
         else:
-            editor.text.setToolTip("Enter a valid date/time for this column's timezone, or leave blank to clear.")
+            reason = "Enter a valid date/time for this column's timezone, or leave blank to clear."
+            try:
+                convert_value(editor.text.text(), model.column_dtype(index.column()))
+            except UserFacingError as e:
+                reason = str(e)
+            editor.text.setToolTip(reason)
             editor.text.setFocus()
+            QToolTip.showText(editor.text.mapToGlobal(editor.text.rect().bottomLeft()), reason, editor.text)

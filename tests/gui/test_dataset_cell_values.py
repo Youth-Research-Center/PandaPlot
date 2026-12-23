@@ -5,10 +5,11 @@ from unittest.mock import Mock
 import pandas as pd
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QToolTip
 
 from pandaplot.commands.command_executor import CommandExecutor
 from pandaplot.gui.components.tabs.dataset.dataset_table_view import DatasetTableView
+from pandaplot.gui.components.tabs.dataset.date_cell_delegate import DateCellEditor
 from pandaplot.gui.components.tabs.dataset.pandas_table_model import PandasTableModel
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events import EventBus
@@ -187,3 +188,38 @@ def test_a_paste_that_adds_a_row_converts_the_new_cells(table):
     assert dataset.data["count"].dtype == "int64"
     assert context.command_executor.undo()
     pd.testing.assert_frame_equal(dataset.data, before)
+
+
+def test_pasted_dotted_dates_are_all_read_day_first(table):
+    view, model, dataset, _ = table
+
+    paste(view, model, "31.12.2025\n01.02.2026", 0, 4)
+
+    assert dataset.data["day"].tolist()[:2] == [pd.Timestamp("2025-12-31"), pd.Timestamp("2026-02-01")]
+
+
+def test_a_pasted_date_that_could_mean_two_dates_is_refused(table):
+    view, model, dataset, context = table
+    before = dataset.data.copy()
+
+    paste(view, model, "13/02/2026\n01/02/2026", 0, 4)
+
+    pd.testing.assert_frame_equal(dataset.data, before)
+    assert "'01/02/2026' could mean two different dates" in context.get_ui_controller().show_warning_message.call_args.args[1]
+
+
+def test_the_date_editor_shows_why_a_date_is_refused(table, qtbot):
+    view, model, dataset, _ = table
+    index = model.index(0, 4)
+    view.setCurrentIndex(index)
+    view.edit(index)
+    editor = view.findChild(DateCellEditor)
+    editor.text.selectAll()
+    qtbot.keyClicks(editor.text, "May")
+    qtbot.keyClick(editor.text, Qt.Key.Key_Return)
+
+    qtbot.waitUntil(lambda: "not a complete date" in QToolTip.text())
+    assert "not a complete date" in editor.text.toolTip()
+    assert editor.isVisible()
+    assert dataset.data.iloc[0, 4] == pd.Timestamp("2026-01-01")
+    QToolTip.hideText()
