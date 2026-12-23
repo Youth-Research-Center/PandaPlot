@@ -8,7 +8,7 @@ time, which keeps multi-row insertion efficient.
 """
 
 from enum import Enum
-from typing import Any, Literal, override
+from typing import Literal, override
 
 import pandas as pd
 
@@ -20,6 +20,7 @@ from pandaplot.models.events.event_data import DatasetRowsAddedData, DatasetRows
 from pandaplot.models.events.event_types import DatasetOperationEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.state import AppContext, AppState
+from pandaplot.utils.dataset_rows import default_rows
 
 
 class InsertionSide(Enum):
@@ -254,16 +255,7 @@ class AddRowsCommand(Command):
         # Clamp position to valid range
         position = max(0, min(position, len(data)))
 
-        # Create new rows with default values
-        new_rows_data = []
-        for _ in range(num_rows):
-            new_row = {}
-            for column in data.columns:
-                new_row[column] = self._get_default_value_for_column(data, column)
-            new_rows_data.append(new_row)
-
-        # Create DataFrame for new rows
-        new_rows_df = pd.DataFrame(new_rows_data, columns=data.columns)
+        new_rows_df = default_rows(data, num_rows)
 
         if position >= len(data):
             # Append at end
@@ -275,21 +267,6 @@ class AddRowsCommand(Command):
             result = pd.concat([before, new_rows_df, after], ignore_index=True)
 
         return result
-
-    def _get_default_value_for_column(self, data: pd.DataFrame, column: str) -> Any:
-        """Generate appropriate default value based on column type."""
-        col_dtype = data[column].dtype
-
-        # bool is also a numeric dtype, so it must be checked first.
-        if pd.api.types.is_bool_dtype(col_dtype):
-            return False
-        elif pd.api.types.is_numeric_dtype(col_dtype):
-            if pd.api.types.is_integer_dtype(col_dtype):
-                return 0
-            else:
-                return 0.0
-        else:
-            return ""
 
     def undo(self) -> CommandResult:
         """Undo the add rows command."""

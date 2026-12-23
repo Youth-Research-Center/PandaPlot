@@ -8,7 +8,7 @@ wants and appends whatever rows and columns are needed to reach it, as a single
 undoable step.
 """
 
-from typing import Any, override
+from typing import override
 
 import pandas as pd
 from PySide6.QtWidgets import QDialog
@@ -27,6 +27,7 @@ from pandaplot.models.events.event_data import (
 from pandaplot.models.events.event_types import DatasetOperationEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.state import AppContext, AppState
+from pandaplot.utils.dataset_rows import default_rows
 from pandaplot.utils.item_display_options import dataset_display_options
 
 
@@ -262,22 +263,7 @@ class AddRowsColumnsCommand(Command):
 
     def _append_rows(self, data: pd.DataFrame, count: int) -> pd.DataFrame:
         """Append `count` new rows filled with each column's default value."""
-        new_row = {column: self._default_value_for_column(data, column)
-                   for column in data.columns}
-        new_rows = pd.DataFrame([new_row] * count, columns=data.columns)
-        return pd.concat([data, new_rows], ignore_index=True)
-
-    def _default_value_for_column(self, data: pd.DataFrame, column: Any) -> Any:
-        """Generate appropriate default value based on column type."""
-        col_dtype = data[column].dtype
-
-        if pd.api.types.is_bool_dtype(col_dtype):
-            return False
-        elif pd.api.types.is_numeric_dtype(col_dtype):
-            if pd.api.types.is_integer_dtype(col_dtype):
-                return 0
-            return 0.0
-        return ""
+        return pd.concat([data, default_rows(data, count)], ignore_index=True)
 
     def undo(self) -> CommandResult:
         """Undo the add rows/columns command."""

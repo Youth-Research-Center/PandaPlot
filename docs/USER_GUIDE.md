@@ -153,7 +153,7 @@ Double-clicking a Dataset opens the spreadsheet view powered by `QTableView`:
 - **Empty Datasets**: A dataset with no rows or no columns shows a hint above the table with an **Add Rows / Columns...** button.
 - **Adding / Deleting Rows**: Use toolbar buttons to append rows or delete selected rows.
 - **Adding / Deleting Columns**: Append new columns with custom names and types, or remove selected columns.
-- **Data Types (dtypes)**: Convert columns between integer, floating-point, text, and datetime types via right-click column header context menus.
+- **Data Types (dtypes)**: Convert columns between integer, floating-point, text, and datetime types via right-click column header context menus. Numbers become dates only when their meaning is clear, as for years (`2020`) or `20240131`; numbers with decimals must be rounded before converting to integers.
 
 ### Exporting Data
 To export a dataset, open it in the Dataset tab and click **Export Data**.
