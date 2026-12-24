@@ -973,7 +973,7 @@ wheels = [
 [[package]]
 name = "pandaplot"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "markdown" },
     { name = "matplotlib" },
@@ -999,6 +999,7 @@ dev = [
     { name = "pytest-qt" },
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
+    { name = "pyyaml" },
     { name = "ruff" },
     { name = "ty" },
     { name = "viztracer" },
@@ -1031,6 +1032,7 @@ dev = [
     { name = "pytest-qt", specifier = ">=4.5.0" },
     { name = "pytest-timeout", specifier = ">=2.4.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.16.10" },
     { name = "ty", specifier = ">=0.0.84" },
     { name = "viztracer", specifier = ">=1.1.1" },

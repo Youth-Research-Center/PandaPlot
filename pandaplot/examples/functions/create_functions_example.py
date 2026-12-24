@@ -1,6 +1,6 @@
 """Generate a project of mathematical functions and a tour of PandaPlot's chart types.
 
-The data for the function charts is computed here; the other datasets are read from ``examples/datasets``.
+The data for the function charts is computed here; the other datasets are read from ``pandaplot/examples/datasets``.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pandaplot.models.chart.error_bar_config import ErrorBarConfig
@@ -31,7 +31,7 @@ from pandaplot.storage.item_data_manager_factory import ItemDataManagerFactory
 from pandaplot.storage.note_data_manager import NoteDataManager
 from pandaplot.storage.project_data_manager import ProjectDataManager
 
-DATASETS_DIRECTORY = REPOSITORY_ROOT / "examples" / "datasets"
+DATASETS_DIRECTORY = REPOSITORY_ROOT / "pandaplot" / "examples" / "datasets"
 
 EXAMPLE_SUMMARY = (
     "A gallery of charts for beginners: plot straight lines, parabolas, sine waves and logarithms, then try pie, box, "

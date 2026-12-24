@@ -1,6 +1,6 @@
 import pytest
 
-from examples.smoothing_derivatives.create_smoothing_example import create_project_data_manager
+from pandaplot.examples.smoothing_derivatives.create_smoothing_example import create_project_data_manager
 from pandaplot.gui.components.tabs.chart.chart_editor import ChartSizeDefaults, cm_to_inches, render_chart, resolve_chart_series_data
 from pandaplot.gui.components.tabs.chart.headless_chart_canvas import HeadlessChartCanvas
 from pandaplot.models.project.example_info import ExampleLevel, ExampleSection, example_tag

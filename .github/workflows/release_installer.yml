@@ -38,6 +38,18 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check the tag against the version in pyproject.toml
+        if: inputs.dry_run == false
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if [ "$RELEASE_VERSION" != "v$version" ]; then
+            echo "::error::The tag $RELEASE_VERSION is not v$version, the version in pyproject.toml."
+            exit 1
+          fi
+        shell: bash
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
@@ -124,16 +136,18 @@ jobs:
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Extract CHANGELOG section for this version
+      # publish_pypi.yml creates the release when the tag is pushed. Its notes are then kept, without the checksums of an earlier run.
+      - name: Get the release notes
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          awk -v ver="$RELEASE_VERSION" '
-            index($0, "## [" ver "]") == 1 { found=1; next }
-            found && /^## \[/ { exit }
-            found { print }
-          ' CHANGELOG.md > changelog_section.md
-
-          if [ ! -s changelog_section.md ]; then
-            echo "_No CHANGELOG.md entry found for \`$RELEASE_VERSION\` — remember to rename \`[Unreleased]\` to \`[$RELEASE_VERSION]\` before releasing._" > changelog_section.md
+          if gh release view "$RELEASE_VERSION" --json body --jq .body > existing_notes.md; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            sed '/^## SHA256 Checksums/,$d' existing_notes.md > changelog_section.md
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            python3 scripts/release/changelog_section.py "${RELEASE_VERSION#v}" > changelog_section.md
           fi
 
       - name: Build release notes
@@ -147,11 +161,17 @@ jobs:
             echo '```'
           } > release_notes.md
 
-      - name: Create GitHub Release
+      - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          EXISTS: ${{ steps.notes.outputs.exists }}
         run: |
-          gh release create "$RELEASE_VERSION" \
-            release_assets/* \
-            --title "PandaPlot $RELEASE_VERSION" \
-            --notes-file release_notes.md
+          if [ "$EXISTS" = "true" ]; then
+            gh release upload "$RELEASE_VERSION" release_assets/* --clobber
+            gh release edit "$RELEASE_VERSION" --notes-file release_notes.md
+          else
+            gh release create "$RELEASE_VERSION" \
+              release_assets/* \
+              --title "PandaPlot $RELEASE_VERSION" \
+              --notes-file release_notes.md
+          fi

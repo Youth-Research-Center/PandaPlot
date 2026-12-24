@@ -3,17 +3,17 @@
 All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Versioning tracks the tags published via the **Build Release Installer**
-GitHub Actions workflow, not necessarily `pyproject.toml`'s version string.
+A release is the tag `v` plus the version in `pyproject.toml`.
 
 When you open a PR with a user-facing change, add an entry under
-`[Unreleased]`. Before running a release, a maintainer renames
-`[Unreleased]` to the new version and date, and that section is pulled
-into the GitHub Release notes automatically (see `.github/workflows/release_installer.yml`).
+`[Unreleased]`. Before a release, a maintainer renames `[Unreleased]` to
+`[X.Y.Z] - YYYY-MM-DD` (without the `v` of the tag), and that section is pulled
+into the GitHub Release notes automatically (see `RELEASING.md`).
 
 ## [Unreleased]
 
 ### Fixed
+- PandaPlot no longer crashes now and then while starting: the background loading of Matplotlib could block the main window's own loading of it.
 - Pressing **Tab** in the Statistical Tests, Signal Analysis, Chart Signal Analysis, Chart Analysis and Analysis Operations side panels now moves top to bottom through the input and parameter fields before reaching **Run**, **Preview**, **Apply** or **Clear**, including after switching the test or analysis method (#757).
 - After deleting a dataset and undoing the delete, undoing or redoing an earlier edit of that dataset (adding, deleting or renaming columns and rows, cell edits and pastes, dtype changes, transforms, preprocessing, analysis results, formula recomputes) now changes the dataset you see, instead of reporting success while nothing happened (#666).
 - Undoing and redoing a command that added columns (**Add Columns**, **Add Rows / Columns**, a paste that grew the table, an analysis result or a preprocessing column) now brings the columns back with the same identity, so formula columns, chart series and fits created from them afterwards still find them (#667).
@@ -32,6 +32,7 @@ into the GitHub Release notes automatically (see `.github/workflows/release_inst
 - Example projects (#608, #598): the Examples dialog shows each example's one-sentence summary instead of its full notes, and the summary taken from the notes no longer stops at "e.g." or a period inside code or bold text. A project cover taken from a phone photo follows the photo's orientation instead of being stored sideways, a very thin image can be used as a cover, and a damaged cover image is ignored instead of being kept and saved again.
 
 ### Added
+- PandaPlot can be packaged for PyPI and installed with `pipx install pandaplot`, `uv tool install pandaplot` or `pip install pandaplot`; the new `pandaplot` command starts it, and `pandaplot --version` prints the version. The example projects are part of the package, and the About dialog shows the installed version (#656).
 - Fit curves can use the area fill, like Line series: on the Style tab, the **Fill** card of a fit shades the area down to a baseline or to another series, horizontally or vertically, and can be limited to sections of the fit curve's points. The fill is independent of the confidence band, which keeps its own colour and opacity and is drawn above the fill, below the fit line. Projects saved with this version cannot be opened in older versions of PandaPlot (#431).
 - The project's row in the Project Explorer has an info button that opens **Project Details...**, so the dialog no longer has to be found in the File menu or the context menu.
 - A bundled **Basic Statistics** example project that teaches descriptive statistics, histograms, box plots, scatter plots and correlation to students new to statistics, with a synthetic class of 120 students. It is organised in numbered folders, and its notes explain what each tool is, when to use it and how to read the results, with a Glossary and step-by-step exercises (#35).

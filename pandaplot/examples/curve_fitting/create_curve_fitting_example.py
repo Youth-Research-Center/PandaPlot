@@ -10,7 +10,7 @@ import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pandaplot.models.chart.error_bar_config import ErrorBarConfig
@@ -271,7 +271,7 @@ def create_curve_fitting_project() -> Path:
     preview_items: list[tuple[FitExample, pd.DataFrame, FitResult]] = []
 
     for example in FIT_EXAMPLES:
-        data_path = REPOSITORY_ROOT / "examples" / "fit-test-data" / example.filename
+        data_path = REPOSITORY_ROOT / "pandaplot" / "examples" / "fit-test-data" / example.filename
         data = pd.read_csv(data_path)
         dataset = Dataset(name=example.dataset_name, data=data)
         project.add_item(dataset, examples_folder.id)
