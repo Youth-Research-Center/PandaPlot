@@ -45,6 +45,34 @@ def test_publishing_waits_for_the_tests_and_the_smoke_tests(publish: dict) -> No
         assert "workflow_call" in _load(Path(path).name)[True], path
 
 
+def test_a_failed_check_leaves_the_decision_to_the_reviewer(publish: dict) -> None:
+    jobs = publish["jobs"]
+
+    assert jobs["publish"]["if"] == "${{ !cancelled() && needs.target.result == 'success' }}"
+    assert jobs["publish"]["environment"]["name"]
+    # The upload uses the artifact that package.yml uploads only after its build checks, so a failed build publishes nothing.
+    download = jobs["publish"]["steps"][0]
+    assert download["uses"].startswith("actions/download-artifact@")
+    assert download["with"]["name"] == "dist"
+    assert "continue-on-error" not in download
+    build_steps = _load("package.yml")["jobs"]["build"]["steps"]
+    assert build_steps[-1]["with"]["name"] == "dist"
+    assert not any("if" in step or "continue-on-error" in step for step in build_steps)
+
+
+@pytest.mark.parametrize("job_id", ["verify", "github-release"])
+def test_the_jobs_after_publishing_run_only_when_it_succeeded(publish: dict, job_id: str) -> None:
+    job = publish["jobs"][job_id]
+
+    assert "publish" in job["needs"]
+    assert "!cancelled()" in job["if"]
+    assert "needs.publish.result == 'success'" in job["if"]
+
+
+def test_only_a_tag_creates_a_github_release(publish: dict) -> None:
+    assert "github.ref_type == 'tag'" in publish["jobs"]["github-release"]["if"]
+
+
 def test_publishing_uses_a_trusted_publisher_without_a_password(publish: dict) -> None:
     (step,) = [step for step in publish["jobs"]["publish"]["steps"] if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")]
 

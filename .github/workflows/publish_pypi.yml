@@ -1,10 +1,11 @@
 name: Publish to PyPI
 
 # A tag v* publishes to PyPI and a manual run publishes the current ref to TestPyPI. Both run the tests with tests.yml and build and
-# smoke test the distributions with package.yml. Only when both pass do they publish with a trusted publisher (no token), install the
-# published files on three systems and run the smoke script. A tag push then creates the GitHub release, to which
-# release_installer.yml adds the installers. One-time setup (PyPI projects, trusted publishers, GitHub environments) and every release
-# step: see RELEASING.md.
+# smoke test the distributions with package.yml. When both have finished, passed or not, the publish job waits for the reviewer of its
+# GitHub environment, who decides whether a failure (often a macOS job that got no runner) blocks the release. It publishes with a
+# trusted publisher (no token), installs the published files on three systems and runs the smoke script. A tag push then creates the
+# GitHub release, to which release_installer.yml adds the installers. One-time setup (PyPI projects, trusted publishers,
+# GitHub environments) and every release step: see RELEASING.md.
 
 on:
   push:
@@ -57,6 +58,9 @@ jobs:
   publish:
     name: publish to ${{ needs.target.outputs.repository }}
     needs: [target, checks, package]
+    # Runs after a failed check too: the environment's reviewer decides. If the build or its content checks failed there is no dist
+    # artifact, so the download below fails and nothing is uploaded.
+    if: ${{ !cancelled() && needs.target.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -76,6 +80,8 @@ jobs:
   verify:
     name: verify (${{ matrix.os }})
     needs: [target, publish]
+    # Without a status function here, a failed check before publish would skip this job.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -90,7 +96,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libdbus-1-3
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - uses: actions/checkout@v7
         with:
           path: checkout
@@ -146,8 +152,9 @@ jobs:
 
   github-release:
     name: GitHub release
-    if: github.ref_type == 'tag'
-    needs: [target, verify]
+    needs: [target, publish, verify]
+    # The files are on PyPI by now, so a failed verify job does not hold back the GitHub release.
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
