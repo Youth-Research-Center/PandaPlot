@@ -5,9 +5,9 @@ installers on the GitHub release page. They are made by these GitHub Actions wor
 
 - `.github/workflows/tests.yml` runs the tests on the released commit;
 - `.github/workflows/package.yml` builds the wheel and the sdist, checks their contents and smoke tests them;
-- `.github/workflows/publish_pypi.yml` calls both, and only when both pass publishes the distributions with a PyPI trusted publisher (no
-  token), installs the published files on Linux, Windows and macOS, runs `scripts/smoke/smoke_check.py` on them, and for a tag creates
-  the GitHub release;
+- `.github/workflows/publish_pypi.yml` calls both, waits for a reviewer's approval, publishes the distributions with a PyPI trusted
+  publisher (no token), installs the published files on Linux, Windows and macOS, runs `scripts/smoke/smoke_check.py` on them, and for
+  a tag creates the GitHub release;
 - `.github/workflows/release_installer.yml` (**Build Release Installer**) is started by hand after that. It builds the installers and
   adds them and their checksums to the GitHub release.
 
@@ -62,6 +62,9 @@ Repository settings → Environments → New environment. The names are the ones
 - **`pypi`:**
   - Required reviewers: the owner;
   - Deployment branches and tags: **Selected branches and tags**, with one rule: Ref type **Tag**, pattern `v*`.
+
+The required reviewers are the only thing that stops a release whose checks failed: the publish job asks for approval whether or not the
+tests and smoke tests passed. Without them, such a release is uploaded without asking.
 
 ### Recommended
 
@@ -216,14 +219,23 @@ PyPI never accepts a version number twice, even after a file was deleted. So a p
 Open the run in Actions and see which job failed. The jobs run in this order: `target`, then `checks` (the
 tests) and `package` side by side, then `publish`, `verify` and `github-release`.
 
-- **Before `publish`** (`target`, `checks`, `package`): nothing was uploaded.
+A failed `checks` or smoke job does not stop the run: `publish` still asks for approval. Look at every failed job before approving:
+
+- **A macOS job with no steps** and the message "The job was not acquired by Runner": GitHub had no free macOS machine and nothing was
+  tested. Approve if the other jobs passed, or reject and use Re-run failed jobs later.
+- **Any other failure**: reject, unless you know the cause and it does not affect users. A version number can be uploaded only once.
+
+What to do next depends on how far the run got:
+
+- **Before `publish`** (`target`, `checks`, `package`): nothing is uploaded until `publish` is approved.
   - A tag that does not match the version, or a commit that is on no `main` or `release/*` branch, fails `target`. Delete the tag
     locally and on the remote (`git tag -d vX.Y.Z` and `git push origin :refs/tags/vX.Y.Z`), fix the version or the branch, and tag
     again. Or, when the candidate's version has to change, push a new candidate tag.
-  - A failing smoke job in `package` is a real problem in the package: fix it on `main` and release the next candidate.
+  - A smoke job in `package` that ran and failed is a real problem in the package: fix it on `main` and release the next candidate.
   - A failing `checks` job is the same test failure CI would show on `main`: fix it on `main` and release the next candidate.
   - Re-run the workflow (Re-run all jobs, or Run workflow again for TestPyPI) once it is fixed.
 - **During `publish`:** use Re-run failed jobs. It uploads the same `dist` artifact, and PyPI accepts a file that it already has with
   the same name and content. If PyPI refuses anyway, release the next number.
 - **After `publish`** (`verify`, `github-release`): the files are on the index. Use Re-run failed jobs, which runs `verify` or
-  `github-release` alone. A `verify` failure that persists means the published package is broken: see "A broken release".
+  `github-release` alone. A failed `verify` job does not stop `github-release`. A `verify` failure that persists means the
+  published package is broken: see "A broken release".
