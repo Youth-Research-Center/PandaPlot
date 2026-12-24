@@ -7,10 +7,6 @@ SHA256 checksums. They do not need Python.
 
 ## With Python
 
-!!! note "Not on PyPI yet"
-    The first PyPI release is being prepared ([#663](https://github.com/Youth-Research-Center/PandaPlot/issues/663)). Until it is out, use
-    an installer or [run PandaPlot from source](#from-source).
-
 PandaPlot needs Python 3.12 or newer. Install it as an application with [pipx](https://pipx.pypa.io/):
 
 ```bash
