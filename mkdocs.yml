@@ -1,0 +1,80 @@
+# The documentation site, built by Zensical (which reads this MkDocs-style configuration) and published by .github/workflows/docs.yml.
+site_name: PandaPlot
+site_description: Educational scientific visualization and data analysis application built with Python.
+site_url: https://youth-research-center.github.io/PandaPlot/
+repo_url: https://github.com/Youth-Research-Center/PandaPlot
+repo_name: Youth-Research-Center/PandaPlot
+strict: true
+exclude_docs: |
+  design/
+  scenarios.yml
+
+validation:
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - User guide: USER_GUIDE.md
+  - Example projects: examples.md
+  - Architecture:
+      - Introduction: ARCHITECTURE.md
+      - Overview and data flow: arch/01-overview.md
+      - Project model and items: arch/02-project-model.md
+      - Command system and undo/redo: arch/03-command-system.md
+      - Event system: arch/04-event-system.md
+      - GUI layer: arch/05-gui-layer.md
+      - Data persistence: arch/06-data-persistence.md
+      - Analysis and curve fitting: arch/07-analysis-engine.md
+      - State management: arch/08-state-management.md
+      - Architectural issues: arch/09-architectural-issues.md
+      - Keyboard and accessibility: arch/10-keyboard-accessibility.md
+  - Changelog: changelog.md
+
+theme:
+  name: material
+  variant: classic
+  logo: images/logo.png
+  favicon: images/logo.png
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      # GitHub's heading anchors, so that a link such as #customization--settings works on GitHub and on the site.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  # The user guide writes formulas between dollar signs; javascripts/mathjax.js renders them.
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js

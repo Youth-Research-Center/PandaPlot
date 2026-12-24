@@ -21,7 +21,11 @@ Contributions are welcome! If you would like to contribute to PandaPlot, please 
     uv run vulture pandaplot
     ```
 7.  If your change is user-facing, add an entry under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
-8.  Submit a pull request and request a review from at least one of the maintainers: Domagoj Pluscec ([@dpluscec](https://github.com/dpluscec)), Klara Mlinaric ([@KlaraMlinaric](https://github.com/KlaraMlinaric)) or Elena Lukacevic ([@elenalukacevic](https://github.com/elenalukacevic)). They can tell you whether someone has already worked on the area you are changing. If you're unsure, feel free to ask them before you start.
+8.  If you change `docs/`, preview the site at http://localhost:8000:
+    ```bash
+    uvx --from "zensical>=0.1.3,<0.2" zensical serve
+    ```
+9.  Submit a pull request and request a review from at least one of the maintainers: Domagoj Pluscec ([@dpluscec](https://github.com/dpluscec)), Klara Mlinaric ([@KlaraMlinaric](https://github.com/KlaraMlinaric)) or Elena Lukacevic ([@elenalukacevic](https://github.com/elenalukacevic)). They can tell you whether someone has already worked on the area you are changing. If you're unsure, feel free to ask them before you start.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for an overview of the codebase, and [pandaplot_storybook/README.md](pandaplot_storybook/README.md) if you're working on shared PySide6 widgets.
 

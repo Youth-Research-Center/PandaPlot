@@ -14,7 +14,7 @@ PandaPlot is an open-source, Python-based desktop application for scientific dat
 - Tab splitting and floating windows for flexible layouts
 - Light/dark theming throughout the UI
 
-See the [user guide](https://github.com/Youth-Research-Center/PandaPlot/blob/main/docs/USER_GUIDE.md) for usage details and the [architecture overview](https://github.com/Youth-Research-Center/PandaPlot/blob/main/docs/ARCHITECTURE.md) for how the code is organised.
+The documentation is at [youth-research-center.github.io/PandaPlot](https://youth-research-center.github.io/PandaPlot/): see the [user guide](https://youth-research-center.github.io/PandaPlot/USER_GUIDE/) for usage details and the [architecture overview](https://youth-research-center.github.io/PandaPlot/ARCHITECTURE/) for how the code is organised.
 
 ## Installation
 
