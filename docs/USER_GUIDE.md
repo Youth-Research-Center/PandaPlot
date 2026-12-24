@@ -79,6 +79,7 @@ PandaPlot features a modern, intuitive PySide6 desktop interface divided into th
 
 ### Collapsible Sidebar
 Located on the left, the sidebar uses icon tabs to switch contextual control panels:
+
 - **Project Tree**: Displays the hierarchical tree of datasets, charts, notes, and folders.
 - **Dataset Info**: Shows dimensions, column statistics, and data types for the active dataset.
 - **Chart Properties**: Customizes active chart titles, axis labels, gridlines, legends, and series styling.
@@ -89,6 +90,7 @@ Located on the left, the sidebar uses icon tabs to switch contextual control pan
 
 ### Tabbed Workspace
 The primary workspace displays open documents as tabs:
+
 - **Dataset Tab**: Spreadsheet editor for viewing and editing tabular numeric and string data.
 - **Chart Tab**: Matplotlib-powered interactive graphics with real-time preview and a toolbar for zooming, panning and saving the chart as an image.
 - **Note Tab**: Markdown notebook editor with LaTeX formula rendering support.
@@ -105,6 +107,7 @@ PandaPlot organizes all working assets into self-contained project files (`.pplo
 
 ### Project Hierarchy & File Format
 A `.pplot` file is a ZIP archive containing a project index and files for its items:
+
 - `project.json`: Defines item hierarchy, item types, and paths to item files.
 - Dataset items store their tabular data as CSV and metadata as JSON. Metadata includes column IDs, roles, and dtype information used to restore types on load.
 - Chart, note, and folder items store their data and settings as JSON files.
@@ -116,6 +119,7 @@ A `.pplot` file is a ZIP archive containing a project index and files for its it
 
 ### Project Details
 Choose **File → Project Details...**, click the info button on the project's row at the top of the Project View, or right-click that row, to edit:
+
 - **Name**: the project name. It cannot be empty.
 - **About this project**: your notes about the project, such as background and findings, written in Markdown. **Preview** shows how they will look.
 - **Cover image**: **Choose image...** picks a picture (under 25 MB) that is shrunk to at most 800 pixels and stored in the project; **Remove** clears it.
@@ -136,17 +140,18 @@ A project that was never saved, such as a new project or an opened example (exam
 PandaPlot supports multiple data formats:
 
 1. **CSV Import**:
-   - Navigate to **Data > Import Data...**.
-   - Select CSV parameters (delimiter, header row, encoding) in the preview dialog.
-   - Click **Import** to generate a new Dataset item in the project.
+    - Navigate to **Data > Import Data...**.
+    - Select CSV parameters (delimiter, header row, encoding) in the preview dialog.
+    - Click **Import** to generate a new Dataset item in the project.
 
 2. **Excel Multi-Sheet Import Wizard**:
-   - Select **Data > Import Data...**.
-   - Browse worksheets, select individual or multiple sheets to import simultaneously.
-   - Preview column names, types, and sheet contents before completing import.
+    - Select **Data > Import Data...**.
+    - Browse worksheets, select individual or multiple sheets to import simultaneously.
+    - Preview column names, types, and sheet contents before completing import.
 
 ### Tabular Spreadsheet Editor
 Double-clicking a Dataset opens the spreadsheet view powered by `QTableView`:
+
 - **Cell Editing**: Double-click any cell or press `Enter` to modify values.
 - **Empty Datasets**: A dataset with no rows or no columns shows a hint above the table with an **Add Rows / Columns...** button.
 - **Adding / Deleting Rows**: Use toolbar buttons to append rows or delete selected rows.
@@ -162,18 +167,20 @@ To export a dataset, open it in the Dataset tab and click **Export Data**.
 
 ### Chart Creation Wizard
 To create a plot from any dataset:
+
 1. Select a dataset in the Project View or active Dataset tab.
 2. Open the wizard with **Chart > Create New**, the **Create Chart** button on a dataset tab (columns selected in the table are filled in for you), or right-click a dataset in the Project View and choose **Create Chart**. The Welcome tab's **4. Create Visualizations** button also leads to **Create Chart**.
 3. The **Chart Creation Wizard** guides you through three steps (**Type**, **Data**, **Labels**):
-   - Choosing the chart type: pick a category (Line & Scatter, Bar & Pie, Distribution, Fields & Grids or 3-D) from the dropdown, then a type from that category's list. The chart's **Category** and **Type** selectors in the properties panel work the same way.
-   - Choosing the dataset and columns for each series (use **+ Add series** for more than one).
-   - Setting the title, subtitle and axis labels, and turning the legend and grid lines on or off.
+    - Choosing the chart type: pick a category (Line & Scatter, Bar & Pie, Distribution, Fields & Grids or 3-D) from the dropdown, then a type from that category's list. The chart's **Category** and **Type** selectors in the properties panel work the same way.
+    - Choosing the dataset and columns for each series (use **+ Add series** for more than one).
+    - Setting the title, subtitle and axis labels, and turning the legend and grid lines on or off.
 4. Click **Create Chart**. The chart opens in its own tab.
 
 Each wizard step has a **?** button at the bottom left, and `F1` does the same: both open the Help window on that step. The Help window stays usable while the wizard is open.
 
 ### Supported Series Types
 Charts can contain these series types, depending on the chart and selected data:
+
 - **Line**: Connects values in order.
 - **Scatter**: Shows individual data points.
 - **Bar**: Compares values with bars. Bar series that share X values are drawn on top of each other; use Stacked Bar to compare groups.
@@ -195,6 +202,7 @@ Charts can contain these series types, depending on the chart and selected data:
 
 ### Plot Customization & Styling
 Click the line-chart icon in the sidebar (tooltip "Chart Properties panel") while viewing a chart tab. Its tabs are:
+
 - **Chart**: Title, subtitle, category, chart type and, for histograms, the number of bins.
 - **Data**: The chart's series. Add, remove, reorder and configure them, including their dataset and columns.
 - **Style**: Fonts, colors, backgrounds, and the look of the chart and its series. Choose **Chart** in the drop-down at the top for the chart's **Size** and **DPI**.
@@ -233,21 +241,22 @@ Calculations are computed asynchronously in background threads via the `TaskSche
 
 ### Curve Fitting
 Interactive curve fitting is available through the **Fit Panel** sidebar when viewing a Chart tab:
+
 1. **Model Selection**: Choose a model category, then select a fit:
-   - **Polynomial**: Linear, quadratic, cubic, quartic, and quintic.
-   - **Exponential**: General exponential, exponential decay, and growth to a maximum.
-   - **Sigmoid**: Logistic sigmoid.
-   - **Peak**: Gaussian and Lorentzian peaks.
-   - **Periodic**: Sine, cosine and damped sine, $y = a \cdot \sin(b \cdot x + c) + d$ (b is the angular frequency).
-   - **Power & Logarithmic**: Power and logarithmic.
-   - **Custom**: Enter a mathematical expression with user-defined parameters.
+    - **Polynomial**: Linear, quadratic, cubic, quartic, and quintic.
+    - **Exponential**: General exponential, exponential decay, and growth to a maximum.
+    - **Sigmoid**: Logistic sigmoid.
+    - **Peak**: Gaussian and Lorentzian peaks.
+    - **Periodic**: Sine, cosine and damped sine, $y = a \cdot \sin(b \cdot x + c) + d$ (b is the angular frequency).
+    - **Power & Logarithmic**: Power and logarithmic.
+    - **Custom**: Enter a mathematical expression with user-defined parameters.
 2. **Execution**: Uses `scipy.optimize.curve_fit` to optimize model parameters. Models with constraints use bounded least squares.
 3. **Fit Results**: Displays optimized parameter estimates, standard errors ($\sigma$), covariance matrix, and coefficient of determination ($R^2$).
 4. **Overlay**: Real-time overlay of the fitted function curve onto the active chart canvas.
 
 #### Walkthrough: fit a straight line
 
-1. Start PandaPlot and import [`f_x_4.2x_minus_2.3.csv`](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/examples/fit-test-data/f_x_4.2x_minus_2.3.csv) (download it from the source repository) with **File > Import CSV...**. It has `x` and `f(x)` columns.
+1. Start PandaPlot and import [`f_x_4.2x_minus_2.3.csv`](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/examples/fit-test-data/f_x_4.2x_minus_2.3.csv) (download it from the source repository) with **Data > Import Data...**. It has `x` and `f(x)` columns.
 2. Open the imported dataset, choose **Create Chart**, and create a **Scatter** or **Line** chart using `x` for X and `f(x)` for Y.
 3. With the chart open, select **Curve Fitting** in the sidebar. In **Chart Series**, choose the series, select **Polynomial** as the category and **Linear (y = ax + b)** as the model, then click **Perform Fit**.
 4. Read **Fit Results**. The parameter estimates give the fitted values of `a` and `b`; their standard errors show how uncertain those estimates are. **R²** closer to 1 means the fitted line explains more of the variation in the data. A good fit has points close to the line and a high R²; a lower R² or a visible pattern in the residual differences suggests a poor fit or a model that does not describe the data well.
@@ -255,17 +264,20 @@ Interactive curve fitting is available through the **Fit Panel** sidebar when vi
 
 ### Signal Processing
 Access the **Signal Panel** for frequency-domain and peak detection tools:
+
 - **Fast Fourier Transform (FFT)**: Computes real FFT power spectral density distributions.
 - **Peak Detection**: Identifies local maxima/minima using height, prominence, and distance thresholds (`scipy.signal.find_peaks`).
 - **Filtering**: Applies Butterworth low-pass, high-pass, band-pass, and band-stop digital filters (`scipy.signal.butter` and `filtfilt`).
 
 ### Statistical Analysis
 View descriptive and inferential statistics for dataset columns:
+
 - **Descriptive Statistics**: Count, mean, standard deviation, minimum, maximum, median, 25%/75% quartiles, skewness, and kurtosis.
 - **Statistical Testing**: Normality tests (Shapiro-Wilk, D'Agostino-Pearson) and hypothesis tests ($t$-test, ANOVA).
 
 ### Repeated-Measurement Summary
 Open a dataset and click **Analyze Measurements**, or right-click a dataset in the **Project View** and select **Analyze Measurements...**, to create grouped statistics for an experiment:
+
 1. Review the suggested **Controlled** (group keys), **Fixed** (constant context), **Measured** (numeric values to summarize), or **Unused** role for each column. Suggestions use column names and observed values, and can be changed before continuing.
 2. Review the grouped result and any excluded values, then choose **Finish** to create the output dataset or **Plot a Graph** to create it and continue directly to chart setup.
 
@@ -300,6 +312,7 @@ Access global preferences from **Settings > Preferences...** (the theme is under
 
 ### Application Configuration
 User preferences are stored in `~/.pandaplot/config.json`:
+
 - `theme`: Active theme (`light` or `dark`).
 - `window_geometry`: Preserved window size, placement, and tab arrangements.
 - `recent_projects`: History list of recently accessed `.pplot` files.
@@ -311,10 +324,10 @@ User preferences are stored in `~/.pandaplot/config.json`:
 
 1. **Non-Destructive Workflows**: Analysis operations (derivatives, smoothing, transforms) never overwrite input data unless explicitly requested; they create new columns for easy comparison.
 2. **Keyboard Shortcuts**:
-   - `Ctrl+S`: Save
-   - `Ctrl+Z`: Undo last action
-   - `Ctrl+Y`: Redo last action
-   - `F2`: Rename selected item
+    - `Ctrl+S`: Save
+    - `Ctrl+Z`: Undo last action
+    - `Ctrl+Y`: Redo last action
+    - `F2`: Rename selected item
 3. **Organizing Projects**: Use Folders in the Project View to group raw data, computed derivatives, and summary charts for complex experiments.
 
 ---
@@ -324,27 +337,28 @@ User preferences are stored in `~/.pandaplot/config.json`:
 ### Common Issues and Solutions
 
 1. **Importing CSV Errors (Unparseable standard format)**:
-   - *Cause*: Mismatched delimiter (e.g. semicolon vs comma) or multi-line header rows.
-   - *Solution*: Adjust delimiter and header row settings in the CSV Import preview dialog.
+    - *Cause*: Mismatched delimiter (e.g. semicolon vs comma) or multi-line header rows.
+    - *Solution*: Adjust delimiter and header row settings in the CSV Import preview dialog.
 
 2. **Curve Fit Fails to Converge**:
-   - *Cause*: Poor initial parameter guesses or zero/negative values in logarithmic/power models.
-   - *Solution*: Provide realistic initial guesses in the Fit Panel or transform data (e.g. shift $x > 0$).
+    - *Cause*: Poor initial parameter guesses or zero/negative values in logarithmic/power models.
+    - *Solution*: Provide realistic initial guesses in the Fit Panel or transform data (e.g. shift $x > 0$).
 
 3. **Chart canvas not updating**:
-   - *Cause*: Data series refers to a deleted column or dataset.
-   - *Solution*: Open Chart Properties and verify that the active series maps to valid dataset columns.
+    - *Cause*: Data series refers to a deleted column or dataset.
+    - *Solution*: Open Chart Properties and verify that the active series maps to valid dataset columns.
 
 ### Getting Help
 1. **Help Topics**: Choose **Help → Help Topics...** (`F1`; `Cmd+?` on macOS) to open the Help window. Type in the search field to filter topics, pick one from the list on the left, and follow the **Related topics** links at the bottom of each page. Topics cover every statistical test, descriptive statistics, preprocessing, the analysis operations (derivatives, integrals, smoothing, interpolation), signal analysis, every curve-fitting model, transforms and formulas, the Analyze Measurements wizard, and charts (how-to topics such as creating a chart, series, styling, axes, legend, error bars and saving an image, plus a topic for every chart type, grouped by the chart wizard's categories, in the **Charts** category). The window stays open while you work, and you can still use it while a dialog such as the chart wizard is open.
 2. **Panel help buttons**: The analysis panels in the sidebar (Transform, Preprocessing, Analysis, Descriptive Statistics, Statistical Tests, Signal Analysis, Curve Fitting, Chart Analysis, Chart Signal Analysis, Chart Transform and Chart Properties) have a **?** button next to their title that opens the Help window on step-by-step instructions for that panel.
 3. **Chart wizard help**: Every step of the Chart Creation Wizard has a **?** button at the bottom left, and `F1` opens help for the current step.
 4. **Tooltips**: Hover over control panel inputs and toolbar buttons for brief usage context.
-5. **Documentation**: Refer to `docs/ARCHITECTURE.md` and `docs/USER_GUIDE.md` in the source repository.
+5. **Documentation**: This guide is also on the [documentation site](https://youth-research-center.github.io/PandaPlot/), with the [architecture overview](ARCHITECTURE.md) for contributors.
 6. **Examples**: Open a bundled example project from the Examples dialog. More sample data files are in [`pandaplot/examples/`](https://github.com/Youth-Research-Center/PandaPlot/tree/main/pandaplot/examples) in the source repository.
 
 ### Reporting Issues
 When reporting problems, include:
+
 - **Steps to Reproduce**: Detailed steps that led to the issue
 - **Data Information**: Description of data being used (file size, format, column types)
 - **System Information**: Operating system (Linux/macOS/Windows) and Python version

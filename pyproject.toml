@@ -39,7 +39,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/Youth-Research-Center/PandaPlot"
-Documentation = "https://github.com/Youth-Research-Center/PandaPlot/blob/main/docs/USER_GUIDE.md"
+Documentation = "https://youth-research-center.github.io/PandaPlot/"
 Repository = "https://github.com/Youth-Research-Center/PandaPlot"
 Issues = "https://github.com/Youth-Research-Center/PandaPlot/issues"
 Changelog = "https://github.com/Youth-Research-Center/PandaPlot/blob/main/CHANGELOG.md"
@@ -89,6 +89,10 @@ dev = [
     "ty>=0.0.84",
     "viztracer>=1.1.1",
     "vulture>=2.16",
+]
+# The documentation site (mkdocs.yml). CI installs only this group, so building the site needs no Qt.
+docs = [
+    "zensical>=0.1.3,<0.2",
 ]
 
 [tool.pyside6-project]

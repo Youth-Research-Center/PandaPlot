@@ -63,10 +63,15 @@ Repository settings → Environments → New environment. The names are the ones
   - Required reviewers: the owner;
   - Deployment branches and tags: **Selected branches and tags**, with one rule: Ref type **Tag**, pattern `v*`.
 
+### Documentation site
+
+Settings → Pages → Build and deployment → Source: **GitHub Actions**. `.github/workflows/docs.yml` then publishes the site to
+<https://youth-research-center.github.io/PandaPlot/> on every push to `main` that changes it, or when it is run by hand on `main`.
+
 ### Recommended
 
 - Settings → Rules → Rulesets: a tag ruleset on `v*`, so that only maintainers can create release tags.
-- Do not make the `package.yml` jobs required status checks on `main`: the workflow has a paths filter, and a required check that does not
+- Do not make the `package.yml` and `docs.yml` jobs required status checks on `main`: the workflows have a paths filter, and a required check that does not
   run blocks the pull request.
 
 ## Before a release

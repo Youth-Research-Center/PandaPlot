@@ -3,6 +3,7 @@
 ## Overview
 
 Every user action is implemented as a Command object. This provides:
+
 - Uniform execution interface
 - Undo/redo without ad-hoc rollback logic
 - Testability independent of the GUI
