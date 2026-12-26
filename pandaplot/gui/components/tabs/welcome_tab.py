@@ -299,13 +299,8 @@ class WelcomeTab(PWidget):
         LoadProjectCommand asks before replacing a modified project, so nothing is asked here.
         """
         dialog = ExamplesDialog(self.app_context, self)
-        try:
-            accepted = bool(dialog.exec())
-            selected_path = dialog.selected_path
-        finally:
-            # The dialog has a parent, so without this every opening would stay alive (with its loaded projects and
-            # pictures) until the parent is destroyed.
-            dialog.deleteLater()
+        accepted = bool(dialog.exec())
+        selected_path = dialog.selected_path
         if not accepted or not selected_path:
             return
         self.example_project_selected.emit(selected_path)

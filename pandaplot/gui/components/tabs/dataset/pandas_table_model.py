@@ -13,6 +13,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
 from pandaplot.commands.project.dataset.edit_command import EditCommand
 from pandaplot.gui.components.tabs.dataset.pheader_view import formula_tooltip
+from pandaplot.gui.core.widget_extension import unsubscribe_on_destroyed
 from pandaplot.models.events.event_data import (
     DatasetColumnRenamedData,
     DatasetColumnsAddedData,
@@ -44,6 +45,7 @@ class PandasTableModel(QAbstractTableModel):
         # actual WidgetExtension descendants.
         self._subscriptions: list[tuple[str, Any]] = []
         self.setup_event_subscriptions()
+        unsubscribe_on_destroyed(self)
     
     @override
     def rowCount(self, parent: QModelIndex | None = None) -> int:

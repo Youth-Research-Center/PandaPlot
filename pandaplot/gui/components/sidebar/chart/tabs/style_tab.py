@@ -32,6 +32,7 @@ from pandaplot.gui.components.sidebar.chart.series_source_picker import (
     retint_combo_icons,
 )
 from pandaplot.gui.components.sidebar.chart.tabs.axes_tab import AXES_SWATCH_PALETTE
+from pandaplot.gui.core.widget_extension import unsubscribe_on_destroyed
 from pandaplot.gui.resources.icon_library import build_icon
 from pandaplot.models.chart.chart_configuration import (
     LineStyleType,
@@ -1179,7 +1180,7 @@ class StyleTab(QWidget):
         if event_bus is not None:
             event_bus.subscribe(ConfigEvents.CONFIG_UPDATED, self._on_config_updated)
             self._config_event_subscribed = True
-            self.destroyed.connect(self._unsubscribe_config_event)
+            unsubscribe_on_destroyed(self)
 
     def _on_config_updated(self, _event_data: dict) -> None:
         # Guarded like load_chart_style/clear_chart_style: _refresh_size_unit_
@@ -1194,7 +1195,8 @@ class StyleTab(QWidget):
         finally:
             self._updating_controls = previous_guard
 
-    def _unsubscribe_config_event(self) -> None:
+    def unsubscribe_all(self) -> None:
+        """Leave the event bus; named so that unsubscribe_widget_tree() finds it. Safe to call more than once."""
         if self._config_event_subscribed:
             try:
                 self.app_context.event_bus.unsubscribe(ConfigEvents.CONFIG_UPDATED, self._on_config_updated)

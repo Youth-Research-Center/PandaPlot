@@ -54,10 +54,7 @@ class ExportSketchDialog(PDialog):
     ) -> SketchExportOptions | None:
         """Show the dialog; the chosen options, or None if cancelled."""
         dialog = cls(app_context, sketch, parent, initial=initial)
-        try:
-            return dialog.options() if dialog.exec() == QDialog.DialogCode.Accepted else None
-        finally:
-            dialog.deleteLater()
+        return dialog.options() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
     @override
     def _init_ui(self):
