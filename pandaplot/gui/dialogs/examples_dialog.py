@@ -715,7 +715,7 @@ class ExamplesDialog(PDialog):
         super().done(result)
         self._release_caches()
         self._released = True
-        # The bus holds the dialog's bound handlers, which would keep it (and its theme handler) alive after deleteLater().
+        # Unsubscribe now: until it is deleted, a theme change would still reach the released dialog.
         unsubscribe_widget_tree(self)
 
     def _release_caches(self) -> None:

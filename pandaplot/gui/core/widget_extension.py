@@ -1,12 +1,14 @@
 
 
 import logging
+import weakref
 from abc import abstractmethod
 from collections.abc import Callable
-from typing import Any
+from typing import Any, override
 
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QDialog, QGraphicsView, QMainWindow, QMenuBar, QTabWidget, QWidget, QWizard, QWizardPage
+from shiboken6 import isValid
 
 from pandaplot.models.events.event_types import ThemeEvents
 from pandaplot.models.state.app_context import AppContext
@@ -92,10 +94,9 @@ class WidgetExtension:
         by unsubscribe_all() -- the same synchronous teardown call already
         invoked (via unsubscribe_widget_tree) at every place a widget is
         closed, so a closed widget is never left flushable mid-teardown.
-        Relying on the destroyed signal alone was already tried and rejected
-        for event-bus subscriptions (see unsubscribe_widget_tree below) -- it
-        only fires once Qt's deferred deleteLater() destruction actually
-        runs, leaving the same race window this avoids.
+        The destroyed signal (see unsubscribe_on_destroyed) is only the
+        fallback: it fires once Qt's deferred deleteLater() destruction
+        actually runs, and until then the closed widget could still be flushed.
         """
         self._unsaved_changes_registry = self.app_context.get_manager(UnsavedChangesRegistry)
         self._unsaved_changes_registry.register(self)
@@ -115,10 +116,10 @@ class WidgetExtension:
             self._unsaved_changes_registry = None
 
     def __del__(self):
-        """Clean up subscriptions when object is destroyed."""
+        """Clean up subscriptions when the Python object is collected."""
         try:
-            # we are unsubscribing from all events ideally when destroyed is called
-            # leaving this in case we don't use QWidget/QObject
+            # Covers a WidgetExtension that is not a QObject, or a widget that is
+            # collected before `destroyed` fires; otherwise this does nothing.
             self.unsubscribe_all()
         except Exception:  # noqa: S110, BLE001 -- __del__ runs during GC/interpreter teardown, when logging (or anything else) may itself be unsafe; best-effort cleanup only
             pass
@@ -174,52 +175,107 @@ def unsubscribe_widget_tree(widget: Any) -> None:
                 continue
 
 
+def unsubscribe_on_destroyed(subscriber: Any) -> None:
+    """Call `subscriber.unsubscribe_all()` when Qt destroys the subscriber.
+
+    The slot is a plain function because PySide disconnects a slot that is a bound method of the object being destroyed
+    before `destroyed` is emitted, so `destroyed.connect(self.unsubscribe_all)` never runs. The function holds the
+    subscriber weakly, or the connection would keep a dropped, never-deleted subscriber alive.
+
+    Args:
+        subscriber: A QObject with an `unsubscribe_all()` method.
+    """
+    reference = weakref.ref(subscriber)
+
+    def _unsubscribe(_destroyed: QObject | None = None) -> None:
+        alive = reference()
+        if alive is not None:
+            alive.unsubscribe_all()
+
+    subscriber.destroyed.connect(_unsubscribe)
+
+
+def _dispose_after_exec(dialog: QDialog) -> None:
+    """Unsubscribe a dialog that finished exec() and schedule its deletion.
+
+    exec() only hides the dialog, so a dialog with a parent would otherwise live, subscribed, as long as the parent does.
+    """
+    unsubscribe_widget_tree(dialog)
+    # The dialog is already gone if its parent was destroyed while exec() was running.
+    if isValid(dialog):
+        dialog.deleteLater()
+
+
 class PMainWindow(WidgetExtension, QMainWindow):
     def __init__(self, app_context:AppContext):
         QMainWindow.__init__(self)
         WidgetExtension.__init__(self, app_context=app_context)
-        self.destroyed.connect(self.unsubscribe_all)
+        unsubscribe_on_destroyed(self)
 
 class PWidget(WidgetExtension, QWidget):
     def __init__(self, app_context:AppContext, parent: QWidget | None = None, **kwargs):
         QWidget.__init__(self, parent, **kwargs)
         WidgetExtension.__init__(self, app_context=app_context)
-        self.destroyed.connect(self.unsubscribe_all)
+        unsubscribe_on_destroyed(self)
 
 class PGraphicsView(WidgetExtension, QGraphicsView):
     def __init__(self, app_context:AppContext, parent: QWidget | None = None, **kwargs):
         QGraphicsView.__init__(self, parent, **kwargs)
         WidgetExtension.__init__(self, app_context=app_context)
-        self.destroyed.connect(self.unsubscribe_all)
+        unsubscribe_on_destroyed(self)
 
 class PMenuBar(WidgetExtension, QMenuBar):
     def __init__(self, app_context:AppContext, parent: QWidget | None = None, **kwargs):
         QMenuBar.__init__(self, parent, **kwargs)
         WidgetExtension.__init__(self, app_context=app_context)
-        self.destroyed.connect(self.unsubscribe_all)
+        unsubscribe_on_destroyed(self)
 
 class PTabWidget(WidgetExtension, QTabWidget):
     def __init__(self, app_context:AppContext, parent: QWidget | None = None, **kwargs):
         QTabWidget.__init__(self, parent, **kwargs)
         WidgetExtension.__init__(self, app_context=app_context)
-        self.destroyed.connect(self.unsubscribe_all)
+        unsubscribe_on_destroyed(self)
 
 class PDialog(WidgetExtension, QDialog):
     def __init__(self, app_context: AppContext, parent: QWidget | None = None, **kwargs):
         QDialog.__init__(self, parent, **kwargs)
         WidgetExtension.__init__(self, app_context=app_context)
-        self.destroyed.connect(self.unsubscribe_all)
+        unsubscribe_on_destroyed(self)
+
+    @override
+    def exec(self) -> int:
+        """Run the dialog modally, then dispose of it (see _dispose_after_exec).
+
+        A dialog is single-use: do not show or exec() it again. Its results can still be read right after this returns,
+        because the deletion waits for the event loop.
+        """
+        try:
+            return super().exec()
+        finally:
+            _dispose_after_exec(self)
 
 
 class PWizard(WidgetExtension, QWizard):
     def __init__(self, app_context: AppContext, parent: QWidget | None = None, **kwargs):
         QWizard.__init__(self, parent, **kwargs)
         WidgetExtension.__init__(self, app_context=app_context)
-        self.destroyed.connect(self.unsubscribe_all)
+        unsubscribe_on_destroyed(self)
+
+    @override
+    def exec(self) -> int:
+        """Run the dialog modally, then dispose of it (see _dispose_after_exec).
+
+        A dialog is single-use: do not show or exec() it again. Its results can still be read right after this returns,
+        because the deletion waits for the event loop.
+        """
+        try:
+            return super().exec()
+        finally:
+            _dispose_after_exec(self)
 
 
 class PWizardPage(WidgetExtension, QWizardPage):
     def __init__(self, app_context: AppContext, parent: QWidget | None = None, **kwargs):
         QWizardPage.__init__(self, parent, **kwargs)
         WidgetExtension.__init__(self, app_context=app_context)
-        self.destroyed.connect(self.unsubscribe_all)
+        unsubscribe_on_destroyed(self)

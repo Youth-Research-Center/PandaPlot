@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QMimeData, Qt
+from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QMimeData, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QMessageBox
 
@@ -1583,8 +1583,6 @@ class TestImageGalleryTabLightboxLoadResilience:
                 captured["load_pixmap"] = load_pixmap
             def exec(self):
                 return None
-            def deleteLater(self):
-                pass
 
         monkeypatch.setattr(
             "pandaplot.gui.components.tabs.image.image_gallery_tab.ImageLightboxDialog",
@@ -1609,18 +1607,16 @@ class TestImageGalleryTabLightboxLifetime:
         theme_applications: list[ImageLightboxDialog] = []
         original_apply_theme = ImageLightboxDialog._apply_theme
 
-        def _exec_returns_immediately(dialog: ImageLightboxDialog) -> int:
-            opened.append(dialog)
-            return 0
+        def _close_lightbox() -> None:
+            opened.extend(tab.findChildren(ImageLightboxDialog))
+            opened[0].reject()
 
         def _counting_apply_theme(dialog: ImageLightboxDialog) -> None:
             theme_applications.append(dialog)
             original_apply_theme(dialog)
 
-        with (
-            patch.object(ImageLightboxDialog, "exec", _exec_returns_immediately),
-            patch.object(ImageLightboxDialog, "_apply_theme", _counting_apply_theme),
-        ):
+        with patch.object(ImageLightboxDialog, "_apply_theme", _counting_apply_theme):
+            QTimer.singleShot(0, _close_lightbox)
             tab._open_lightbox_for(image)
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             theme_applications.clear()

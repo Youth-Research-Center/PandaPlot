@@ -462,13 +462,8 @@ class MainMenu(PMenuBar):
         from pandaplot.gui.dialogs.examples_dialog import ExamplesDialog
 
         dialog = ExamplesDialog(self.app_context, self.parent())
-        try:
-            accepted = bool(dialog.exec())
-            selected_path = dialog.selected_path
-        finally:
-            # The dialog has a parent, so without this every opening would stay alive (with its loaded projects and
-            # pictures) until the parent is destroyed.
-            dialog.deleteLater()
+        accepted = bool(dialog.exec())
+        selected_path = dialog.selected_path
         if not accepted or not selected_path:
             return
 
@@ -495,10 +490,6 @@ class MainMenu(PMenuBar):
         if self._help_window is None or not isValid(self._help_window):
             from pandaplot.gui.dialogs.help.help_window import HelpWindow
 
-            if self._help_window is not None:
-                # The old window's C++ object was destroyed (e.g. with its owner dialog);
-                # drop its event-bus subscriptions so they are not called on a dead object.
-                self._help_window.unsubscribe_all()
             # Create it directly under its owner: re-parenting a never-shown window would copy a
             # meaningless geometry and stop Qt from centring it.
             self._help_window = HelpWindow(self.app_context, self._help_owner())

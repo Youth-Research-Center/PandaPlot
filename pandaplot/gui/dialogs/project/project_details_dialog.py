@@ -564,12 +564,9 @@ def edit_project_details(app_context: AppContext, parent: QWidget | None = None)
     if project is None:
         return False
     dialog = ProjectDetailsDialog(app_context, project, parent)
-    try:
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return False
-        chosen = dialog.get_result()
-    finally:
-        dialog.deleteLater()
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return False
+    chosen = dialog.get_result()
     # A background load can finish while the dialog is open; the command edits the open project, so applying
     # these values then would give one project's details to another.
     if get_current_project(app_context) is not project:

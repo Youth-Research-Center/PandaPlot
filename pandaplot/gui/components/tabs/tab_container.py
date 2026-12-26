@@ -278,9 +278,9 @@ class TabContainer(PWidget):
 
         # Clean up the widget. Unsubscribe synchronously rather than relying on
         # the QObject `destroyed` signal (connected in WidgetExtension), since
-        # deleteLater() defers actual C++ destruction -- an event fired on the
-        # event bus in that window would invoke a callback on a widget whose
-        # C++ object may already be gone, raising a shiboken RuntimeError. This
+        # deleteLater() defers actual C++ destruction -- until then, an event
+        # fired on the event bus would still run the handlers of the closed
+        # tab (saving, rendering or refreshing for a tab that is gone). This
         # must cover the whole subtree, not just `widget` itself: a tab like
         # ChartTab embeds its own independently-subscribed child widgets (e.g.
         # ChartEditorWidget), which unsubscribe_all() on the parent alone
