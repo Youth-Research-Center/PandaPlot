@@ -45,6 +45,10 @@ class ChartPropertiesPanel(SidebarPanel):
         # Baseline for Cancel and for Apply's undo: the chart state as of the
         # last load into this panel or the last Apply.
         self._loaded_snapshot: dict | None = None
+        # Work owed since the panel was last visible; see _apply_pending_refresh().
+        self._pending_tab_event_data: dict | None = None
+        self._needs_chart_refresh: bool = False
+        self._needs_series_refresh: bool = False
 
         self._initialize()
 
@@ -288,6 +292,9 @@ class ChartPropertiesPanel(SidebarPanel):
             return
         item = self.current_project.find_item(event_data.get("item_id"))
         if isinstance(item, Dataset):
+            if not self.isVisible():
+                self._needs_series_refresh = True
+                return
             self.data_tab.set_project(self.current_project)
             # The combo rebuild above doesn't touch the expanded-but-not-
             # selected series/fit detail rows, which render the dataset's
@@ -306,12 +313,30 @@ class ChartPropertiesPanel(SidebarPanel):
         project = event_data.get("project") or self.app_context.app_state.current_project
         if project:
             self.set_project(project)
-            # If a chart tab already active, re-load to bind series list correctly
-            if self.current_chart:
+            if not self.current_chart:
+                return
+            if self.isVisible():
+                # If a chart tab already active, re-load to bind series list correctly
                 self.load_chart_object(self.current_chart)
-    
+            elif project.find_item(self.current_chart.id) is self.current_chart:
+                self._needs_chart_refresh = True
+            else:
+                # Another project replaced this chart's: let go of it now, not when the panel is next shown.
+                self.load_chart_object(None)
+
     def _on_tab_changed(self, event_data):
-        """Handle tab change events to update context."""
+        """Handle tab change events to update context.
+
+        Loading a chart rebuilds every series card, so while the panel is
+        hidden only the last event is remembered; showEvent() replays it.
+        """
+        if not self.isVisible():
+            self._pending_tab_event_data = event_data
+            return
+        self._pending_tab_event_data = None
+        self._apply_tab_change(event_data)
+
+    def _apply_tab_change(self, event_data):
         current_tab_type = event_data.get("tab_type")
         chart_id = event_data.get("tab_id")
         
@@ -327,16 +352,52 @@ class ChartPropertiesPanel(SidebarPanel):
                     self.load_chart_object(chart)
                     self.logger.info("Chart properties panel context set to chart %s", chart.name)
                 else:
+                    # A replayed event can name a chart that was deleted since.
+                    self.load_chart_object(None)
                     self.logger.warning("Chart properties panel: chart id %s not found in project", chart_id)
             else:
+                self.load_chart_object(None)
                 self.logger.warning("Chart properties panel: no current project available while switching tab")
-        else:
+        elif self.current_chart is not None:
             # Clear chart properties panel context when no relevant tab is active
             self.load_chart_object(None)
             self.logger.debug("Chart properties panel context cleared")
     
+    def _apply_pending_refresh(self):
+        """Catch up with what was skipped while the panel was hidden: replay
+        the last tab change, or else reload the current chart if a command
+        changed it. Dataset names and series cards are refreshed on their own,
+        because a reload would drop the Revert baseline of unapplied edits."""
+        pending_tab_event = self._pending_tab_event_data
+        needs_chart_refresh = self._needs_chart_refresh
+        needs_series_refresh = self._needs_series_refresh
+        self._pending_tab_event_data = None
+        self._needs_chart_refresh = False
+        self._needs_series_refresh = False
+
+        if pending_tab_event is not None:
+            self._apply_tab_change(pending_tab_event)
+            return
+        if needs_series_refresh:
+            self.data_tab.set_project(self.current_project)
+        if self.current_chart is None:
+            return
+        if needs_chart_refresh:
+            project = self.app_context.app_state.current_project
+            self.load_chart_object(project.find_item(self.current_chart.id) if project else None)
+        elif needs_series_refresh:
+            self.data_tab._rebuild_series_cards()
+
+    @override
+    def showEvent(self, event):
+        """Apply the updates that were skipped while the panel was hidden."""
+        super().showEvent(event)
+        self._apply_pending_refresh()
+
     def _on_series_selected_event(self, event_data):
         """Handle series selection event triggered by clicking on a chart or legend."""
+        # The selection belongs to the current state of the chart, so catch up first even while hidden.
+        self._apply_pending_refresh()
         chart_id = event_data.get("chart_id")
         series_index = event_data.get("series_index")
         if not self.current_chart or chart_id != self.current_chart.id or series_index is None:
@@ -364,12 +425,18 @@ class ChartPropertiesPanel(SidebarPanel):
             # the same chart object (only add/remove -- which can invalidate
             # the previous index -- clamp it; a genuinely different chart
             # still resets to 0).
+            if not self.isVisible():
+                self._needs_chart_refresh = True
+                return
             self.load_chart_object(self.current_chart)
             self.logger.debug("Chart properties panel reloaded for command-originated update")
             return
 
         update_type = event_data.get("update_type", "")
         if update_type in ["fit_added", "series_added", "series_removed"]:
+            if not self.isVisible():
+                self._needs_series_refresh = True
+                return
             self.data_tab._rebuild_series_cards()
             self.logger.debug("Chart properties panel refreshed for update: %s", update_type)
 
@@ -393,8 +460,8 @@ class ChartPropertiesPanel(SidebarPanel):
 
     def _on_dirty_only(self):
         """Mark dirty and refresh the footer without publishing
-        CHART_UPDATED -- used for edits that pre-refactor never published
-        for (see `DataTab.dirtyOnly`)."""
+        CHART_UPDATED -- used while a series label is being typed (see
+        `DataTab.dirtyOnly`)."""
         if not self.current_chart:
             return
         self._has_unsaved_changes = True
@@ -537,7 +604,7 @@ class ChartPropertiesPanel(SidebarPanel):
                     getattr(getattr(series.style, "marker", None), "marker_color", None),
                 )
 
-        # Data-tab-owned fields: re-asserts the selected series' y_axis.
+        # Data-tab-owned fields: the selected series' y_axis and a label still being typed.
         self.data_tab.apply_to(chart)
 
         chart.update_modified_time()

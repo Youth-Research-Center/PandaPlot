@@ -38,12 +38,14 @@ def _all_label_texts(widget):
     return texts
 
 
-def test_dataset_rename_rebuilds_dataset_combo():
+def test_dataset_rename_rebuilds_dataset_combo(qtbot):
     _qapp()
     app_context = build_app_context()
     project, dataset, _chart = _make_project()
 
     panel = ChartPropertiesPanel(app_context=app_context)
+    qtbot.addWidget(panel)
+    panel.show()
     panel.set_project(project)
 
     dataset.update_name("ds renamed")
@@ -72,7 +74,7 @@ def test_unrelated_item_rename_does_not_touch_dataset_combo(monkeypatch):
     assert [panel.data_tab.dataset_combo.itemText(i) for i in range(panel.data_tab.dataset_combo.count())] == combo_items_before
 
 
-def test_dataset_rename_refreshes_expanded_detail_row_dataset_label():
+def test_dataset_rename_refreshes_expanded_detail_row_dataset_label(qtbot):
     """Regression: the expanded-but-not-selected series detail row renders
     the dataset's display name as static QLabel text
     (DataTab._build_series_detail_row -> _dataset_display_name), built only
@@ -86,6 +88,8 @@ def test_dataset_rename_refreshes_expanded_detail_row_dataset_label():
     chart.add_data_series(dataset.id, "x", "y", label="Series B")
 
     panel = ChartPropertiesPanel(app_context=app_context)
+    qtbot.addWidget(panel)
+    panel.show()
     panel.set_project(project)
     panel.load_chart_object(chart)
 

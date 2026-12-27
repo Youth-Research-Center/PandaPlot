@@ -311,12 +311,12 @@ def topics() -> list[HelpTopic]:
             id=PANEL_TOPIC_CHART_PROPERTIES,
             title="Chart Properties panel",
             category=HelpCategory.PANELS,
-            summary="Change how the open chart looks and what it plots, with most edits redrawing the chart as you make them.",
+            summary="Change how the open chart looks and what it plots, with edits redrawing the chart as you make them.",
             steps=(
                 'Open a chart tab and click the line-chart icon in the sidebar (its tooltip reads "Chart Properties panel").',
                 "Pick a tab: Chart, Data, Style, Axes or Legend. If the sidebar is narrow, the tabs are shown as a dropdown list instead.",
-                ("Make your changes. Chart, Style, Axes and Legend edits redraw the chart at once. Edits on the Data tab (dataset, columns, label, "
-                "Y axis) only mark the panel Modified and show on the chart when you click Apply."),
+                ("Make your changes. The chart redraws at once. A series label on the Data tab shows on the chart when you press Enter "
+                "or leave the field."),
                 'Check the footer at the bottom. It reads "No changes" until you edit something, then "Modified".',
                 ("Click Apply to keep your changes as one step you can undo with Edit > Undo, "
                 "or click Revert to go back to how the chart was when you opened it or last clicked Apply."),
@@ -328,8 +328,9 @@ def topics() -> list[HelpTopic]:
                 "move it up or down with the arrow buttons, and set which columns it uses. "
                 "Style sets fonts, colours, backgrounds, lines, markers and the other look of the chart and its series. "
                 "Axes sets each axis's label, range, scale, ticks and grid. Legend turns the legend on or off and sets its position, font and background.\n\n"
-                "Edits on the Chart, Style, Axes and Legend tabs show on the chart straight away, but they only become one undoable step when you click Apply. "
-                "Dataset, column, label and Y-axis edits on the Data tab are different: they only mark the panel Modified, and show on the chart when you click Apply. "
+                "Edits on every tab show on the chart straight away, but they only become one undoable step when you click Apply. "
+                "While a series still misses a column it needs, for example the U and V columns of a Vector series, the chart leaves that series out "
+                "and the line below the chart says why. "
                 "Adding, removing and reordering series on the Data tab are different: they happen at once, and each is its own step in Edit > Undo. "
                 "They also make the chart as it is now the new point that Revert goes back to, so click Apply or Revert first if you have other edits waiting.\n\n"
                 "Apply or Revert before you switch to any other tab, including a dataset or note tab. "

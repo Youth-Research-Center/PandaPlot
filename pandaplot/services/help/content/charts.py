@@ -188,8 +188,8 @@ def topics() -> list[HelpTopic]:
             ),
             explanation=(
                 "Adding, removing and reordering series on the Data tab happen at once and each is its own undo step. "
-                "Other edits on the Data tab (dataset, columns, label, Y axis) only mark the panel Modified and show on the chart when you click Apply; see the "
-                "Chart Properties panel topic for Apply and Revert.\n\n"
+                "Other edits on the Data tab (dataset, columns, label, Y axis) also show on the chart at once, but become an undo step only when you "
+                "click Apply; see the Chart Properties panel topic for Apply and Revert.\n\n"
                 'Some boxes appear only when they make sense. "X Column:" is hidden for Histogram, Density, Box Plot and Pie; there "Y Column:" '
                 'becomes "Values Column:". "Y₂ Column (optional):" appears on Line and Scatter series: it plots a second set of values for '
                 'the same X on the opposite Y axis, and its colour is set in the "Twin Y Column" card on the Style tab. '
