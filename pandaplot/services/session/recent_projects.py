@@ -5,13 +5,13 @@ submenu) so both consumers see the same filtering/sorting rules.
 """
 from __future__ import annotations
 
-import datetime
 import logging
 import os
 from pathlib import Path
 
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.config.config_manager import ConfigManager
+from pandaplot.utils.datetime import format_local_timestamp
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +46,7 @@ def get_recent_projects(app_context: AppContext) -> list[dict]:
                 name = path_obj.stem
                 # Use file modified time as last_opened fallback
                 ts = os.path.getmtime(p)
-                # Local-time display string shown to the user, never compared across timezones.
-                last_opened = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")  # noqa: DTZ006
+                last_opened = format_local_timestamp(ts)
                 results.append({
                     "name": name,
                     "path": str(path_obj),

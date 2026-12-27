@@ -1,3 +1,4 @@
+import os
 from typing import override
 
 from PySide6.QtCore import Qt
@@ -5,13 +6,13 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QGroupBox,
-    QLabel,
     QTreeWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from pandaplot.commands.project.item import RenameItemCommand
+from pandaplot.gui.components.common.elided_label import ElidedLabel
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.project.project_command_manager import ProjectPanelCommandManager
 from pandaplot.gui.components.sidebar.project.project_context_manager import ProjectViewPanelContextManager
@@ -19,8 +20,31 @@ from pandaplot.gui.components.sidebar.project.project_tree import ProjectTreeWid
 from pandaplot.gui.components.sidebar.project.project_tree_manager import ACTIONS_COLUMN, ProjectTreeManager
 from pandaplot.gui.resources.item_icons import SELECTED_ROW_FOREGROUND
 from pandaplot.models.events.event_types import ProjectEvents
+from pandaplot.models.project import Project
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.theme.theme_manager import ThemeManager
+from pandaplot.utils.datetime import format_local_timestamp
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+
+
+def _item_count_text(project: Project) -> str:
+    """The number of items and, separately, of folders (left out when there are none)."""
+    items, folders = project.count_items()
+    text = _count(items, "item")
+    return f"{text}, {_count(folders, 'folder')}" if folders else text
+
+
+def _last_saved_text(file_path: str | None) -> str:
+    """When the project file was last written, which also holds for a project saved in an earlier session."""
+    if not file_path:
+        return "Not saved yet"
+    try:
+        return f"Last saved: {format_local_timestamp(os.path.getmtime(file_path))}"
+    except (OSError, OverflowError, ValueError):
+        return "Last saved: unknown"
 
 
 class ProjectViewPanel(SidebarPanel):
@@ -35,17 +59,6 @@ class ProjectViewPanel(SidebarPanel):
         super().__init__(app_context=app_context, parent=parent)
         self.app_state = app_context.get_app_state()
 
-        # TODO(#216): ideally we shouldn't reference the project tree manager before it's initialized
-        # TODO(#216): ideally we shouldn't reference the tree directly
-        self.command_manager = ProjectPanelCommandManager(app_context,
-                                                          lambda: self.project_tree_manager.get_target_folder_id(),
-                                                          lambda: self.tree.currentItem(),
-                                                          lambda: self.project_tree_manager.get_selected_item_info(),
-                                                          lambda item, position: self.tree.editItem(
-                                                              item, position),
-                                                          parent_widget=self
-                                                          )
-
         self._initialize()
 
     @override
@@ -59,6 +72,8 @@ class ProjectViewPanel(SidebarPanel):
             ProjectEvents.PROJECT_CHANGED, self.on_item_changed)
         self.subscribe_to_event(
             ProjectEvents.PROJECT_CREATED, self.on_item_changed)
+        self.subscribe_to_event(
+            ProjectEvents.PROJECT_SAVED, self.on_project_saved)
 
     @override
     def _init_ui(self):
@@ -77,11 +92,19 @@ class ProjectViewPanel(SidebarPanel):
         title_layout.setContentsMargins(4, 4, 4, 4)
         title_layout.setSpacing(6)
 
-        self.project_title_label = QLabel("No project loaded")
+        self.project_title_label = ElidedLabel()
         title_layout.addWidget(self.project_title_label)
 
-        self.project_file_label = QLabel("File label will appear here")
+        # The start and the file name are the telling parts of a path.
+        self.project_file_label = ElidedLabel(elide_mode=Qt.TextElideMode.ElideMiddle)
         title_layout.addWidget(self.project_file_label)
+
+        self.project_count_label = ElidedLabel()
+        title_layout.addWidget(self.project_count_label)
+
+        self.project_saved_label = ElidedLabel()
+        title_layout.addWidget(self.project_saved_label)
+        self._show_no_project_info()
 
         # Create treeview
         self.tree = ProjectTreeWidget(self)
@@ -94,8 +117,6 @@ class ProjectViewPanel(SidebarPanel):
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(
             lambda pos: self.context_menu.show_context_menu(pos))
-        self.tree.itemDoubleClicked.connect(
-            self.command_manager.on_item_double_clicked)
 
         # Enable inline editing for item names
         self.tree.setEditTriggers(
@@ -116,6 +137,16 @@ class ProjectViewPanel(SidebarPanel):
             # The command opens the current project's details; the row's project is ignored until several projects can be open.
             on_project_details=lambda _project: self.command_manager.edit_project_details())
 
+        self.command_manager = ProjectPanelCommandManager(
+            self.app_context,
+            self.project_tree_manager.get_target_folder_id,
+            self.project_tree_manager.get_current_item,
+            self.project_tree_manager.get_selected_item_info,
+            self.project_tree_manager.start_editing,
+            parent_widget=self,
+        )
+        self.tree.itemDoubleClicked.connect(self.command_manager.on_item_double_clicked)
+
         # Initially show placeholder content
         self.project_tree_manager.show_no_project_content()
 
@@ -125,16 +156,11 @@ class ProjectViewPanel(SidebarPanel):
     def on_project_loaded(self, event_data):
         """Handle project loaded event."""
         project = event_data.get("project")
-        file_path = event_data.get("file_path")
 
         self.logger.info(f"Project loaded - {project.name}")
 
-        # Update project info display
-        self.project_title_label.setText(project.name)
-        if file_path:
-            self.project_file_label.setText(f"File: {file_path}")
-        else:
-            self.project_file_label.setText("Unsaved project")
+        self._show_contents_info(project)
+        self._show_file_info(project)
 
         # Update tree view with project contents
         self.project_tree_manager.update_project_tree(project)
@@ -144,16 +170,50 @@ class ProjectViewPanel(SidebarPanel):
         self.logger.info("Project closed")
 
         # Reset to no project state
-        self.project_title_label.setText("No project loaded")
-        self.project_file_label.setText("File label will appear here")
+        self._show_no_project_info()
         self.project_tree_manager.show_no_project_content()
+
+    def on_project_saved(self, event_data):
+        """Show where and when the project was saved; the tree is unaffected."""
+        project = event_data.get("project")
+        if project is not None and project is self.app_state.current_project:
+            self._show_file_info(project)
+
+    def _show_no_project_info(self) -> None:
+        """Reduce the info box to the "No project loaded" line."""
+        self.project_title_label.setText("No project loaded")
+        for label in self._detail_labels():
+            label.setText("")
+            label.hide()
+
+    def _show_contents_info(self, project: Project) -> None:
+        """Show the project's name and item count."""
+        self.project_title_label.setText(project.name)
+        self.project_count_label.setText(_item_count_text(project))
+        self.project_count_label.show()
+
+    def _show_file_info(self, project: Project) -> None:
+        """Show the project's file and when it was last saved.
+
+        Only for a loaded or saved project, not on every change: a save running in the background sets the path before
+        the file is written, and an edit does not change the file.
+        """
+        file_path = project.project_file_path
+        self.project_file_label.setText(f"File: {file_path}" if file_path else "Unsaved project")
+        self.project_saved_label.setText(_last_saved_text(file_path))
+        self.project_file_label.show()
+        self.project_saved_label.show()
+
+    def _detail_labels(self) -> tuple[ElidedLabel, ...]:
+        """The secondary lines under the project's name."""
+        return (self.project_file_label, self.project_count_label, self.project_saved_label)
 
     def on_item_changed(self, event_data):
         """Handle item creation/modification/deletion events by refreshing the tree."""
         if self.app_state.has_project:
             project = self.app_state.current_project
             if project:
-                self.project_title_label.setText(project.name)
+                self._show_contents_info(project)
                 self.project_tree_manager.update_project_tree(project)
 
     def create_context_menu(self):
@@ -254,7 +314,7 @@ class ProjectViewPanel(SidebarPanel):
         # Style panel title (like other panels)
         self._apply_title_theme(base_fg, card_border)
 
-        # Apply theme to project title and file labels
+        # Apply theme to the project info labels
         self.project_title_label.setStyleSheet(f"""
             QLabel {{
                 font-weight: bold;
@@ -265,13 +325,14 @@ class ProjectViewPanel(SidebarPanel):
             }}
         """)
 
-        self.project_file_label.setStyleSheet(f"""
-            QLabel {{
-                font-size: 8pt;
-                color: {secondary_fg};
-                background-color: transparent;
-            }}
-        """)
+        for label in self._detail_labels():
+            label.setStyleSheet(f"""
+                QLabel {{
+                    font-size: 8pt;
+                    color: {secondary_fg};
+                    background-color: transparent;
+                }}
+            """)
 
         # Hover on the Project Details button: a plain hover colour on a normal row; on the accent row a translucent
         # overlay that darkens a light icon (or lightens a dark one), so the icon keeps its contrast.
@@ -334,23 +395,3 @@ class ProjectViewPanel(SidebarPanel):
             project_tree_manager.retint_icons()
 
         self.logger.debug("Applied theme.")
-
-    def update_project_display(self):
-        """Update the display based on current app state."""
-        if self.app_state and self.app_state.has_project:
-            project = self.app_state.current_project
-            file_path = self.app_state.project_file_path
-
-            if project:
-                self.project_title_label.setText(project.name)
-                if file_path:
-                    self.project_file_label.setText(f"File: {file_path}")
-                else:
-                    self.project_file_label.setText("Unsaved project")
-
-                self.project_tree_manager.update_project_tree(project)
-        else:
-            self.project_title_label.setText("No project loaded")
-            self.project_file_label.setText("File label will appear here")
-            self.project_tree_manager.show_no_project_content()
-        self._apply_theme()

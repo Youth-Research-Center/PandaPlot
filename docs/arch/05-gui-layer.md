@@ -57,6 +57,8 @@ Hierarchical tree view of all project items. Subscribes to:
 - `project.item_removed` → removes tree node
 - `project.item_renamed` → updates label
 
+The **Project Info** box above the tree shows the project's name and item count (refreshed on `project.changed`) and its file and last-saved time (refreshed only on `project.loaded` and `project.saved`). The time is the project file's modification time, so nothing extra is stored in the project.
+
 Double-clicking an item opens it in a tab.
 
 Each label is the plain item name; the item type is shown by an icon from the bundled set. The type-to-icon map lives in `gui/resources/item_icons.py` (`ITEM_TYPE_ICON_NAMES`); build the icon with `item_icon(app_context, item_type)`. `ProjectTreeManager.retint_icons()` re-renders the icons when the theme changes.

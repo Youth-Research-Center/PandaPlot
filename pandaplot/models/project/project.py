@@ -4,7 +4,7 @@ from typing import Any
 
 from pandaplot.models.migrations.schema_version import CURRENT_SCHEMA_VERSION
 from pandaplot.models.project.example_info import ExampleInfo
-from pandaplot.models.project.items import Item, ItemCollection
+from pandaplot.models.project.items import Folder, Item, ItemCollection
 from pandaplot.utils.errors import UserFacingError
 
 
@@ -218,6 +218,14 @@ class Project:
         """Get all items in the project (flat list)."""
         return list(self.items_index.values())
     
+    def count_items(self) -> tuple[int, int]:
+        """Count the items at every level, as (items that are not folders, folders).
+
+        Image galleries and albums hold content of their own and open in a tab, so they count as items.
+        """
+        folders = sum(isinstance(item, Folder) for item in self.items_index.values())
+        return len(self.items_index) - folders, folders
+
     def get_root_items(self) -> list[Item]:
         """Get items at the root level."""
         return self.root.get_items()

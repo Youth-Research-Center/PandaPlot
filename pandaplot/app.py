@@ -394,6 +394,5 @@ if __name__ == "__main__":
     # TODO(#212): use mm instead of cm, or make units configurable
     # TODO(#213): copy/paste support
     # TODO(#215): chart creation/properties panel fixes; scrollable chart area
-    # TODO(#216): improve project info display in sidebar
     # TODO(#217): dataset tab: lazy disk loading, sorting/filtering, export
     # TODO(#218): encapsulate project data manager inside project manager

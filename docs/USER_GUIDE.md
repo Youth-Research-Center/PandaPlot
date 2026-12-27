@@ -80,7 +80,7 @@ PandaPlot features a modern, intuitive PySide6 desktop interface divided into th
 ### Collapsible Sidebar
 Located on the left, the sidebar uses icon tabs to switch contextual control panels:
 
-- **Project Tree**: Displays the hierarchical tree of datasets, charts, notes, and folders.
+- **Project Tree**: Displays the hierarchical tree of datasets, charts, notes, and folders. The **Project Info** box above it shows the project's name, its file, how many items and folders it has (images and image galleries count as items), and when it was last saved.
 - **Dataset Info**: Shows dimensions, column statistics, and data types for the active dataset.
 - **Chart Properties**: Customizes active chart titles, axis labels, gridlines, legends, and series styling.
 - **Analysis**: Provides numerical calculus, smoothing, and interpolation controls.

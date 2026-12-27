@@ -271,6 +271,14 @@ class ProjectTreeManager:
         for i in range(self.tree.topLevelItemCount()):
             expand_item(self.tree.topLevelItem(i))
 
+    def get_current_item(self) -> QTreeWidgetItem | None:
+        """Return the tree's current row, or None when there is none."""
+        return self.tree.currentItem()
+
+    def start_editing(self, item: QTreeWidgetItem, column: int) -> None:
+        """Open the inline editor on a row's column."""
+        self.tree.editItem(item, column)
+
     def get_selected_item_info(self):
         """Get information about the currently selected item."""
         current_item = self.tree.currentItem()
