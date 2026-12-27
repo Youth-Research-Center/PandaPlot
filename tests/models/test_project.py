@@ -15,7 +15,7 @@ import uuid
 import pytest
 
 from pandaplot.models.project import Project
-from pandaplot.models.project.items import Folder, Item, ItemCollection
+from pandaplot.models.project.items import Folder, ImageGallery, Item, ItemCollection
 
 
 # Fixtures
@@ -702,6 +702,21 @@ def test_remove_item_by_id_removes_an_empty_folder():
     project.remove_item_by_id(folder.id)
 
     assert project.find_item(folder.id) is None
+
+
+def test_count_items_covers_every_level_and_keeps_folders_apart():
+    project = Project(name="P")
+    assert project.count_items() == (0, 0)
+    outer = Folder(id="outer", name="Outer")
+    project.add_item(outer)
+    project.add_item(Folder(id="inner", name="Inner"), parent_id="outer")
+    project.add_item(Item(name="deep"), parent_id="inner")
+    project.add_item(ImageGallery(id="gallery", name="Empty gallery"))
+
+    assert project.count_items() == (2, 2)
+
+    project.remove_item(outer)
+    assert project.count_items() == (1, 0)
 
 
 if __name__ == "__main__":
