@@ -73,7 +73,7 @@ PandaPlot features a modern, intuitive PySide6 desktop interface divided into th
 
 ### Main Menu Bar
 - **File**: Create, open, close and save projects (New, Open, Recent, Close, Save, Save As...), and exit.
-- **Edit**: Undo (`Ctrl+Z`) and Redo (`Ctrl+Y`).
+- **Edit**: Undo (`Ctrl+Z`) and Redo (`Ctrl+Y`). Both are unavailable while an analysis or signal analysis is being added to the project, and come back when it finishes.
 - **Data**: Import data and images, add a dataset, add rows or columns, and create new notes and sketches.
 - **Chart**: **Create New** opens the Chart Creation Wizard.
 - **Settings**: **Preferences...** opens the settings dialog, including the theme.

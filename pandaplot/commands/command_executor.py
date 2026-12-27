@@ -21,6 +21,10 @@ class CommandExecutor:
         self.redo_stack: list[Command] = []
         self.max_undo_levels = max(1, max_undo_levels)
 
+        # One token per background task whose result will be pushed as an
+        # undoable command; see begin_async_operation().
+        self._pending_async_operations: set[object] = set()
+
         # Called after a command that marks_project_modified() succeeds; wired
         # by app.py to AppState.mark_modified.
         self.on_project_modified = on_project_modified
@@ -125,6 +129,32 @@ class CommandExecutor:
         self._clear_redo()
         self._notify_history_changed()
 
+    def begin_async_operation(self) -> object:
+        """Hold undo/redo while a background task computes the result of an
+        undoable command that is not on the undo stack yet, so that Undo cannot
+        reverse the older entry on top of the stack instead.
+
+        Commands can still be executed, which is how the result is applied.
+        Call on the main thread.
+
+        Returns:
+            object: Token to pass to end_async_operation() when the task is
+                over, whatever its outcome. Undo stays held until every token
+                has been returned.
+        """
+        token = object()
+        self._pending_async_operations.add(token)
+        self._notify_history_changed()
+        return token
+
+    def end_async_operation(self, token: object) -> None:
+        """Release one begin_async_operation() hold; a token that was already
+        returned is ignored. Call on the main thread."""
+        if token not in self._pending_async_operations:
+            return
+        self._pending_async_operations.discard(token)
+        self._notify_history_changed()
+
     def execute_command(self, command: Command, *, track_undo: bool = True) -> bool:
         """
         Execute a command instance directly.
@@ -191,8 +221,12 @@ class CommandExecutor:
         Undo the last command.
         
         Returns:
-            bool: True if undo was successful
+            bool: True if undo was successful; False, with both stacks left
+                alone, while a background operation is pending
         """
+        if self._pending_async_operations:
+            self.logger.debug("Undo ignored: a background operation is pending")
+            return False
         if not self.undo_stack:
             self.logger.debug("Undo requested but no commands in undo stack")
             return False
@@ -238,8 +272,12 @@ class CommandExecutor:
         Redo the last undone command.
         
         Returns:
-            bool: True if redo was successful
+            bool: True if redo was successful; False, with both stacks left
+                alone, while a background operation is pending
         """
+        if self._pending_async_operations:
+            self.logger.debug("Redo ignored: a background operation is pending")
+            return False
         if not self.redo_stack:
             self.logger.debug("Redo requested but no commands in redo stack")
             return False
@@ -292,11 +330,11 @@ class CommandExecutor:
 
     def can_undo(self) -> bool:
         """Check if undo is available."""
-        return len(self.undo_stack) > 0
+        return not self._pending_async_operations and len(self.undo_stack) > 0
     
     def can_redo(self) -> bool:
         """Check if redo is available."""
-        return len(self.redo_stack) > 0
+        return not self._pending_async_operations and len(self.redo_stack) > 0
     
     def get_undo_description(self) -> str | None:
         """Get description of the command that would be undone."""

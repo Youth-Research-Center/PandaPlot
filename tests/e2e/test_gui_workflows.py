@@ -1,7 +1,9 @@
 """Golden paths through the real window, dialogs, commands and background import."""
 
+import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import shiboken6
@@ -10,7 +12,10 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDialog, QLineEdit
 from pytestqt.qtbot import QtBot
 
+from pandaplot.analysis import AnalysisEngine
+from pandaplot.commands.project.dataset.analysis_command import AnalysisCommand
 from pandaplot.commands.project.dataset.create_empty_dataset_command import CreateEmptyDatasetCommand
+from pandaplot.commands.project.item.rename_item_command import RenameItemCommand
 from pandaplot.gui.components.sidebar.project.project_view_panel import ProjectViewPanel
 from pandaplot.gui.components.tabs.note.note_tab import NoteTab
 from pandaplot.gui.components.tabs.sketch.sketch_tab import SketchTab
@@ -194,6 +199,44 @@ def test_undo_redo_import_through_edit_menu(app_window: PandaMainWindow, qtbot: 
     restored = project.find_item(dataset.id)
     assert restored.data.to_dict("list") == {"x": [0, 1, 2], "y": [1, 3, 5]}
     assert not app_window.main_menu.redo_action.isEnabled()
+
+
+def test_undo_waits_for_a_running_analysis_and_then_removes_its_result(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    new_project(qtbot, app_window)
+    dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
+    context = app_window.app_context
+    assert context.get_command_executor().execute_command(RenameItemCommand(context, dataset.id, "Renamed"))
+    undo_action = app_window.main_menu.undo_action
+    assert undo_action.isEnabled()
+
+    # The real computation waits on the worker thread until the test lets it go.
+    release = threading.Event()
+    calculate = AnalysisEngine.calculate_derivative
+
+    def slow_derivative(*args: Any, **kwargs: Any) -> Any:
+        assert release.wait(20)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(AnalysisEngine, "calculate_derivative", slow_derivative)
+    try:
+        assert context.get_command_executor().execute_command(AnalysisCommand(context, dataset.id, {
+            "analysis_type": "derivative", "x_column": "x", "y_column": "y", "new_column_name": "dydx",
+        }))
+        assert not undo_action.isEnabled()
+        assert undo_action.text() == "Undo (waiting for analysis)"
+        qtbot.keyClick(app_window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        assert dataset.name == "Renamed"
+    finally:
+        release.set()
+
+    qtbot.waitUntil(undo_action.isEnabled, timeout=10000)
+    assert list(dataset.data.columns) == ["x", "y", "dydx"]
+    click_menu(qtbot, app_window, "Edit", undo_action.text())
+    qtbot.waitUntil(lambda: list(dataset.data.columns) == ["x", "y"])
+    assert dataset.name == "Renamed"
+    assert undo_action.isEnabled()
 
 
 def test_create_draw_save_and_reopen_a_sketch(app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -519,7 +562,6 @@ def test_opening_another_example_closes_the_previous_projects_tabs(app_window: P
 def test_reopening_the_same_example_gives_a_note_tab_bound_to_the_live_project(
     app_window: PandaMainWindow, qtbot: QtBot
 ) -> None:
-    from pandaplot.commands.project.item.rename_item_command import RenameItemCommand
 
     context = app_window.app_context
     state = context.app_state
@@ -545,7 +587,6 @@ def test_reopening_the_same_example_gives_a_note_tab_bound_to_the_live_project(
 
 
 def test_undoing_an_example_load_closes_the_undone_projects_tabs(app_window: PandaMainWindow, qtbot: QtBot) -> None:
-    from pandaplot.commands.project.item.rename_item_command import RenameItemCommand
 
     context = app_window.app_context
     state = context.app_state

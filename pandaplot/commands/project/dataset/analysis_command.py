@@ -130,6 +130,7 @@ class AnalysisCommand(BackgroundTaskCommand):
                 task_arguments={"df": analysis_df},
                 on_result=self._on_analysis_computed,
                 on_error=self._on_analysis_error,
+                hold_undo_on=self.app_context.get_command_executor(),
             )
             return CommandResult.SUCCESS
 

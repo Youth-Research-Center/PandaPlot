@@ -304,24 +304,33 @@ class MainMenu(PMenuBar):
         return edit_menu
 
     @staticmethod
-    def _history_action_label(verb: str, description: str | None) -> str:
-        """Build an Undo/Redo label; '&' is doubled so Qt doesn't read it as a mnemonic."""
+    def _history_action_label(verb: str, description: str | None, *, available: bool) -> str:
+        """Build an Undo/Redo label; '&' is doubled so Qt doesn't read it as a mnemonic.
+
+        A command that is there but not available is held back until a running
+        analysis has added its result (CommandExecutor.begin_async_operation).
+        """
         if not description:
             return verb
+        if not available:
+            return f"{verb} (waiting for analysis)"
         return f"{verb} {description.replace('&', '&&')}"
 
     def _update_undo_redo_actions(self, _event_data: dict | None = None):
         """Sync the Undo/Redo actions' enabled state with CommandExecutor's
         stacks. Disabling a QAction also disables its keyboard shortcut, so
-        e.g. Cmd+Z stops doing anything once the undo stack is empty rather
-        than silently no-op'ing via CommandExecutor.undo()'s own guard."""
+        e.g. Cmd+Z stops doing anything once the undo stack is empty, or
+        while a running analysis holds it, rather than silently no-op'ing via
+        CommandExecutor.undo()'s own guard."""
         command_executor = self.app_context.get_command_executor()
         undo_description = command_executor.get_undo_description()
         redo_description = command_executor.get_redo_description()
-        self.undo_action.setText(self._history_action_label("Undo", undo_description))
-        self.redo_action.setText(self._history_action_label("Redo", redo_description))
-        self.undo_action.setEnabled(command_executor.can_undo())
-        self.redo_action.setEnabled(command_executor.can_redo())
+        can_undo = command_executor.can_undo()
+        can_redo = command_executor.can_redo()
+        self.undo_action.setText(self._history_action_label("Undo", undo_description, available=can_undo))
+        self.redo_action.setText(self._history_action_label("Redo", redo_description, available=can_redo))
+        self.undo_action.setEnabled(can_undo)
+        self.redo_action.setEnabled(can_redo)
 
     def _create_data_menu(self) -> QMenu:
         data_menu = QMenu("Data", self)

@@ -647,6 +647,15 @@ class TestMainMenuUndoRedoActions:
         assert menu.undo_action.text() == "Undo"
         assert menu.redo_action.text() == "Redo Delete chart"
 
+    def test_held_undo_says_that_it_waits_for_the_analysis(self, app_context):
+        command_executor = app_context.get_command_executor()
+        command_executor.get_undo_description.return_value = "Rename column"
+        menu = MainMenu(parent=None, app_context=app_context)
+
+        assert menu.undo_action.isEnabled() is False
+        assert menu.undo_action.text() == "Undo (waiting for analysis)"
+        assert menu.redo_action.text() == "Redo"
+
     def test_ampersand_in_description_is_not_treated_as_mnemonic(self, app_context):
         command_executor = app_context.get_command_executor()
         command_executor.can_undo.return_value = True
