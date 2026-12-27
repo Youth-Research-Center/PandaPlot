@@ -42,8 +42,18 @@ CommandExecutor
 │   ├── cmd.redo()
 │   └── undo_stack.append(cmd)
 ├── can_undo() → bool
-└── can_redo() → bool
+├── can_redo() → bool
+├── begin_async_operation() → token   # Hold undo/redo
+└── end_async_operation(token)        # Release that hold
 ```
+
+### Undo while a background task runs
+
+A `BackgroundTaskCommand` takes no undo slot. Its result is applied later, by a separate undoable command. Until then an older command is on top of `undo_stack`, so Undo would reverse the wrong operation. A command whose task ends in such an undoable command therefore passes `hold_undo_on=<CommandExecutor>` to `_dispatch_task()`. While any hold is pending, `can_undo()` and `can_redo()` are `False`, and `undo()` and `redo()` return `False` without touching the stacks. Taking and releasing a hold notifies `HISTORY_CHANGED`, so the Edit menu follows.
+
+- The hold is released once, after the result callback has pushed the undoable command, or when the task fails, is cancelled or cannot be dispatched. Returning a token twice has no effect.
+- `execute_command()` is not held: the result is applied through it, and the user can keep editing. Those edits can be undone when the task is over.
+- `AnalysisCommand`, `SignalAnalysisCommand` and `ChartSignalAnalysisCommand` hold undo. `PerformFitCommand` and the signal analysis previews do not, because they add nothing to the history. File work (import, export, load, save) does not either: it can take long, and Undo stays useful meanwhile.
 
 Every `execute()`, `undo()`, and `redo()` is expected to emit the appropriate `EventBus` events so the GUI stays in sync automatically.
 

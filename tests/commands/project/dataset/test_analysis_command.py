@@ -236,6 +236,7 @@ class TestAnalysisCommandConcurrentMutation:
         # its result the way TaskScheduler would.
         outcome = kwargs["task"](lambda *_: None, **kwargs["task_arguments"])
         kwargs["on_result"](outcome)
+        kwargs["on_finished"]()
 
         # The applied result overwrote the concurrently-added column...
         assert dataset.data["dydx"].iloc[0] != 999.0

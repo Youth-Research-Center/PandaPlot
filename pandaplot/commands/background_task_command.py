@@ -3,6 +3,7 @@ from collections.abc import Callable
 from typing import Any, override
 
 from pandaplot.commands.base_command import Command, CommandResult
+from pandaplot.commands.command_executor import CommandExecutor
 from pandaplot.utils.error_messages import describe_error, describe_failure
 
 
@@ -87,17 +88,33 @@ class BackgroundTaskCommand(Command):
         on_result: Callable[[Any], None] | None = None,
         on_error: Callable[[Any], None] | None = None,
         on_finished: Callable[[], None] | None = None,
+        *,
+        hold_undo_on: CommandExecutor | None = None,
     ) -> None:
-        """Dispatch a background task via task_scheduler with _is_running lifecycle tracking."""
+        """Dispatch a background task via task_scheduler with _is_running lifecycle tracking.
+
+        Pass the CommandExecutor as hold_undo_on when a callback applies the
+        result as an undoable command: undo and redo are then held from the
+        dispatch until the task has finished, failed or been cancelled. Leave
+        it out for a task that adds nothing to the undo history.
+        """
         self._is_running = True
+        hold = hold_undo_on.begin_async_operation() if hold_undo_on is not None else None
+
+        def _release_undo():
+            if hold_undo_on is not None:
+                hold_undo_on.end_async_operation(hold)
 
         def _finished_wrapper():
             # Reset before invoking the caller's on_finished, not after: that
             # callback may itself dispatch a new execution of this same
             # command, which the re-entrancy guard must not reject.
             self._is_running = False
-            if on_finished:
-                on_finished()
+            try:
+                if on_finished:
+                    on_finished()
+            finally:
+                _release_undo()
 
         try:
             task_scheduler.run_task(
@@ -113,4 +130,5 @@ class BackgroundTaskCommand(Command):
             # runs in that case, so reset here instead of leaving _is_running
             # permanently stuck at True.
             self._is_running = False
+            _release_undo()
             raise

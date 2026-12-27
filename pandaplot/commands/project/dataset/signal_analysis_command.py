@@ -158,6 +158,7 @@ class SignalAnalysisCommand(BackgroundTaskCommand):
                 task_arguments={"column": column},
                 on_result=self._on_commit_computed,
                 on_error=self._on_commit_error,
+                hold_undo_on=self.app_context.get_command_executor(),
             )
             return CommandResult.SUCCESS
 
