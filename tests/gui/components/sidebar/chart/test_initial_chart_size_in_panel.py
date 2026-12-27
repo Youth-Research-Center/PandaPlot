@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QWidget
 from pandaplot.app import build_app_context
 from pandaplot.commands.project.chart.add_series_command import AddSeriesCommand
 from pandaplot.gui.components.sidebar.chart.chart_properties_panel import ChartPropertiesPanel
+from pandaplot.gui.components.tabs.chart.chart_editor import ChartEditorWidget
 from pandaplot.gui.components.tabs.chart.chart_tab import ChartTab
 from pandaplot.models.events import ChartEvents, UIEvents
 from pandaplot.models.project.items import Chart, Dataset
@@ -104,10 +105,20 @@ def test_live_style_edit_keeps_the_initial_size(shown):
     _assert_same_size(shown.size(), size)
 
 
-def test_sizing_is_announced_once_without_an_undo_step_or_a_modified_project(shown, monkeypatch):
-    draws = []
-    update_chart = shown.tab.chart_editor.update_chart
-    monkeypatch.setattr(shown.tab.chart_editor, "update_chart", lambda: draws.append(1) or update_chart())
+def test_sizing_is_announced_once_without_an_undo_step_or_a_modified_project(qtbot, monkeypatch):
+    shown = Shown(qtbot)
+    shown.chart.data_series.append(shown.series)
+    sized_draws = []
+    update_chart = ChartEditorWidget.update_chart
+
+    def record_draw(editor):
+        if shown.chart.config.width_cm is not None:
+            sized_draws.append(editor)
+        return update_chart(editor)
+
+    # Recorded from before the tab opens: on a slow machine the chart is sized while the tab is still opening.
+    monkeypatch.setattr(ChartEditorWidget, "update_chart", record_draw)
+    shown.open_tab()
 
     shown.wait_for_size()
     shown.qtbot.wait(300)
@@ -115,7 +126,7 @@ def test_sizing_is_announced_once_without_an_undo_step_or_a_modified_project(sho
     assert [(update["chart_id"], update["update_type"], "chart" in update) for update in shown.updates] == [
         (shown.chart.id, "initial_size_set", False),
     ]
-    assert len(draws) == 1
+    assert sized_draws == [shown.tab.chart_editor]
     assert not shown.context.app_state.is_modified
     assert not shown.executor.can_undo()
     assert not shown.panel._has_unsaved_changes
