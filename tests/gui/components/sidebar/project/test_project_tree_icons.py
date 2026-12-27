@@ -123,7 +123,7 @@ def test_rename_trims_surrounding_whitespace(panel):
     assert project.find_item("note").name == "Journal"
 
 
-# An empty gallery or folder is falsy (ItemCollection defines __len__), which once made a rejected rename blank its label.
+# An empty gallery or folder has len() 0 and was falsy before #539, which once made a rejected rename blank its label.
 @pytest.mark.parametrize(("item_id", "name"), [("sketch", "Diagram"), ("gallery", "Album"), ("folder", "Empty")])
 def test_rejected_rename_restores_the_plain_current_name(panel, item_id, name):
     tree_panel, _project, _context = panel

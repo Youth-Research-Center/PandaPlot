@@ -54,7 +54,7 @@ class CopyImagesCommand(Command):
             if not isinstance(target_gallery, ImageGallery):
                 self.logger.warning(
                     "CopyImagesCommand.execute: target gallery '%s' not found or not an ImageGallery (got %s)",
-                    self.target_gallery_id, type(target_gallery).__name__ if target_gallery else None,
+                    self.target_gallery_id, type(target_gallery).__name__ if target_gallery is not None else None,
                 )
                 self.ui_controller.show_error_message(
                     "Copy Images Error", f"Target gallery '{self.target_gallery_id}' not found."

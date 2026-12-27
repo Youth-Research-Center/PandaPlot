@@ -272,7 +272,7 @@ class ProjectPanelCommandManager:
             current_item.setExpanded(not current_item.isExpanded())
         else:
             item = item_data.get("data")
-            item_name = item.name if item else "Unnamed Item"
+            item_name = item.name if item is not None else "Unnamed Item"
 
             if self.app_state:
                 self.app_state.event_bus.emit(UIEvents.TAB_OPEN_REQUESTED, TabOpenRequestedData(

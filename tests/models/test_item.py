@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 
-from pandaplot.models.project.items import Item, ItemCollection
+from pandaplot.models.project.items import Folder, ImageGallery, Item, ItemCollection
 
 
 # Fixtures
@@ -342,6 +342,26 @@ class TestItemCollection:
 
         # Should count items in subcollections
         assert len(collection) == 3  # 1 direct + 2 in subcollection
+
+    @pytest.mark.parametrize("collection_class", [ItemCollection, Folder, ImageGallery])
+    def test_empty_collection_is_truthy(self, collection_class):
+        """A collection is an object that exists, so it is never falsy (#539)."""
+        collection = collection_class()
+        assert len(collection) == 0
+        assert bool(collection) is True
+
+    @pytest.mark.parametrize("collection_class", [ItemCollection, Folder, ImageGallery])
+    def test_collection_holding_only_empty_collections_is_truthy(self, collection_class):
+        """Sub-collections are not counted by len(), but do not make the parent falsy."""
+        collection = collection_class()
+        collection.add_item(collection_class())
+        assert len(collection) == 0
+        assert bool(collection) is True
+
+    def test_collection_with_items_is_truthy(self, sample_items):
+        collection = ItemCollection()
+        collection.add_item(sample_items["item1"])
+        assert bool(collection) is True
 
     def test_to_dict_empty_collection(self, collection_data):
         """Test serialization of empty collection."""
