@@ -242,7 +242,7 @@ Calculations are computed asynchronously in background threads via the `TaskSche
 ### Curve Fitting
 Interactive curve fitting is available through the **Fit Panel** sidebar when viewing a Chart tab:
 
-1. **Model Selection**: Choose a model category, then select a fit:
+1. **Model Selection**: Choose a model category, then select a fit. Returning to a category selects the model you last chose there:
     - **Polynomial**: Linear, quadratic, cubic, quartic, and quintic.
     - **Exponential**: General exponential, exponential decay, and growth to a maximum.
     - **Sigmoid**: Logistic sigmoid.

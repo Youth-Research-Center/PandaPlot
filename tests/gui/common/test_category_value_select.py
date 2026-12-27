@@ -155,3 +155,77 @@ def test_leaving_a_category_whose_values_are_all_disabled_disables_it():
 
     assert nuts.isEnabled() is False
     assert nuts.toolTip() != ""
+
+
+def test_returning_to_a_category_selects_its_first_value_by_default():
+    select = CategoryValueSelect(_GROUPS)
+    select.value_combo.setCurrentIndex(1)
+
+    select.category_combo.setCurrentIndex(1)
+    select.category_combo.setCurrentIndex(0)
+
+    assert select.currentValue() == "apple"
+
+
+def test_remembered_value_is_restored_when_returning_to_a_category_and_emits_once():
+    select = CategoryValueSelect(_GROUPS, remember_values=True)
+    select.value_combo.setCurrentIndex(1)
+    emitted = []
+    select.currentValueChanged.connect(emitted.append)
+
+    select.category_combo.setCurrentIndex(1)
+    select.value_combo.setCurrentIndex(2)
+    select.category_combo.setCurrentIndex(0)
+    select.category_combo.setCurrentIndex(1)
+
+    assert select.value_combo.currentText() == "Beet"
+    assert emitted == ["kale", "beet", "pear", "beet"]
+
+
+def test_a_remembered_value_that_is_now_disabled_falls_back_to_the_first_enabled_one():
+    select = CategoryValueSelect(_GROUPS, remember_values=True)
+    select.setCurrentValue("beet")
+    select.category_combo.setCurrentIndex(0)
+    select.set_value_enabled("beet", enabled=False, tooltip="no beets")
+    select.set_value_enabled("kale", enabled=False, tooltip="no kale")
+    emitted = []
+    select.currentValueChanged.connect(emitted.append)
+
+    select.category_combo.setCurrentIndex(1)
+
+    assert select.currentValue() == "leek"
+    assert emitted == ["leek"]
+
+
+def test_set_current_value_does_not_remember_the_value_it_replaces():
+    """The replaced value belongs to the owner's previous context, such as another tab."""
+    select = CategoryValueSelect(_GROUPS, remember_values=True)
+    select.value_combo.setCurrentIndex(1)
+
+    select.setCurrentValue("beet")
+    select.category_combo.setCurrentIndex(0)
+
+    assert select.currentValue() == "apple"
+
+
+def test_clear_remembered_values_forgets_other_categories_and_keeps_the_current_value():
+    select = CategoryValueSelect(_GROUPS, remember_values=True)
+    select.value_combo.setCurrentIndex(1)
+    select.category_combo.setCurrentIndex(1)
+    select.value_combo.setCurrentIndex(1)
+    emitted = []
+    select.currentValueChanged.connect(emitted.append)
+
+    select.clear_remembered_values()
+
+    assert select.currentValue() == "leek"
+    assert emitted == []
+    select.category_combo.setCurrentIndex(0)
+    assert select.currentValue() == "apple"
+
+
+def test_value_combo_accessible_name_can_be_set():
+    select = CategoryValueSelect(_GROUPS, value_accessible_name="Model")
+
+    assert select.category_combo.accessibleName() == "Category"
+    assert select.value_combo.accessibleName() == "Model"
