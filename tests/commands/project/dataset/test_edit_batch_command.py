@@ -1,19 +1,25 @@
-"""Tests for EditBatchCommand's failure-path logging.
-
-Only exercises the warning-logging behavior added when execute()/undo()/redo()
-early-return on a genuine failure condition; not a full command test suite.
-"""
+"""Tests for EditBatchCommand: refused edits and their warnings, pastes that
+grow the dataset, and rolling back a step that fails halfway."""
 
 import logging
+from typing import Any
 from unittest.mock import Mock
 
 import pandas as pd
 import pytest
+import shiboken6
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QTableView
 
-from pandaplot.commands.base_command import CommandResult
+from pandaplot.commands.base_command import CommandResult, CommandStateCorruptedError
+from pandaplot.commands.command_executor import CommandExecutor
+from pandaplot.commands.project.dataset.add_columns_command import AddColumnsCommand
 from pandaplot.commands.project.dataset.edit_batch_command import EditBatchCommand
+from pandaplot.gui.components.tabs.dataset.pandas_table_model import PandasTableModel
 from pandaplot.gui.controllers.ui_controller import UIController
-from pandaplot.models.events.event_types import DatasetEvents
+from pandaplot.models.events.event_bus import EventBus
+from pandaplot.models.events.event_types import DatasetEvents, DatasetOperationEvents
+from pandaplot.models.project.items.column_role import ColumnRole
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.project.items.formula_column import FormulaColumnSpec
 from pandaplot.models.state.app_context import AppContext
@@ -401,7 +407,9 @@ class TestBatchEditExpansion:
         dataset = project_with_dataset
         command = EditBatchCommand(mock_app_context, "ds-1", 1, 1, [[10.0, 11.0], [12.0, 13.0]])
         assert command.execute() is CommandResult.SUCCESS
-        added_name = command.executed_commands[-1].column_names[0]
+        add_columns = command.executed_commands[-1]
+        assert isinstance(add_columns, AddColumnsCommand)
+        added_name = add_columns.column_names[0]
         assert command.undo() is CommandResult.SUCCESS
         clashing = dataset.data.copy()
         clashing[added_name] = [7.0, 8.0]
@@ -475,3 +483,412 @@ class TestBatchEditExpansion:
 
         assert dataset.data.shape == (2, 0)
         assert command.dataset is None
+
+
+ROWS = "pandaplot.commands.project.dataset.edit_batch_command.AddRowsCommand"
+COLUMNS = "pandaplot.commands.project.dataset.edit_batch_command.AddColumnsCommand"
+STRUCTURE_EVENTS = (
+    DatasetOperationEvents.DATASET_ROW_ADDED,
+    DatasetOperationEvents.DATASET_ROW_REMOVED,
+    DatasetOperationEvents.DATASET_COLUMN_ADDED,
+    DatasetOperationEvents.DATASET_COLUMN_REMOVED,
+)
+
+
+def _raising(error: Exception):
+    def method(_self):
+        raise error
+    return method
+
+
+def _state(dataset: Dataset) -> dict:
+    """Everything a rolled-back undo or redo must put back, except the cells."""
+    return {
+        "ids": list(dataset.column_ids.items()),
+        "formulas": dict(dataset.formula_columns),
+        "roles": list(dataset.column_roles.items()),
+        "groups": list(dataset.column_measurement_groups.items()),
+        "modified_at": dataset.modified_at,
+    }
+
+
+class TestFailureHalfway:
+    """A step that fails partway through undo, redo or execute must not leave the paste half-applied (#547)."""
+
+    @pytest.fixture
+    def shared_bus(self, mock_app_context, project_with_dataset):
+        """Use one real EventBus everywhere, as the application does."""
+        bus = EventBus()
+        mock_app_context.event_bus = bus
+        mock_app_context.app_state.event_bus = bus
+        return bus
+
+    @pytest.fixture
+    def structure_events(self, shared_bus):
+        """The row and column events emitted, as (event type, positions)."""
+        events = []
+
+        def record(event):
+            events.append((event["event_type"], event.get("row_positions") or event.get("column_positions")))
+
+        for event_type in STRUCTURE_EVENTS:
+            shared_bus.subscribe(event_type, record)
+        return events
+
+    @pytest.fixture
+    def grown(self, mock_app_context, project_with_dataset, structure_events):
+        """An executed paste that added row 2 and column 2, whose new column got a role, a group and a formula."""
+        command = EditBatchCommand(mock_app_context, "ds-1", 1, 1, [[10.0, 11.0], [12.0, 13.0]])
+        assert command.execute() is CommandResult.SUCCESS
+        dataset = project_with_dataset
+        source_id, _, added_id = dataset.column_ids
+        dataset.set_column_role(added_id, ColumnRole.MEASURED)
+        dataset.set_column_measurement_groups({added_id: "T"})
+        dataset.set_formula_column(added_id, FormulaColumnSpec(expression="x * 2", source_column_ids=[source_id], live=False))
+        dataset.modified_at = "2020-01-01T00:00:00.000000"
+        structure_events.clear()
+        return command
+
+    @pytest.fixture
+    def break_restore(self, monkeypatch):
+        """Return a function after which the dataset's modified_at can no longer be set."""
+        error = RuntimeError("cannot restore")
+
+        def arm():
+            def refuse(dataset, name, value):
+                if name == "modified_at":
+                    raise error
+                object.__setattr__(dataset, name, value)
+            monkeypatch.setattr(Dataset, "__setattr__", refuse)
+            return error
+        return arm
+
+    @pytest.mark.parametrize("outcome", [CommandResult.FAILURE, CommandResult.ABORTED, CommandResult.NOOP, RuntimeError("boom")])
+    def test_undo_puts_everything_back_when_the_rows_cannot_be_removed(self, grown, project_with_dataset, monkeypatch, outcome):
+        dataset = project_with_dataset
+        data, state = dataset.data.copy(), _state(dataset)
+        monkeypatch.setattr(f"{ROWS}.undo", _raising(outcome) if isinstance(outcome, Exception) else lambda self: outcome)
+
+        assert grown.undo() is CommandResult.ABORTED
+
+        pd.testing.assert_frame_equal(dataset.data, data)
+        assert _state(dataset) == state
+
+    def test_undo_emits_nothing_to_compensate_when_the_first_step_fails(
+        self, grown, project_with_dataset, structure_events, monkeypatch,
+    ):
+        data = project_with_dataset.data.copy()
+        monkeypatch.setattr(f"{COLUMNS}.undo", lambda self: CommandResult.FAILURE)
+
+        assert grown.undo() is CommandResult.ABORTED
+
+        pd.testing.assert_frame_equal(project_with_dataset.data, data)
+        assert structure_events == []
+
+    def test_undo_aborts_when_the_cells_cannot_be_written_back(self, grown, project_with_dataset, structure_events):
+        """The pasted cells are gone because the rows were removed behind the command's back."""
+        dataset = project_with_dataset
+        dataset.set_data(dataset.data.iloc[:1].copy())
+        data, state = dataset.data.copy(), _state(dataset)
+
+        assert grown.undo() is CommandResult.ABORTED
+
+        pd.testing.assert_frame_equal(dataset.data, data)
+        assert _state(dataset) == state
+        assert structure_events == []
+
+    def test_undo_compensates_every_step_when_the_final_update_fails(
+        self, grown, project_with_dataset, structure_events, monkeypatch,
+    ):
+        data = project_with_dataset.data.copy()
+        real_set_data = Dataset.set_data
+        calls = []
+
+        def fail_third(dataset, new_data):
+            calls.append(new_data)
+            if len(calls) == 3:
+                raise RuntimeError("boom")
+            real_set_data(dataset, new_data)
+
+        monkeypatch.setattr(Dataset, "set_data", fail_third)
+
+        assert grown.undo() is CommandResult.ABORTED
+
+        pd.testing.assert_frame_equal(project_with_dataset.data, data)
+        assert structure_events == [
+            (DatasetOperationEvents.DATASET_COLUMN_REMOVED, [2]),
+            (DatasetOperationEvents.DATASET_ROW_REMOVED, [2]),
+            (DatasetOperationEvents.DATASET_ROW_ADDED, [2]),
+            (DatasetOperationEvents.DATASET_COLUMN_ADDED, [2]),
+        ]
+
+    def test_rolled_back_undo_keeps_the_table_view_in_step(
+        self, qapp, mock_app_context, grown, project_with_dataset, structure_events, monkeypatch,
+    ):
+        model = PandasTableModel(mock_app_context, project_with_dataset)
+        view = QTableView()
+        view.setModel(model)
+        monkeypatch.setattr(f"{ROWS}.undo", lambda self: CommandResult.FAILURE)
+        try:
+            assert grown.undo() is CommandResult.ABORTED
+
+            assert structure_events == [
+                (DatasetOperationEvents.DATASET_COLUMN_REMOVED, [2]),
+                (DatasetOperationEvents.DATASET_COLUMN_ADDED, [2]),
+            ]
+            assert (model.rowCount(), model.columnCount()) == project_with_dataset.data.shape == (3, 3)
+            # The header keeps its own section count, which only follows the model's insert/remove signals.
+            assert (view.verticalHeader().count(), view.horizontalHeader().count()) == (3, 3)
+            headers = [model.headerData(i, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) for i in range(3)]
+            assert ["Column_2" in header for header in headers] == [False, False, True]
+        finally:
+            model.unsubscribe_all()
+            # Not deleteLater(): nothing runs deferred deletes here, so the view would outlive the test.
+            shiboken6.delete(view)
+
+    @pytest.mark.parametrize(("operation", "title"), [("undo", "Undo Error"), ("redo", "Redo Error")])
+    def test_a_rolled_back_undo_or_redo_tells_the_user(self, grown, mock_app_context, monkeypatch, operation, title):
+        """Otherwise Ctrl+Z would seem to do nothing."""
+        if operation == "redo":
+            assert grown.undo() is CommandResult.SUCCESS
+        error = RuntimeError("boom")
+        monkeypatch.setattr(f"{COLUMNS}.{operation}", _raising(error))
+        show_error = mock_app_context.get_ui_controller().show_error_message
+        show_error.reset_mock()
+
+        assert getattr(grown, operation)() is CommandResult.ABORTED
+
+        show_error.assert_called_once()
+        assert show_error.call_args.args[0] == title
+        assert show_error.call_args.kwargs["error"] is error
+
+    def test_an_aborted_undo_can_be_retried_and_redone(self, grown, project_with_dataset, monkeypatch):
+        dataset = project_with_dataset
+        data, ids = dataset.data.copy(), dict(dataset.column_ids)
+        with monkeypatch.context() as patch:
+            patch.setattr(f"{ROWS}.undo", lambda self: CommandResult.FAILURE)
+            assert grown.undo() is CommandResult.ABORTED
+
+        assert grown.undo() is CommandResult.SUCCESS
+        pd.testing.assert_frame_equal(dataset.data, pd.DataFrame({"a": [1.0, 2.0], "b": [3.0, 4.0]}))
+        assert grown.redo() is CommandResult.SUCCESS
+        pd.testing.assert_frame_equal(dataset.data, data)
+        assert dict(dataset.column_ids) == ids
+
+    def test_an_aborted_undo_stays_on_the_undo_stack(self, mock_app_context, project_with_dataset, monkeypatch):
+        executor = CommandExecutor()
+        command = EditBatchCommand(mock_app_context, "ds-1", 1, 1, [[10.0, 11.0], [12.0, 13.0]])
+        assert executor.execute_command(command)
+        executor.on_project_modified = Mock()
+        monkeypatch.setattr(f"{ROWS}.undo", lambda self: CommandResult.FAILURE)
+
+        assert executor.undo() is False
+
+        assert executor.undo_stack == [command]
+        assert executor.redo_stack == []
+        executor.on_project_modified.assert_not_called()
+
+    def test_redo_removes_the_rows_again_when_the_columns_raise(
+        self, grown, project_with_dataset, structure_events, monkeypatch,
+    ):
+        dataset = project_with_dataset
+        pasted = dataset.data.copy()
+        assert grown.undo() is CommandResult.SUCCESS
+        data, state = dataset.data.copy(), _state(dataset)
+        structure_events.clear()
+        with monkeypatch.context() as patch:
+            patch.setattr(f"{COLUMNS}.redo", _raising(RuntimeError("boom")))
+            assert grown.redo() is CommandResult.ABORTED
+
+        pd.testing.assert_frame_equal(dataset.data, data)
+        assert _state(dataset) == state
+        assert structure_events == [
+            (DatasetOperationEvents.DATASET_ROW_ADDED, [2]),
+            (DatasetOperationEvents.DATASET_ROW_REMOVED, [2]),
+        ]
+        assert grown.redo() is CommandResult.SUCCESS
+        pd.testing.assert_frame_equal(dataset.data, pasted)
+
+    def test_redo_takes_the_expansion_back_when_a_cell_cannot_be_written(
+        self, grown, project_with_dataset, structure_events,
+    ):
+        dataset = project_with_dataset
+        assert grown.undo() is CommandResult.SUCCESS
+        data, state = dataset.data.copy(), _state(dataset)
+        structure_events.clear()
+        grown.new_data = [[10.0, 11.0], [[1, 2], 13.0]]
+
+        assert grown.redo() is CommandResult.ABORTED
+
+        pd.testing.assert_frame_equal(dataset.data, data)
+        assert _state(dataset) == state
+        assert structure_events == [
+            (DatasetOperationEvents.DATASET_ROW_ADDED, [2]),
+            (DatasetOperationEvents.DATASET_COLUMN_ADDED, [2]),
+            (DatasetOperationEvents.DATASET_COLUMN_REMOVED, [2]),
+            (DatasetOperationEvents.DATASET_ROW_REMOVED, [2]),
+        ]
+
+    def test_redo_restores_the_cells_when_a_later_cell_cannot_be_written(self, mock_app_context, project_with_dataset):
+        dataset = project_with_dataset
+        command = EditBatchCommand(mock_app_context, "ds-1", 0, 0, [[10.0], [12.0]])
+        assert command.execute() is CommandResult.SUCCESS
+        assert command.undo() is CommandResult.SUCCESS
+        data, state = dataset.data.copy(), _state(dataset)
+        command.new_data = [[10.0], [[1, 2]]]
+
+        assert command.redo() is CommandResult.ABORTED
+
+        pd.testing.assert_frame_equal(dataset.data, data)
+        assert _state(dataset) == state
+
+    @pytest.mark.parametrize("operation", ["undo", "redo"])
+    def test_a_failed_restore_is_reported_as_corrupted(self, grown, monkeypatch, break_restore, operation):
+        """The last sub-command of either direction fails, and so does putting the dataset back."""
+        if operation == "redo":
+            assert grown.undo() is CommandResult.SUCCESS
+        errors = []
+
+        def fail(_self):
+            errors.append(break_restore())
+            return CommandResult.FAILURE
+
+        monkeypatch.setattr(f"{ROWS if operation == 'undo' else COLUMNS}.{operation}", fail)
+
+        with pytest.raises(CommandStateCorruptedError) as raised:
+            getattr(grown, operation)()
+
+        assert raised.value.__cause__ is errors[0]
+
+    @pytest.mark.parametrize("operation", ["undo", "redo"])
+    def test_a_corrupted_sub_command_passes_through_undo_and_redo(
+        self, grown, project_with_dataset, structure_events, monkeypatch, operation,
+    ):
+        if operation == "redo":
+            assert grown.undo() is CommandResult.SUCCESS
+        structure_events.clear()
+        error = CommandStateCorruptedError("half done")
+        monkeypatch.setattr(f"{ROWS if operation == 'undo' else COLUMNS}.{operation}", _raising(error))
+
+        with pytest.raises(CommandStateCorruptedError) as raised:
+            getattr(grown, operation)()
+
+        assert raised.value is error
+        # Only the step that succeeded shows: nothing was put back.
+        assert project_with_dataset.data.shape == (3, 2)
+        assert len(structure_events) == 1
+
+    def test_a_corrupted_sub_command_passes_through_execute(self, mock_app_context, project_with_dataset, monkeypatch):
+        error = CommandStateCorruptedError("half done")
+        monkeypatch.setattr(f"{COLUMNS}.execute", _raising(error))
+        rows_undo = Mock()
+        monkeypatch.setattr(f"{ROWS}.undo", rows_undo)
+        command = EditBatchCommand(mock_app_context, "ds-1", 1, 1, [[10.0, 11.0], [12.0, 13.0]])
+
+        with pytest.raises(CommandStateCorruptedError) as raised:
+            command.execute()
+
+        assert raised.value is error
+        rows_undo.assert_not_called()
+
+    def test_a_corrupted_rollback_step_passes_through_execute(self, mock_app_context, project_with_dataset, monkeypatch):
+        error = CommandStateCorruptedError("half done")
+        monkeypatch.setattr(f"{COLUMNS}.execute", lambda self: CommandResult.FAILURE)
+        monkeypatch.setattr(f"{ROWS}.undo", _raising(error))
+        command = EditBatchCommand(mock_app_context, "ds-1", 1, 1, [[10.0, 11.0], [12.0, 13.0]])
+
+        with pytest.raises(CommandStateCorruptedError) as raised:
+            command.execute()
+
+        assert raised.value is error
+
+    @pytest.mark.parametrize("path", ["add columns", "write cells"])
+    @pytest.mark.parametrize("rollback_error", [None, RuntimeError("cannot remove rows")])
+    def test_execute_reports_an_expansion_it_could_not_take_back(
+        self, mock_app_context, project_with_dataset, monkeypatch, path, rollback_error,
+    ):
+        new_data: list[list[Any]] = [[10.0, 11.0], [12.0, 13.0]]
+        if path == "add columns":
+            monkeypatch.setattr(f"{COLUMNS}.execute", lambda self: CommandResult.FAILURE)
+        else:
+            new_data[1][0] = [1, 2]
+        monkeypatch.setattr(f"{ROWS}.undo", _raising(rollback_error) if rollback_error else lambda self: CommandResult.FAILURE)
+
+        with pytest.raises(CommandStateCorruptedError) as raised:
+            EditBatchCommand(mock_app_context, "ds-1", 1, 1, new_data).execute()
+
+        if rollback_error:
+            assert raised.value.__cause__ is rollback_error
+        else:
+            assert "AddRowsCommand" in str(raised.value.__cause__)
+
+    @pytest.mark.parametrize("path", ["add columns", "write cells"])
+    def test_executor_resets_the_history_after_an_expansion_that_stays(
+        self, mock_app_context, project_with_dataset, monkeypatch, path,
+    ):
+        executor = CommandExecutor()
+        assert executor.execute_command(EditBatchCommand(mock_app_context, "ds-1", 0, 0, [[5.0]]))
+        executor.on_project_modified = Mock()
+        new_data: list[list[Any]] = [[10.0, 11.0], [12.0, 13.0]]
+        if path == "add columns":
+            monkeypatch.setattr(f"{COLUMNS}.execute", lambda self: CommandResult.FAILURE)
+        else:
+            new_data[1][0] = [1, 2]
+        monkeypatch.setattr(f"{ROWS}.undo", lambda self: CommandResult.FAILURE)
+
+        assert executor.execute_command(EditBatchCommand(mock_app_context, "ds-1", 1, 1, new_data)) is False
+
+        executor.on_project_modified.assert_called_once_with()
+        assert executor.undo_stack == []
+        assert executor.redo_stack == []
+
+    def _fail_final_update(self, monkeypatch, command: EditBatchCommand) -> None:
+        """Make execute() fail after writing the cells, with saved cells that cannot be written back."""
+        real_set_data = Dataset.set_data
+        failed = []
+
+        def set_data(dataset, data):
+            if command.old_data is not None and not failed:
+                failed.append(dataset)
+                command.old_data = "not a number"
+                raise RuntimeError("boom")
+            real_set_data(dataset, data)
+
+        monkeypatch.setattr(Dataset, "set_data", set_data)
+
+    def test_execute_fails_cleanly_when_undoing_the_expansion_also_restores_the_cells(
+        self, mock_app_context, project_with_dataset, monkeypatch,
+    ):
+        before = project_with_dataset.data.copy()
+        command = EditBatchCommand(mock_app_context, "ds-1", 1, 1, [[10.0, 11.0], [12.0, 13.0]])
+        self._fail_final_update(monkeypatch, command)
+
+        assert command.execute() is CommandResult.FAILURE
+
+        pd.testing.assert_frame_equal(project_with_dataset.data, before)
+
+    def test_execute_reports_cells_it_could_not_put_back(self, mock_app_context, project_with_dataset, monkeypatch):
+        """Without an expansion, nothing else restores the overwritten cells."""
+        command = EditBatchCommand(mock_app_context, "ds-1", 0, 0, [[10.0]])
+        self._fail_final_update(monkeypatch, command)
+
+        with pytest.raises(CommandStateCorruptedError):
+            command.execute()
+
+    def test_execute_announces_columns_that_only_the_row_rollback_removed(
+        self, mock_app_context, project_with_dataset, structure_events, monkeypatch,
+    ):
+        """Undoing the added rows restores the whole table, so a failed column undo is harmless, but views must hear of it."""
+        before = project_with_dataset.data.copy()
+        monkeypatch.setattr(f"{COLUMNS}.undo", lambda self: CommandResult.FAILURE)
+        command = EditBatchCommand(mock_app_context, "ds-1", 1, 1, [[10.0, 11.0], [[1, 2], 13.0]])
+
+        assert command.execute() is CommandResult.FAILURE
+
+        pd.testing.assert_frame_equal(project_with_dataset.data, before)
+        assert structure_events == [
+            (DatasetOperationEvents.DATASET_ROW_ADDED, [2]),
+            (DatasetOperationEvents.DATASET_COLUMN_ADDED, [2]),
+            (DatasetOperationEvents.DATASET_ROW_REMOVED, [2]),
+            (DatasetOperationEvents.DATASET_COLUMN_REMOVED, [2]),
+        ]

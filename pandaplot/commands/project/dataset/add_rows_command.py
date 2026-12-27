@@ -157,7 +157,7 @@ class AddRowsCommand(Command):
 
             # Update dataset
             self.dataset.set_data(new_data)
-            self._emit_rows_added()
+            self.emit_added()
 
             self.logger.info(f"Added {len(self.reference_positions)} rows to dataset '{self.dataset.name}' (ID: {self.dataset_id})")
             return CommandResult.SUCCESS
@@ -300,11 +300,7 @@ class AddRowsCommand(Command):
                 # Restore original data
                 self.dataset.set_data(self.original_data.copy())
 
-                # Emit event
-                self.app_state.event_bus.emit(DatasetOperationEvents.DATASET_ROW_REMOVED, DatasetRowsRemovedData(
-                    dataset_id=self.dataset_id,
-                    row_positions=self.final_insertion_positions
-                ).to_dict())
+                self.emit_removed()
 
                 self.logger.info(f"Undid adding {len(self.reference_positions)} rows to dataset '{self.dataset.name}'")
                 return CommandResult.SUCCESS
@@ -336,15 +332,22 @@ class AddRowsCommand(Command):
             return CommandResult.ABORTED
         try:
             self.dataset.set_data(self._insert_rows_with_new_logic(self.dataset.data))
-            self._emit_rows_added()
+            self.emit_added()
             return CommandResult.SUCCESS
         except Exception:
             self.logger.exception("AddRowsCommand Redo Error")
             return CommandResult.FAILURE
 
-    def _emit_rows_added(self) -> None:
+    def emit_added(self) -> None:
         """Tell subscribers where the new rows were inserted."""
         self.app_state.event_bus.emit(DatasetOperationEvents.DATASET_ROW_ADDED, DatasetRowsAddedData(
+            dataset_id=self.dataset_id,
+            row_positions=self.final_insertion_positions
+        ).to_dict())
+
+    def emit_removed(self) -> None:
+        """Tell subscribers which of the added rows were taken out again."""
+        self.app_state.event_bus.emit(DatasetOperationEvents.DATASET_ROW_REMOVED, DatasetRowsRemovedData(
             dataset_id=self.dataset_id,
             row_positions=self.final_insertion_positions
         ).to_dict())
