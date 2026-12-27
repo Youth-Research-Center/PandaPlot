@@ -30,6 +30,7 @@ class ProjectViewPanel(SidebarPanel):
     """
 
     ICON_NAME = "folder"
+    PANEL_NAME = "explorer"
 
     def __init__(self, app_context: AppContext, parent: QWidget | None=None):
         super().__init__(app_context=app_context, parent=parent)

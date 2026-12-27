@@ -42,6 +42,7 @@ from pandaplot.gui.components.sidebar.chart.series_source_picker import (
     populate_series_fit_sources,
     series_source_hint,
 )
+from pandaplot.gui.components.sidebar.panels.panel_conditions import is_chart_tab_active
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.transform.function_menu import build_function_menu
 from pandaplot.gui.resources.themed_icons import ActionIcons
@@ -66,6 +67,8 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
     """Side panel for expression transforms on chart data/fit series."""
 
     ICON_NAME = "wrench"
+    PANEL_NAME = "chart_transform"
+    VISIBLE_WHEN = is_chart_tab_active
 
     def __init__(self, app_context: AppContext, parent: QWidget | None = None):
         super().__init__(app_context=app_context, parent=parent)

@@ -17,6 +17,7 @@ from pandaplot.gui.components.sidebar.chart.tabs.chart_tab import ChartTab
 from pandaplot.gui.components.sidebar.chart.tabs.data_tab import DataTab
 from pandaplot.gui.components.sidebar.chart.tabs.legend_tab import LegendTab
 from pandaplot.gui.components.sidebar.chart.tabs.style_tab import StyleTab
+from pandaplot.gui.components.sidebar.panels.panel_conditions import is_chart_tab_active
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.models.events import ChartEvents, ProjectEvents, UIEvents
 from pandaplot.models.events.event_data import ChartUpdatedData
@@ -33,6 +34,8 @@ class ChartPropertiesPanel(SidebarPanel):
     """Side panel for configuring chart properties."""
 
     ICON_NAME = "chart-line"
+    PANEL_NAME = "chart_properties"
+    VISIBLE_WHEN = is_chart_tab_active
 
     def __init__(self, app_context: AppContext, parent: QWidget | None = None):
         super().__init__(app_context=app_context, parent=parent)

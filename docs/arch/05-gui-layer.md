@@ -47,7 +47,7 @@ Icon-based left panel switcher. Each icon maps to a panel:
 
 ### SidebarPanel (`gui/components/sidebar/panels/sidebar_panel.py`)
 
-Base class (extends `PWidget`) all sidebar panels use for a consistent shell: a title pinned at the top via `_set_title()`, and a content area added via `_set_content(widget, scrollable=...)` — wrapped in a `QScrollArea` when `scrollable=True`, added directly otherwise (used by `ChartPropertiesPanel`, which scrolls per-tab instead, and `ProjectViewPanel`, whose tree scrolls natively).
+Base class (extends `PWidget`) all sidebar panels use for a consistent shell: a title pinned at the top via `_set_title()`, and a content area added via `_set_content(widget, scrollable=...)` — wrapped in a `QScrollArea` when `scrollable=True`, added directly otherwise (used by `ChartPropertiesPanel`, which scrolls per-tab instead, and `ProjectViewPanel`, whose tree scrolls natively). A panel class also names itself for the sidebar: `ICON_NAME`, `PANEL_NAME` and `VISIBLE_WHEN` (a condition from `panels/panel_conditions.py`, by default always visible). To add a panel, define these on its class and add the class to `DEFAULT_PANELS` in `panels/panel_setup_manager.py`, whose order is the icon bar's order.
 
 ### ProjectViewPanel
 

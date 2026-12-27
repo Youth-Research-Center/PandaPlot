@@ -55,6 +55,7 @@ from pandaplot.gui.components.sidebar.chart.series_source_picker import (
     refresh_chart_target_combo_preserving_selection,
     series_source_hint,
 )
+from pandaplot.gui.components.sidebar.panels.panel_conditions import is_chart_tab_active
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.signal.signal_panel import SignalPanel
 from pandaplot.gui.components.sidebar.signal.signal_parameter_widgets import (
@@ -72,6 +73,8 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
     """Side panel for signal analysis operations on chart data/fit series."""
 
     ICON_NAME = "waveform"
+    PANEL_NAME = "chart_signal"
+    VISIBLE_WHEN = is_chart_tab_active
 
     def __init__(self, app_context: AppContext, parent: QWidget | None = None):
         super().__init__(app_context=app_context, parent=parent)

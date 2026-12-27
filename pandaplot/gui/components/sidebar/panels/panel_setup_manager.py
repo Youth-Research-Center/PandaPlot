@@ -1,7 +1,4 @@
 import logging
-from collections.abc import Callable
-
-from PySide6.QtWidgets import QWidget
 
 from pandaplot.gui.components.sidebar import CollapsibleSidebar
 from pandaplot.gui.components.sidebar.analysis.analysis_panel import AnalysisPanel
@@ -21,10 +18,7 @@ from pandaplot.gui.components.sidebar.fit.fit_panel import FitPanel
 from pandaplot.gui.components.sidebar.panels.conditional_panel_manager import (
     ConditionalPanelManager,
 )
-from pandaplot.gui.components.sidebar.panels.panel_conditions import (
-    is_chart_tab_active,
-    is_dataset_tab_active,
-)
+from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.preprocessing.preprocessing_panel import PreprocessingPanel
 from pandaplot.gui.components.sidebar.project.project_view_panel import ProjectViewPanel
 from pandaplot.gui.components.sidebar.search.search_panel import SearchPanel
@@ -34,6 +28,23 @@ from pandaplot.gui.components.sidebar.statistics.statistics_panel import Statist
 from pandaplot.gui.components.sidebar.transform.transform_panel import TransformPanel
 from pandaplot.models.state.app_context import AppContext
 
+# In icon bar order. Each panel's name, icon and visibility are defined on its class.
+DEFAULT_PANELS: tuple[type[SidebarPanel], ...] = (
+    ProjectViewPanel,
+    SearchPanel,
+    TransformPanel,
+    PreprocessingPanel,
+    AnalysisPanel,
+    DescriptiveStatsPanel,
+    StatisticsPanel,
+    SignalPanel,
+    ChartPropertiesPanel,
+    FitPanel,
+    ChartAnalysisPanel,
+    ChartSignalAnalysisPanel,
+    ChartTransformPanel,
+)
+
 
 class PanelSetupManager:
     def __init__(self, app_context: AppContext):
@@ -42,47 +53,33 @@ class PanelSetupManager:
         self.panels: list[dict] = []
 
     def register_default_panels(self):
-        # TODO(#216): this should happen differently as it ideally should be driven 
-        # by app registration and support plugin architecture with 
-        # distributed panel registration
-        self.register_panel(ProjectViewPanel(app_context=self.app_context), "explorer", lambda _: True)
-        self.register_panel(SearchPanel(app_context=self.app_context), "search", lambda _: True)
-        self.register_panel(TransformPanel(self.app_context), "transform", is_dataset_tab_active)
-        self.register_panel(PreprocessingPanel(self.app_context), "preprocessing", is_dataset_tab_active)
+        for panel_class in DEFAULT_PANELS:
+            self.register_panel(panel_class(self.app_context))
 
-        self.register_panel(AnalysisPanel(self.app_context), "analysis", is_dataset_tab_active)
-        self.register_panel(DescriptiveStatsPanel(self.app_context), "descriptive", is_dataset_tab_active)
-        self.register_panel(StatisticsPanel(self.app_context), "statistics", is_dataset_tab_active)
-        self.register_panel(SignalPanel(self.app_context), "signal", is_dataset_tab_active)
-        self.register_panel(ChartPropertiesPanel(self.app_context), "chart_properties", is_chart_tab_active)
-        self.register_panel(FitPanel(self.app_context), "fit", is_chart_tab_active)
-        self.register_panel(ChartAnalysisPanel(self.app_context), "chart_analysis", is_chart_tab_active)
-        self.register_panel(ChartSignalAnalysisPanel(self.app_context), "chart_signal", is_chart_tab_active)
-        self.register_panel(ChartTransformPanel(self.app_context), "chart_transform", is_chart_tab_active)
-
-    def register_panel(self, panel: QWidget, name: str, visibility_condition: Callable[[QWidget | None], bool]) -> None:
-        """Register a panel for the sidebar; its icon comes from the panel's `ICON_NAME`.
+    def register_panel(self, panel: SidebarPanel) -> None:
+        """Register a panel for the sidebar, as described by its class attributes.
 
         Args:
-            panel: The panel widget; it must define a non-empty `ICON_NAME`.
-            name: Unique panel identifier.
-            visibility_condition: Callable deciding when the panel is visible.
+            panel: The panel widget. Its class must define a non-empty
+                `PANEL_NAME` and `ICON_NAME`; `VISIBLE_WHEN` is optional.
 
         Raises:
-            ValueError: If the panel does not define a non-empty `ICON_NAME`.
+            ValueError: If `PANEL_NAME` or `ICON_NAME` is missing or empty.
         """
-        icon_name = getattr(panel, "ICON_NAME", None)
-        if not icon_name:
-            raise ValueError(f"Panel '{name}' ({type(panel).__name__}) does not define ICON_NAME")
-        self.logger.info("Registered panel: %s", name)
+        panel_class = type(panel)
+        for attribute in ("PANEL_NAME", "ICON_NAME"):
+            if not getattr(panel_class, attribute):
+                raise ValueError(f"Panel {panel_class.__name__} does not define {attribute}")
+        self.logger.info("Registered panel: %s", panel_class.PANEL_NAME)
         self.panels.append({
             "panel": panel,
-            "name": name,
-            "icon_name": icon_name,
-            "visibility_condition": visibility_condition
+            "name": panel_class.PANEL_NAME,
+            "icon_name": panel_class.ICON_NAME,
+            # Read from the class: through the instance, the function would become a bound method.
+            "visibility_condition": panel_class.VISIBLE_WHEN,
         })
 
-    def add_panels(self, sidebar: CollapsibleSidebar, panel_manager:ConditionalPanelManager):
+    def add_panels(self, sidebar: CollapsibleSidebar, panel_manager: ConditionalPanelManager):
         for priority, panel_info in enumerate(self.panels):
             sidebar.add_panel(panel_info["name"], panel_info["panel"], icon_name=panel_info["icon_name"])
             panel_manager.register_conditional_panel(panel_info["name"], panel_info["visibility_condition"], priority)

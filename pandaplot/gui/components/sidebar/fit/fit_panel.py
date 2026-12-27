@@ -26,6 +26,7 @@ from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.icon_label import IconLabel
 from pandaplot.gui.components.common.number_input import DecimalInput, IntegerInput
 from pandaplot.gui.components.common.p_button import PButton
+from pandaplot.gui.components.sidebar.panels.panel_conditions import is_chart_tab_active
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.resources.themed_icons import IconRole
 from pandaplot.models.chart.chart_type_spec import CHART_TYPE_SPECS, get_chart_type_spec
@@ -53,6 +54,8 @@ class FitPanel(SidebarPanel):
     """Side panel for performing curve fitting on chart data."""
 
     ICON_NAME = "function"
+    PANEL_NAME = "fit"
+    VISIBLE_WHEN = is_chart_tab_active
 
     fit_completed = Signal(dict)  # Emitted when fit is completed with results
     fit_applied = Signal(dict)   # Emitted when fit should be applied to chart
