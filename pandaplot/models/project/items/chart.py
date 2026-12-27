@@ -973,12 +973,14 @@ def snapshot_chart_state(chart: "Chart") -> dict[str, Any]:
     precomputed_x_data/precomputed_y_data are genuinely editable from the
     Data tab (#298 follow-up), not just its style/label, so Reset/undo
     needs to be able to revert those too.
+
+    The chart's name is left out: only a rename command changes it, so
+    restoring a snapshot must not bring an old name back.
     """
     return {
         "config": copy.deepcopy(chart.config),
         "style": copy.deepcopy(chart.style),
         "chart_type": chart.chart_type,
-        "name": chart.name,
         "data_series": [copy.deepcopy(s) for s in chart.data_series],
     }
 
@@ -988,7 +990,6 @@ def restore_chart_state(chart: "Chart", snapshot: dict[str, Any]) -> None:
     chart.config = copy.deepcopy(snapshot["config"])
     chart.style = copy.deepcopy(snapshot["style"])
     chart.chart_type = snapshot["chart_type"]
-    chart.name = snapshot["name"]
     chart.data_series = [copy.deepcopy(s) for s in snapshot["data_series"]]
     chart.update_modified_time()
 

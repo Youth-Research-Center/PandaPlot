@@ -17,7 +17,7 @@ def _make_chart():
     return chart
 
 
-def test_restore_reverts_config_type_name_and_series():
+def test_restore_reverts_config_type_and_series_but_keeps_the_name():
     chart = _make_chart()
     snap = snapshot_chart_state(chart)
 
@@ -30,7 +30,9 @@ def test_restore_reverts_config_type_name_and_series():
 
     assert chart.config["x_label"] == ""
     assert chart.chart_type == "line"
-    assert chart.name == "My Chart"
+    # Renaming has its own command, so a restore must not undo it.
+    assert "name" not in snap
+    assert chart.name == "Renamed"
     assert chart.data_series[0].style.color == "#112233"
 
 

@@ -62,6 +62,29 @@ def _error_field_targets(series):
     return targets
 
 
+def _record_style_values(series, targets) -> list[tuple[str, str, object]]:
+    """Return (part, field, value) for each (container, field) in ``targets``.
+
+    ``part`` names where the field lives, "error_bars" or "style", instead of
+    keeping the container: undoing a later chart edit replaces the series with
+    copies, so undo has to look the container up on the live series."""
+    return [
+        ("style" if container is series.style else "error_bars", field, getattr(container, field))
+        for container, field in targets
+    ]
+
+
+def _restore_style_values(series, old_values: list[tuple[str, str, object]]) -> None:
+    """Put values from ``_record_style_values`` back on the live series.
+
+    A field is skipped if the series no longer has it, which happens when its
+    type was changed in the properties panel without applying the change."""
+    for part, field, value in old_values:
+        container = series.style if part == "style" else getattr(series.style, "error_bars", None)
+        if hasattr(container, field):
+            setattr(container, field, value)
+
+
 def _confidence_field_targets(fit):
     """Return (container, id_field) pairs for a manually-converted fit's
     optional confidence-band column references (#298 follow-up) -- these
@@ -116,13 +139,13 @@ class DeleteColumnsCommand(Command):
         # "fill_targets" is chart.fill_targets() taken before removal, restored on undo.
         self.removed_chart_refs = {}
 
-        # chart_id -> [(series_index, old_x_error_column, old_y_error_column)]
+        # chart_id -> [(series_index, [(part, field, old_value), ...])]
         # populated when a deleted column is only referenced as an (optional)
         # error-bar column, so the series survives with error bars cleared
         # instead of being removed entirely
         self.cleared_error_refs = {}
 
-        # chart_id -> [(fit_index, [(field, old_value), ...])]
+        # chart_id -> [(fit_index, [(part, field, old_value), ...])]
         # populated when a deleted column is only referenced as a manually-
         # converted fit's (optional) confidence-band column (#298 follow-up),
         # so the fit survives with its confidence band cleared instead of
@@ -428,16 +451,12 @@ class DeleteColumnsCommand(Command):
             cleared_series = []
             for i in error_only_idx:
                 series = chart.data_series[i]
-                targets = _error_field_targets(series)
-                old_values = [
-                    (container, field, getattr(container, field))
-                    for container, id_field, name_field in targets
-                    for field in (id_field, name_field)
-                ]
-                for container, id_field, name_field in targets:
+                old_values = []
+                for container, id_field, name_field in _error_field_targets(series):
                     cid = getattr(container, id_field)
                     name = getattr(container, name_field)
                     if (cid and cid in deleted_ids) or name in column_set:
+                        old_values += _record_style_values(series, [(container, id_field), (container, name_field)])
                         setattr(container, id_field, "")
                         setattr(container, name_field, "")
                 cleared_series.append((i, old_values))
@@ -453,16 +472,13 @@ class DeleteColumnsCommand(Command):
             cleared_fits = []
             for i in confidence_only_idx:
                 fit = chart.data_series[i]
-                old_values = [
-                    (fit.style, "confidence_lower_column_id", fit.style.confidence_lower_column_id),
-                    (fit.style, "confidence_upper_column_id", fit.style.confidence_upper_column_id),
-                    (fit.style, "confidence_lower", fit.style.confidence_lower),
-                    (fit.style, "confidence_upper", fit.style.confidence_upper),
-                ]
+                old_values = []
                 if fit.style.confidence_lower_column_id and fit.style.confidence_lower_column_id in deleted_ids:
+                    old_values += _record_style_values(fit, [(fit.style, "confidence_lower_column_id"), (fit.style, "confidence_lower")])
                     fit.style.confidence_lower_column_id = ""
                     fit.style.confidence_lower = None
                 if fit.style.confidence_upper_column_id and fit.style.confidence_upper_column_id in deleted_ids:
+                    old_values += _record_style_values(fit, [(fit.style, "confidence_upper_column_id"), (fit.style, "confidence_upper")])
                     fit.style.confidence_upper_column_id = ""
                     fit.style.confidence_upper = None
                 cleared_fits.append((i, old_values))
@@ -529,8 +545,7 @@ class DeleteColumnsCommand(Command):
 
             for i, old_values in self.cleared_error_refs.get(chart_id, []):
                 if 0 <= i < len(chart.data_series):
-                    for container, field, value in old_values:
-                        setattr(container, field, value)
+                    _restore_style_values(chart.data_series[i], old_values)
 
             # Restore confidence-only clears -- reached only after fit
             # reinsertion above, so `i` (an original, pre-deletion real
@@ -539,8 +554,7 @@ class DeleteColumnsCommand(Command):
             # above.
             for i, old_values in self.cleared_confidence_refs.get(chart_id, []):
                 if 0 <= i < len(chart.data_series):
-                    for container, field, value in old_values:
-                        setattr(container, field, value)
+                    _restore_style_values(chart.data_series[i], old_values)
 
             if (
                 removed["series"] or removed["fits"]

@@ -65,7 +65,7 @@ from pandaplot.models.chart.fit_style import FitStyle
 from pandaplot.models.chart.series_style import DensitySeriesStyle, LineSeriesStyle
 from pandaplot.models.chart.series_type import SeriesType
 from pandaplot.models.chart.series_type_spec import SERIES_TYPE_SPECS
-from pandaplot.models.events.event_data import SeriesSelectedData
+from pandaplot.models.events.event_data import ChartUpdatedData, SeriesSelectedData
 from pandaplot.models.events.event_types import ChartEvents, ConfigEvents, ProjectEvents
 from pandaplot.models.project.items.chart import Chart
 from pandaplot.models.state.app_context import AppContext
@@ -2235,6 +2235,10 @@ class ChartEditorWidget(PWidget):
         overwritten by the fit-to-panel heuristic).
         Does nothing while the empty-state page is shown, because the canvas
         page has no meaningful viewport size then.
+
+        The size is not an edit, so it is announced with CHART_UPDATED instead
+        of a command: the chart tab redraws this editor, and the properties
+        panel takes the size over without a reload (#837).
         """
         if not isValid(self.canvas_scroll) or not isValid(self.chart_canvas):
             return
@@ -2258,7 +2262,10 @@ class ChartEditorWidget(PWidget):
 
         self.chart.config.width_cm = width_cm
         self.chart.config.height_cm = height_cm
-        self.update_chart()
+        self.publish_event(ChartEvents.CHART_UPDATED, ChartUpdatedData(
+            chart_id=self.chart.id,
+            update_type="initial_size_set",
+        ).to_dict())
 
     def _on_refresh(self):
         """Reload data from the datasets and redraw the chart on demand."""
