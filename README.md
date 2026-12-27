@@ -118,4 +118,4 @@ Please read [CONTRIBUTING.md](https://github.com/Youth-Research-Center/PandaPlot
 
 ## License
 
-PandaPlot is licensed under the [MIT License](https://github.com/Youth-Research-Center/PandaPlot/blob/main/LICENSE).
+PandaPlot is licensed under the [MIT License](https://github.com/Youth-Research-Center/PandaPlot/blob/main/LICENSE). It bundles icons from open-source libraries; their licences and copyright notices are listed in [THIRD_PARTY_NOTICES.md](https://github.com/Youth-Research-Center/PandaPlot/blob/main/THIRD_PARTY_NOTICES.md).

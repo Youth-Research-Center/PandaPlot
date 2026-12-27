@@ -2,11 +2,21 @@
 
 import re
 
+from icon_bundle.bundle import BundleData
+
 _COPYRIGHT = re.compile(r"^Copyright.*$", re.MULTILINE)
 
 
-def render_notices(data: dict, licenses: dict[str, str]) -> str:
-    """Render ``THIRD_PARTY_NOTICES.md`` for the sources used by the bundle."""
+def render_notices(data: BundleData, licenses: dict[str, str]) -> str:
+    """Render ``THIRD_PARTY_NOTICES.md`` for the sources used by the bundle.
+
+    Args:
+        data: The bundle data.
+        licenses: Licence text per source; every line of it that starts with ``Copyright`` is listed.
+
+    Returns:
+        The Markdown document.
+    """
     lines = [
         "# Third-party notices",
         "",
@@ -17,15 +27,14 @@ def render_notices(data: dict, licenses: dict[str, str]) -> str:
         "",
     ]
     for name, meta in sorted(data["sources"].items()):
-        match = _COPYRIGHT.search(licenses[name])
-        copyright_line = match.group(0).strip() if match else "see the licence text"
+        copyright_lines = [line.strip() for line in _COPYRIGHT.findall(licenses[name])] or ["see the licence text"]
         used = sorted(icon for icon, entry in data["icons"].items() if entry["source"] == name)
         lines += [
             f"## {meta['title']} {meta['version']}",
             "",
             f"- Package: `{meta['package']}`",
             f"- Licence: {meta['license']}",
-            f"- {copyright_line}",
+            *(f"- {line}" for line in copyright_lines),
             f"- Icons used: {', '.join(used)}",
             f"- Full licence text: `pandaplot/gui/resources/icons/licenses/{name}-LICENSE.txt`",
             "",

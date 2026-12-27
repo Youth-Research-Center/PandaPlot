@@ -1,8 +1,11 @@
 """Tests for the bundled-icon loader and tinted QIcon renderer."""
 
+import json
+import logging
+
 import pytest
 from PySide6.QtCore import QByteArray, QSize
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from pandaplot.gui.resources import icon_library
@@ -186,3 +189,92 @@ def test_a_failed_render_is_not_cached(qapp, render_counter):
     for _ in range(2):
         with pytest.raises(ValueError, match="colour"):
             icon_library.build_icon("folder", "not-a-colour")
+
+
+def test_build_icon_keeps_the_alpha_of_the_colour(qapp):
+    icon = icon_library.build_icon("folder", "#802255aa", size=48)
+
+    pixel = strongest_pixel(icon.pixmap(QSize(48, 48)))
+    assert abs(pixel.alpha() - 0x80) <= 2
+    assert abs(pixel.red() - 0x22) < 8 and abs(pixel.green() - 0x55) < 8 and abs(pixel.blue() - 0xAA) < 8
+
+
+@pytest.mark.parametrize("size", [0, -16])
+def test_build_icon_rejects_a_size_that_is_not_positive(qapp, size):
+    with pytest.raises(ValueError, match=f"'folder'.*positive.*{size}"):
+        icon_library.build_icon("folder", "#2255aa", size=size)
+
+
+def test_the_painter_is_ended_when_rendering_fails(qapp, render_counter, monkeypatch):
+    painters = []
+
+    class RecordingPainter(QPainter):
+        def __init__(self, device):
+            super().__init__(device)
+            painters.append(self)
+
+    class FailingRenderer:
+        def __init__(self, data):
+            pass
+
+        def isValid(self):
+            return True
+
+        def render(self, painter, bounds):
+            raise RuntimeError("render failed")
+
+    monkeypatch.setattr(icon_library, "QPainter", RecordingPainter)
+    monkeypatch.setattr(icon_library, "QSvgRenderer", FailingRenderer)
+
+    with pytest.raises(RuntimeError, match="render failed"):
+        icon_library.build_icon("folder", "#2255aa")
+
+    assert [painter.isActive() for painter in painters] == [False]
+
+
+def test_an_svg_that_cannot_be_parsed_is_logged_once_and_gives_a_blank_icon(qapp, render_counter, monkeypatch, caplog):
+    """One damaged icon must not stop the window that shows it from being built."""
+    monkeypatch.setattr(icon_library, "icon_svg", lambda name, *, weight: "<svg currentColor")
+
+    with caplog.at_level(logging.ERROR, logger=icon_library.__name__):
+        icon = icon_library.build_icon("folder", "#2255aa", size=16)
+        icon_library.build_icon("folder", "#2255aa", size=16)
+
+    assert [record.getMessage() for record in caplog.records if record.name == icon_library.__name__] == [
+        "Bundled icon 'folder' (regular) is not a valid SVG and is shown blank; run scripts/icons/build_icon_bundle.py"
+    ]
+    assert not icon.isNull()
+    assert strongest_pixel(icon.pixmap(QSize(16, 16))).alpha() == 0
+
+
+@pytest.fixture
+def bundle_file(tmp_path, monkeypatch):
+    """Load the bundle from a temporary copy, without leaking it into other tests."""
+    path = tmp_path / "icon_bundle.json"
+    path.write_text(icon_library._BUNDLE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(icon_library, "_BUNDLE_PATH", path)
+    icon_library._load_bundle.cache_clear()
+    yield path
+    icon_library._load_bundle.cache_clear()
+
+
+@pytest.mark.parametrize("version", [99, None])
+def test_an_unexpected_bundle_schema_is_logged_and_the_icons_still_load(bundle_file, caplog, version):
+    data = json.loads(bundle_file.read_text(encoding="utf-8"))
+    data["schema_version"] = version
+    bundle_file.write_text(json.dumps(data), encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR, logger=icon_library.__name__):
+        assert icon_library.icon_svg("folder").startswith("<svg")
+        icon_library.icon_svg("table")
+
+    messages = [record.getMessage() for record in caplog.records if record.name == icon_library.__name__]
+    assert len(messages) == 1
+    assert f"schema_version {version}" in messages[0] and "expected 1" in messages[0]
+
+
+def test_the_committed_bundle_has_the_expected_schema(bundle_file, caplog):
+    with caplog.at_level(logging.ERROR, logger=icon_library.__name__):
+        icon_library.icon_svg("folder")
+
+    assert not [record for record in caplog.records if record.name == icon_library.__name__]

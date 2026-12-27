@@ -5,6 +5,7 @@ downloads icons. To add an icon, edit the manifest and rerun the script (see AGE
 """
 
 import json
+import logging
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,13 +13,26 @@ from PySide6.QtCore import QByteArray, QRectF
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
+logger = logging.getLogger(__name__)
+
+# The bundle format this module reads; ``scripts/icons/icon_bundle/bundle.py`` writes it.
+SCHEMA_VERSION = 1
+
 _BUNDLE_PATH = Path(__file__).parent / "icons" / "icon_bundle.json"
 _MANIFEST_HINT = "pandaplot/gui/resources/icons/icon_manifest.toml"
 
 
 @lru_cache(maxsize=1)
 def _load_bundle() -> dict:
-    return json.loads(_BUNDLE_PATH.read_text(encoding="utf-8"))
+    """Read the bundle once. An unexpected schema is only logged, because the icons may still be readable."""
+    bundle = json.loads(_BUNDLE_PATH.read_text(encoding="utf-8"))
+    version = bundle.get("schema_version")
+    if version != SCHEMA_VERSION:
+        logger.error(
+            "%s has schema_version %s, expected %s; icons may be missing. Regenerate it with scripts/icons/build_icon_bundle.py",
+            _BUNDLE_PATH, version, SCHEMA_VERSION,
+        )
+    return bundle
 
 
 def icon_svg(name: str, *, weight: str = "regular") -> str:
@@ -56,18 +70,30 @@ def _render_pixmap(name: str, color: str, size: int, weight: str, ratio: float) 
     """Render one tinted icon pixmap; results are cached by every argument, so a new colour or pixel ratio renders again.
 
     The cached pixmap is shared between icons (``QPixmap`` is implicitly shared) and must not be painted on by callers.
+    An SVG that cannot be parsed is logged and gives a blank pixmap, so one damaged icon does not stop a window from being built.
     """
+    if size <= 0:
+        raise ValueError(f"Icon '{name}' needs a positive size, got {size}")
     tint = QColor(color)
     if not tint.isValid():
         raise ValueError(f"Invalid icon colour: {color!r}")
     svg = icon_svg(name, weight=weight).replace("currentColor", tint.name())
     renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+    if not renderer.isValid():
+        logger.error("Bundled icon '%s' (%s) is not a valid SVG and is shown blank; run scripts/icons/build_icon_bundle.py", name, weight)
     pixmap = QPixmap(round(size * ratio), round(size * ratio))
     pixmap.setDevicePixelRatio(ratio)
     pixmap.fill(QColor(0, 0, 0, 0))
     painter = QPainter(pixmap)
-    renderer.render(painter, QRectF(0, 0, size, size))
-    painter.end()
+    try:
+        area = QRectF(0, 0, size, size)
+        renderer.render(painter, area)
+        if tint.alpha() < 255:
+            # Fade the finished icon: SVG colours have no alpha, and overlapping shapes must not add up.
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            painter.fillRect(area, QColor(0, 0, 0, tint.alpha()))
+    finally:
+        painter.end()
     return pixmap
 
 
@@ -91,15 +117,15 @@ def build_icon(
 
     Args:
         name: Icon name as listed in ``icon_manifest.toml``.
-        color: Any colour ``QColor`` understands (theme tokens are ``#rrggbb`` strings).
-        size: Logical pixel size of the square icon.
+        color: Any colour ``QColor`` understands (theme tokens are ``#rrggbb`` strings); an alpha channel makes the icon translucent.
+        size: Logical pixel size of the square icon; must be positive.
         weight: Icon weight.
         disabled_color: Colour used for ``QIcon.Mode.Disabled``; Qt greys the icon itself when omitted.
         selected_color: Colour used for ``QIcon.Mode.Selected`` (icons on a selected row); Qt derives it when omitted.
 
     Raises:
         KeyError: If the icon or weight is not bundled.
-        ValueError: If a colour is invalid.
+        ValueError: If a colour is invalid or ``size`` is not positive.
     """
     ratio = _device_pixel_ratio()
     icon = QIcon()

@@ -5,8 +5,12 @@ Edit ``pandaplot/gui/resources/icons/icon_manifest.toml`` (add an icon name to `
 
     uv run python scripts/icons/build_icon_bundle.py            # regenerate bundle, licences and notices
     uv run python scripts/icons/build_icon_bundle.py --check    # exit 1 when the committed files are out of date
+    uv run python scripts/icons/build_icon_bundle.py --check --offline   # the same without downloads (what CI runs)
 
-Upstream packages are pinned by version and sha512 integrity in the manifest, downloaded once into
+Only MIT and ISC sources are supported; the script refuses any other licence. ``--offline`` finds files that do not match the
+manifest or each other, but only the full ``--check`` compares the SVGs and licence texts with upstream.
+
+Upstream packages are pinned by version and integrity hash in the manifest, downloaded once into
 ``.icon-cache/`` (git-ignored) and read in memory: nothing from the archive is ever extracted to disk.
 The application never downloads icons; it only reads the committed ``icon_bundle.json``.
 
