@@ -48,6 +48,7 @@ def tab(qtbot, app_context, chart) -> Iterator[ChartTab]:
 def panel(qtbot, app_context, chart) -> ChartPropertiesPanel:
     widget = ChartPropertiesPanel(app_context=app_context)
     qtbot.addWidget(widget)
+    widget.show()
     widget.set_project(app_context.app_state.current_project)
     widget.load_chart_object(chart)
     return widget
