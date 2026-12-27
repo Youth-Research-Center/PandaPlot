@@ -13,7 +13,7 @@ from pandaplot.commands.project.image.create_image_gallery_command import (
 )
 from pandaplot.commands.project.image.import_images_command import ImportImagesCommand
 from pandaplot.models.events.event_types import ProjectEvents
-from pandaplot.models.project.items import Image
+from pandaplot.models.project.items import Folder, Image
 from pandaplot.utils.errors import UserFacingError
 
 
@@ -193,6 +193,17 @@ class TestImportImagesCommandLogging:
         with caplog.at_level(logging.WARNING):
             assert command.execute() is CommandResult.FAILURE
         assert "does-not-exist" in caplog.text
+
+    def test_execute_logs_the_type_of_an_empty_folder_given_as_gallery(self, app_context_with_project, caplog):
+        folder = Folder(name="Empty")
+        app_context_with_project.get_app_state().current_project.add_item(folder)
+        command = ImportImagesCommand(
+            app_context_with_project, gallery_id=folder.id, sources=["photo.png"], copy_into_project=True,
+        )
+
+        with caplog.at_level(logging.WARNING):
+            assert command.execute() is CommandResult.FAILURE
+        assert "(got Folder)" in caplog.text
 
     def test_execute_logs_a_warning_when_no_sources_given(self, app_context_with_project, gallery_id, caplog):
         command = ImportImagesCommand(

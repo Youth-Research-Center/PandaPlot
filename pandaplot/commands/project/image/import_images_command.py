@@ -70,7 +70,7 @@ class ImportImagesCommand(Command):
             if not isinstance(gallery, ImageGallery):
                 self.logger.warning(
                     "ImportImagesCommand.execute: gallery '%s' not found or not an ImageGallery (got %s)",
-                    self.gallery_id, type(gallery).__name__ if gallery else None,
+                    self.gallery_id, type(gallery).__name__ if gallery is not None else None,
                 )
                 self.ui_controller.show_error_message(
                     "Import Images Error", f"Gallery '{self.gallery_id}' not found."

@@ -204,7 +204,6 @@ class Project:
             raise ValueError("Cannot remove the root item directly.")
         
         item = self.find_item(item_id)
-        # Not truthiness: an empty folder or gallery has len() == 0.
         if item is not None:
             self.remove_item(item)
     

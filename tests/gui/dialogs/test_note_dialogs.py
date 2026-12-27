@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QDialog, QLabel, QTextEdit, QWidget
 
 from pandaplot.commands.base_command import CommandResult
@@ -113,6 +113,24 @@ def test_note_chart_picker_dialog_folder_rows_have_the_folder_icon(qapp):
     assert _same_pixels(outer_row.icon(0), folder_icon, size_px=24)
     assert _same_pixels(inner_row.icon(0), folder_icon, size_px=24)
     assert not _same_pixels(inner_row.icon(0), inner_row.child(0).icon(0), size_px=24)
+
+
+def test_note_chart_picker_dialog_nests_a_folder_in_a_folder_holding_only_empty_folders(qapp):
+    """The outer folder has len() 0, which must not move its subfolder to the top level (#539)."""
+    project = Project(name="Test Project")
+    outer = Folder(name="Outer")
+    inner = Folder(name="Inner")
+    project.add_item(outer)
+    project.add_item(inner, parent_id=outer.id)
+    project.add_item(Chart(name="Line Plot"))
+
+    dialog = NoteChartPickerDialog(_create_mock_app_context(project), project)
+
+    every_row = Qt.MatchFlag.MatchWildcard | Qt.MatchFlag.MatchRecursive
+    rows = {row.text(0): row for row in dialog.tree.findItems("*", every_row)}
+    assert set(rows) == {"Outer", "Inner", "Line Plot"}
+    assert rows["Outer"].indexOfChild(rows["Inner"]) == 0
+    assert dialog.tree.indexOfTopLevelItem(rows["Inner"]) == -1
 
 
 def test_note_chart_picker_dialog_empty_state(qapp):

@@ -167,11 +167,19 @@ class ItemCollection(Item):
         """Get all items in this collection."""
         return list(self.items.values())
     
+    def __bool__(self) -> bool:
+        """A collection is always truthy, even when `len()` is 0.
+
+        `if collection:` therefore means "there is a collection". To test
+        whether it holds items, use `len(collection) > 0`.
+        """
+        return True
+
     def __len__(self) -> int:
         """Count the non-collection items in this subtree.
 
         Sub-collections themselves are not counted, so a folder holding only
-        empty folders has length 0 (and is falsy).
+        empty folders has length 0. It is still truthy, see `__bool__`.
         """
         num_items = 0
         for item in self.items.values():

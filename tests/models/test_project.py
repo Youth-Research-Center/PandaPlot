@@ -694,7 +694,7 @@ class TestProjectSchemaVersion:
 
 
 def test_remove_item_by_id_removes_an_empty_folder():
-    """An empty folder has len() == 0, so a truthiness check skipped it."""
+    """An empty folder has len() == 0 and was falsy before #539, so a truthiness check skipped it."""
     project = Project(name="P")
     folder = Folder(name="Empty")
     project.add_item(folder)

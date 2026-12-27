@@ -256,7 +256,7 @@ def print_project_structure(project, item_id, indent_level):
             print_project_structure(project, item.id, 1)
     else:
         item = project.find_item(item_id)
-        if not item:
+        if item is None:
             return
         
         indent = "  " * indent_level

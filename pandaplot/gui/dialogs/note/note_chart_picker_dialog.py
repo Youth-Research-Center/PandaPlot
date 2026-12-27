@@ -117,7 +117,7 @@ class NoteChartPickerDialog(PDialog):
         for folder in folders:
             tree_item = by_id[folder.id]
             parent = items_by_id.get(folder.parent_id) if folder.parent_id else None
-            if parent and parent.id in by_id:
+            if parent is not None and parent.id in by_id:
                 by_id[parent.id].addChild(tree_item)
             else:
                 self.tree.addTopLevelItem(tree_item)
@@ -132,7 +132,7 @@ class NoteChartPickerDialog(PDialog):
             by_id[chart.id] = tree_item
 
             parent = items_by_id.get(chart.parent_id) if chart.parent_id else None
-            if parent and parent.id in by_id:
+            if parent is not None and parent.id in by_id:
                 by_id[parent.id].addChild(tree_item)
             else:
                 self.tree.addTopLevelItem(tree_item)
