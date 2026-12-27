@@ -65,7 +65,6 @@ def test_render_notices_lists_copyright_and_icons_per_source(tmp_path):
 
     assert "Phosphor Icons 2.1.1" in notices
     assert "Copyright (c) 2023 Phosphor Icons" in notices
-    assert "Copyright (c) 2026 Lucide Icons and Contributors" in notices
     assert "folder" in notices and "mountains" in notices
     assert "licenses/phosphor-LICENSE.txt" in notices
 
@@ -77,3 +76,31 @@ def test_dump_bundle_is_deterministic_json(tmp_path):
 
     assert text == dump_bundle(json.loads(text))
     assert text.endswith("\n")
+
+
+def test_render_notices_lists_every_copyright_line_of_a_licence(tmp_path):
+    path = write_manifest(tmp_path, icons='["mountains"]', overrides='mountains = "lucide:mountain"')
+    bundle = build_bundle(load_manifest(path), fake_fetch)
+
+    lines = render_notices(bundle.data, bundle.licenses).splitlines()
+
+    start = lines.index("- Licence: ISC")
+    assert lines[start + 1:start + 4] == [
+        "- Copyright (c) 2026 Lucide Icons and Contributors",
+        "- Copyright (c) 2013-present Cole Bemis",
+        "- Icons used: mountains",
+    ]
+
+
+def test_render_notices_points_to_the_licence_text_when_it_has_no_copyright_line(tmp_path):
+    bundle = build_bundle(load_manifest(write_manifest(tmp_path)), fake_fetch)
+
+    assert "- see the licence text" in render_notices(bundle.data, {"phosphor": "MIT License\n"}).splitlines()
+
+
+def test_build_bundle_rejects_a_package_without_a_licence(tmp_path):
+    manifest = load_manifest(write_manifest(tmp_path))
+    tarball = make_tarball({"assets/regular/folder.svg": FOLDER_SVG})
+
+    with pytest.raises(ValueError, match="@phosphor-icons/core has no LICENSE file"):
+        build_bundle(manifest, lambda source: tarball)

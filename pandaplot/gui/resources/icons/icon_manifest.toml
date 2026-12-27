@@ -78,5 +78,7 @@ license = "MIT"
 # Declare the source under [sources.<name>] (package, title, version, integrity, license) first; the script
 # then bundles that library's licence automatically. Supported sources: phosphor, lucide.
 # A Lucide override has a single weight, so the same SVG is repeated under every bundled weight.
+# Only MIT and ISC sources are supported, and the script refuses others: Apache-2.0 (Carbon, Material Symbols), for example, also
+# requires its NOTICE file and a statement that the SVGs were modified.
 # Example: mountains = "lucide:mountain"
 [overrides]

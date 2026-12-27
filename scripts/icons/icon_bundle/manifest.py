@@ -7,6 +7,11 @@ from pathlib import Path
 
 from icon_bundle.layouts import DEFAULT_SOURCE, KNOWN_WEIGHTS, LAYOUTS
 
+# Bundling the full licence text and listing its copyright lines satisfies these two. Apache-2.0 and others also need a NOTICE
+# file and a statement that the SVGs were modified, which the script does not generate.
+SUPPORTED_LICENSES = ("MIT", "ISC")
+
+_SOURCE_FIELDS = ("package", "title", "version", "integrity", "license")
 _ICON_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
@@ -32,6 +37,32 @@ class Manifest:
     overrides: dict[str, tuple[str, str]]
 
 
+def _parse_source(name: str, config: dict[str, str]) -> Source:
+    """Validate one ``[sources.<name>]`` table.
+
+    Args:
+        name: The source's name in the manifest.
+        config: The parsed table.
+
+    Returns:
+        The pinned source.
+
+    Raises:
+        ValueError: If the library has no known file layout, a field is missing, or its licence is not supported.
+    """
+    if name not in LAYOUTS:
+        raise ValueError(f"No file layout is known for source '{name}'")
+    missing = [field for field in _SOURCE_FIELDS if field not in config]
+    if missing:
+        raise ValueError(f"Source '{name}' lacks: {', '.join(missing)}")
+    if config["license"] not in SUPPORTED_LICENSES:
+        raise ValueError(
+            f"Source '{name}' has the licence '{config['license']}', but only {' and '.join(SUPPORTED_LICENSES)} sources are supported: "
+            "other licences can require more than the bundled licence text (Apache-2.0 needs its NOTICE file and a statement of changes)"
+        )
+    return Source(name=name, **{field: config[field] for field in _SOURCE_FIELDS})
+
+
 def load_manifest(path: Path) -> Manifest:
     """Parse and validate the icon manifest.
 
@@ -42,7 +73,7 @@ def load_manifest(path: Path) -> Manifest:
         The validated manifest.
 
     Raises:
-        ValueError: If a weight, source, icon name or override is invalid.
+        ValueError: If a weight, source, source licence, icon name or override is invalid.
     """
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     weights = tuple(data.get("weights", ["regular"]))
@@ -50,14 +81,7 @@ def load_manifest(path: Path) -> Manifest:
     if unknown:
         raise ValueError(f"Unknown weight(s) {unknown}; expected a subset of {list(KNOWN_WEIGHTS)}")
 
-    sources: dict[str, Source] = {}
-    for name, config in data.get("sources", {}).items():
-        if name not in LAYOUTS:
-            raise ValueError(f"No file layout is known for source '{name}'")
-        sources[name] = Source(
-            name=name, package=config["package"], title=config["title"], version=config["version"],
-            integrity=config["integrity"], license=config["license"],
-        )
+    sources = {name: _parse_source(name, config) for name, config in data.get("sources", {}).items()}
     if DEFAULT_SOURCE not in sources:
         raise ValueError(f"The default source '{DEFAULT_SOURCE}' must be declared under [sources]")
 

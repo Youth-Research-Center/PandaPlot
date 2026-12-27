@@ -6,10 +6,22 @@ import io
 import sys
 import tarfile
 import urllib.request
-from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import IO, Protocol
 
 from icon_bundle.manifest import Source
+
+# Strongest first. The sha1 hashes of old npm packages are not accepted.
+_INTEGRITY_ALGORITHMS = ("sha512", "sha384", "sha256")
+
+
+class Opener(Protocol):
+    """The part of ``urllib.request.urlopen`` the download uses."""
+
+    def __call__(self, url: str, /, *, timeout: float) -> AbstractContextManager[IO[bytes]]:
+        """Open ``url`` for reading."""
+        ...
 
 
 def tarball_url(source: Source) -> str:
@@ -19,16 +31,33 @@ def tarball_url(source: Source) -> str:
 
 
 def verify_integrity(data: bytes, integrity: str, *, label: str) -> None:
-    """Raise ``ValueError`` unless ``data`` matches an npm ``sha512-<base64>`` integrity string."""
-    algorithm, _, expected = integrity.partition("-")
-    if algorithm != "sha512":
-        raise ValueError(f"Unsupported integrity algorithm for {label}: '{algorithm}'")
-    actual = base64.b64encode(hashlib.sha512(data).digest()).decode("ascii")
-    if actual != expected:
-        raise ValueError(f"Integrity mismatch for {label}: expected {expected}, got {actual}")
+    """Check ``data`` against an npm integrity string.
+
+    The string holds one or more ``<algorithm>-<base64>`` hashes separated by spaces. As in Subresource Integrity, only the
+    hashes of the strongest supported algorithm count, and one of them has to match: a weaker hash never replaces a stronger one.
+
+    Args:
+        data: The downloaded bytes.
+        integrity: The pinned integrity string.
+        label: Names the package in error messages.
+
+    Raises:
+        ValueError: If no hash uses a supported algorithm or ``data`` does not match.
+    """
+    hashes: dict[str, list[str]] = {}
+    for token in integrity.split():
+        algorithm, separator, digest = token.partition("?")[0].partition("-")
+        if separator:
+            hashes.setdefault(algorithm, []).append(digest)
+    strongest = next((algorithm for algorithm in _INTEGRITY_ALGORITHMS if algorithm in hashes), None)
+    if strongest is None:
+        raise ValueError(f"No supported integrity hash for {label} in '{integrity}': expected {', '.join(_INTEGRITY_ALGORITHMS)}")
+    actual = base64.b64encode(hashlib.new(strongest, data).digest()).decode("ascii")
+    if actual not in hashes[strongest]:
+        raise ValueError(f"Integrity mismatch for {label}: expected {strongest} {' or '.join(hashes[strongest])}, got {actual}")
 
 
-def fetch_tarball(source: Source, cache_dir: Path, *, opener: Callable = urllib.request.urlopen) -> bytes:
+def fetch_tarball(source: Source, cache_dir: Path, *, opener: Opener = urllib.request.urlopen) -> bytes:
     """Return the source's tarball bytes, from the verified local cache or the npm registry.
 
     Args:
@@ -36,7 +65,11 @@ def fetch_tarball(source: Source, cache_dir: Path, *, opener: Callable = urllib.
         cache_dir: Directory that caches verified tarballs.
         opener: Callable with the ``urllib.request.urlopen(url, timeout=...)`` shape (injectable for tests).
 
+    Returns:
+        The verified tarball bytes.
+
     Raises:
+        OSError: If the download fails.
         ValueError: If the downloaded bytes do not match the pinned integrity. Nothing is cached in that case.
     """
     label = f"{source.package}@{source.version}"
@@ -58,7 +91,15 @@ def fetch_tarball(source: Source, cache_dir: Path, *, opener: Callable = urllib.
 
 
 def read_package_files(tarball: bytes, wanted: set[str]) -> dict[str, bytes]:
-    """Read the wanted ``package/<path>`` files from an npm tarball in memory (nothing is extracted to disk)."""
+    """Read the wanted ``package/<path>`` files from an npm tarball in memory (nothing is extracted to disk).
+
+    Args:
+        tarball: The gzipped tarball.
+        wanted: Paths relative to the package root.
+
+    Returns:
+        The content of every wanted file the tarball has; the others are left out.
+    """
     found: dict[str, bytes] = {}
     with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
         for member in archive:

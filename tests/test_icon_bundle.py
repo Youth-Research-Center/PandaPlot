@@ -3,9 +3,12 @@
 import json
 
 import pytest
-from icon_bundle.cli import BUNDLE_NAME, ICONS_DIR, MANIFEST_PATH, NOTICES_PATH
+from icon_bundle.bundle import SCHEMA_VERSION
+from icon_bundle.cli import BUNDLE_NAME, ICONS_DIR, MANIFEST_PATH, NOTICES_PATH, offline_problems
 from icon_bundle.manifest import load_manifest
 from icon_bundle.notices import render_notices
+
+from pandaplot.gui.resources import icon_library
 
 
 @pytest.fixture(scope="module")
@@ -57,3 +60,11 @@ def test_committed_notices_match_the_generated_notices_exactly(bundle):
 def test_icon_sources_reference_declared_sources(bundle):
     for name, entry in bundle["icons"].items():
         assert entry["source"] in bundle["sources"], name
+
+
+def test_the_offline_check_that_ci_runs_accepts_the_committed_files():
+    assert offline_problems(MANIFEST_PATH, icons_dir=ICONS_DIR, notices_path=NOTICES_PATH) == []
+
+
+def test_the_script_and_the_application_agree_on_the_bundle_schema():
+    assert icon_library.SCHEMA_VERSION == SCHEMA_VERSION

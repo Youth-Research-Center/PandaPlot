@@ -2,24 +2,32 @@
 
 import argparse
 import sys
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from icon_bundle.bundle import build_bundle, dump_bundle
-from icon_bundle.fetch import fetch_tarball
+from icon_bundle.bundle import BUNDLE_NAME, build_bundle, dump_bundle
+from icon_bundle.fetch import Opener, fetch_tarball
 from icon_bundle.manifest import Source, load_manifest
 from icon_bundle.notices import render_notices
+from icon_bundle.offline import offline_problems
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 ICONS_DIR = REPO_ROOT / "pandaplot" / "gui" / "resources" / "icons"
 MANIFEST_PATH = ICONS_DIR / "icon_manifest.toml"
 NOTICES_PATH = REPO_ROOT / "THIRD_PARTY_NOTICES.md"
 DEFAULT_CACHE_DIR = REPO_ROOT / ".icon-cache"
-BUNDLE_NAME = "icon_bundle.json"
 
 
 def run(manifest_path: Path, *, icons_dir: Path, notices_path: Path, fetch: Callable[[Source], bytes], check: bool) -> int:
-    """Generate (or verify) the bundle, licence files and notices.
+    """Generate (or verify) the bundle, licence files and notices from the upstream packages.
+
+    Args:
+        manifest_path: Path to ``icon_manifest.toml``.
+        icons_dir: Directory of the bundle and the ``licenses`` directory.
+        notices_path: Path to ``THIRD_PARTY_NOTICES.md``.
+        fetch: Returns the tarball bytes for a source.
+        check: Compare the files with the generated content instead of writing them.
 
     Returns:
         Process exit code: 0 on success, 1 when ``check`` finds out-of-date files.
@@ -50,14 +58,37 @@ def run(manifest_path: Path, *, icons_dir: Path, notices_path: Path, fetch: Call
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point."""
+def main(argv: list[str] | None = None, *, opener: Opener = urllib.request.urlopen) -> int:
+    """CLI entry point.
+
+    Args:
+        argv: Command-line arguments; ``sys.argv[1:]`` when omitted.
+        opener: Opens the download URLs (injectable for tests).
+
+    Returns:
+        Process exit code: 0 on success, 1 when a check finds a problem, 2 when the manifest, a package or a download is unusable.
+    """
     parser = argparse.ArgumentParser(description="Build the checked-in icon bundle from upstream npm icon packages.")
     parser.add_argument("--check", action="store_true", help="exit 1 if the committed files are out of date instead of writing")
+    parser.add_argument(
+        "--offline", action="store_true",
+        help="with --check: only compare the committed files with the manifest and each other, without the upstream packages",
+    )
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR, help="where downloaded tarballs are cached")
     args = parser.parse_args(argv)
+    if args.offline and not args.check:
+        parser.error("--offline needs --check")
 
     def fetch(source: Source) -> bytes:
-        return fetch_tarball(source, args.cache_dir)
+        return fetch_tarball(source, args.cache_dir, opener=opener)
 
-    return run(MANIFEST_PATH, icons_dir=ICONS_DIR, notices_path=NOTICES_PATH, fetch=fetch, check=args.check)
+    try:
+        if args.offline:
+            problems = offline_problems(MANIFEST_PATH, icons_dir=ICONS_DIR, notices_path=NOTICES_PATH)
+            for problem in problems:
+                print(problem, file=sys.stderr)
+            return 1 if problems else 0
+        return run(MANIFEST_PATH, icons_dir=ICONS_DIR, notices_path=NOTICES_PATH, fetch=fetch, check=args.check)
+    except (ValueError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2

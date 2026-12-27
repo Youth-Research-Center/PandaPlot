@@ -11,7 +11,14 @@ def sanitize_svg(raw: bytes, *, label: str) -> str:
     """Normalise an upstream SVG so it can be tinted and embedded.
 
     Strips comments and the root ``width``/``height``, and adds ``fill="currentColor"`` when the root
-    sets neither ``fill`` nor ``stroke``.
+    sets neither ``fill`` nor ``stroke``. Normalising a normalised document changes nothing.
+
+    Args:
+        raw: The UTF-8 encoded upstream document.
+        label: Names the document in error messages.
+
+    Returns:
+        The normalised markup.
 
     Raises:
         ValueError: If the document is not an SVG or contains no ``currentColor`` (it could not be tinted).

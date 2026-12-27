@@ -38,3 +38,39 @@ def test_load_manifest_rejects_override_from_undeclared_source(tmp_path):
 
     with pytest.raises(ValueError, match="feather"):
         load_manifest(path)
+
+
+@pytest.mark.parametrize("licence", ["Apache-2.0", "mit", ""])
+def test_load_manifest_refuses_a_source_whose_licence_is_not_supported(tmp_path, licence):
+    with pytest.raises(ValueError, match="lucide.*only MIT and ISC sources are supported"):
+        load_manifest(write_manifest(tmp_path, lucide_license=licence))
+
+
+def test_load_manifest_names_the_missing_fields_of_a_source(tmp_path):
+    path = write_manifest(tmp_path)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join(line for line in lines if not line.startswith(("integrity", "title"))), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="phosphor.*title, integrity"):
+        load_manifest(path)
+
+
+def test_load_manifest_rejects_a_source_without_a_layout(tmp_path):
+    path = write_manifest(tmp_path)
+    path.write_text(path.read_text(encoding="utf-8").replace("[sources.lucide]", "[sources.carbon]"), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="No file layout.*carbon"):
+        load_manifest(path)
+
+
+def test_load_manifest_requires_the_default_source(tmp_path):
+    path = tmp_path / "icon_manifest.toml"
+    path.write_text("icons = []\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="phosphor.*must be declared"):
+        load_manifest(path)
+
+
+def test_load_manifest_rejects_an_invalid_icon_name(tmp_path):
+    with pytest.raises(ValueError, match="Invalid icon name '../evil'"):
+        load_manifest(write_manifest(tmp_path, icons='["../evil"]'))
