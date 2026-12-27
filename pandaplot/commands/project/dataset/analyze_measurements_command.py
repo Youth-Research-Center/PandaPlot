@@ -5,7 +5,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from typing import override
 
-from pandaplot.commands.base_command import Command, CommandResult
+from pandaplot.commands.base_command import Command, CommandResult, CommandStateCorruptedError
 from pandaplot.commands.project.chart.series_xy import unique_sibling_name
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
@@ -93,6 +93,8 @@ class AnalyzeMeasurementsCommand(Command):
             self._original_roles = old_roles
             self._original_measurement_groups = old_groups
             return CommandResult.SUCCESS
+        except CommandStateCorruptedError:
+            raise
         except Exception as error:
             self.logger.exception("Failed to analyze measurements")
             self.ui_controller.show_error_message("Measurement Analysis Error", "Couldn't analyze the measurements.", error=error)
@@ -118,6 +120,7 @@ class AnalyzeMeasurementsCommand(Command):
         index = list(parent.items).index(dataset.id)
         current_roles = OrderedDict(source.column_roles)
         current_groups = OrderedDict(source.column_measurement_groups)
+        source_modified_at, parent_modified_at = source.modified_at, parent.modified_at
         try:
             source.set_column_roles(self._original_roles)
             source.set_column_measurement_groups(self._original_measurement_groups)
@@ -130,13 +133,18 @@ class AnalyzeMeasurementsCommand(Command):
             })
             self._result_index = index
             return CommandResult.SUCCESS
-        except Exception:
+        except Exception as error:
             self.logger.exception("Failed to undo measurement analysis")
-            if project.find_item(dataset.id) is None:
-                project.add_item(dataset, parent_id=self._parent_id, index=index)
-            source.set_column_roles(current_roles)
-            source.set_column_measurement_groups(current_groups)
-            return CommandResult.FAILURE
+            try:
+                if project.find_item(dataset.id) is None:
+                    project.add_item(dataset, parent_id=parent.id, index=index)
+                source.set_column_roles(current_roles)
+                source.set_column_measurement_groups(current_groups)
+                source.modified_at, parent.modified_at = source_modified_at, parent_modified_at
+            except Exception as rollback_error:
+                raise CommandStateCorruptedError("A failed undo of the measurement analysis could not be reversed") from rollback_error
+            self.ui_controller.show_error_message("Measurement Analysis Error", "Couldn't undo the measurement analysis.", error=error)
+            return CommandResult.ABORTED
 
     @override
     def redo(self) -> CommandResult:
@@ -162,10 +170,12 @@ class AnalyzeMeasurementsCommand(Command):
                 index=self._result_index,
             )
             return CommandResult.SUCCESS
+        except CommandStateCorruptedError:
+            raise
         except Exception as error:
             self.logger.exception("Failed to redo measurement analysis")
             self.ui_controller.show_error_message("Measurement Analysis Error", "Couldn't redo the measurement analysis.", error=error)
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
 
     def _add_result(
         self,
@@ -178,7 +188,15 @@ class AnalyzeMeasurementsCommand(Command):
         *,
         index: int | None,
     ) -> None:
-        """Apply role metadata and add the result as one compensating operation."""
+        """Apply role metadata and add the result as one compensating operation.
+
+        Raises:
+            CommandStateCorruptedError: If a step failed and the earlier ones could not be reversed.
+        """
+        parent = project.find_item(self._parent_id) if self._parent_id is not None else None
+        if parent is None:
+            parent = project.root
+        source_modified_at, parent_modified_at = source.modified_at, parent.modified_at
         try:
             source.set_column_roles(self.roles)
             source.set_column_measurement_groups(measurement_groups)
@@ -201,10 +219,14 @@ class AnalyzeMeasurementsCommand(Command):
                 "folder_id": reported_folder_id,
             })
         except Exception:
-            if project.find_item(dataset.id) is dataset:
-                project.remove_item(dataset)
-            source.set_column_roles(old_roles)
-            source.set_column_measurement_groups(old_groups)
+            try:
+                if project.find_item(dataset.id) is dataset:
+                    project.remove_item(dataset)
+                source.set_column_roles(old_roles)
+                source.set_column_measurement_groups(old_groups)
+                source.modified_at, parent.modified_at = source_modified_at, parent_modified_at
+            except Exception as rollback_error:
+                raise CommandStateCorruptedError("A failed measurement analysis could not be reversed") from rollback_error
             raise
 
     def _effective_measurement_groups(self, source: Dataset) -> OrderedDict[str, str]:
