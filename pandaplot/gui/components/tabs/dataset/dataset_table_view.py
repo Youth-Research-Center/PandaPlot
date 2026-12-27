@@ -67,6 +67,9 @@ class DatasetTableView(QTableView):
         # Configure horizontal header for two-line display
         self.horizontalHeader().setMinimumHeight(50)  # Ensure enough height for two lines
         self.horizontalHeader().setDefaultSectionSize(120)  # Make columns wider to accommodate text
+        # Fitting a column reads this many rows from the top visible one: more than a tall window shows, but
+        # far fewer than Qt's 1000 (#836). Not 0 ("visible rows only"), which reads every row of a hidden table.
+        self.horizontalHeader().setResizeContentsPrecision(100)
 
     def get_selected_column_ids(self) -> list[str]:
         """Stable column ids for the fully selected columns, in column order.
