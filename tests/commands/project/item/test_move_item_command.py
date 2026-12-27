@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from pandaplot.commands.base_command import CommandResult
+from pandaplot.commands.base_command import CommandResult, CommandStateCorruptedError
 from pandaplot.commands.project.item.move_item_command import MoveItemCommand
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.project import Project
@@ -222,6 +222,23 @@ class TestMoveItemCommandLogging:
         # membership restore (see #374 review comment).
         assert source_folder.modified_at == "source-modified-at-before"
 
+    def test_execute_raises_corrupted_when_rollback_itself_also_fails(self, mock_app_context, sample_project):
+        """#376: the item is in neither folder, which callers must be able to
+        tell apart from an ordinary, rolled-back failure."""
+        app_context, app_state, _ui_controller = mock_app_context
+        app_state.has_project = True
+        app_state.current_project = sample_project
+        sample_project.add_item.side_effect = [RuntimeError("boom"), RuntimeError("put back failed")]
+
+        command = MoveItemCommand(
+            app_context, item_id="item-123", source_folder_id="source-folder", target_folder_id="root"
+        )
+
+        with pytest.raises(CommandStateCorruptedError) as raised:
+            command.execute()
+        assert str(raised.value.__cause__) == "put back failed"
+        assert command.move_performed is False
+
     def test_undo_returns_noop_when_move_was_never_performed(self, mock_app_context):
         app_context, app_state, _ui_controller = mock_app_context
         app_state.has_project = True
@@ -306,10 +323,14 @@ class TestMoveItemCommandLogging:
         assert command.execute() is CommandResult.SUCCESS
 
         sample_project.add_item.reset_mock()
-        sample_project.add_item.side_effect = RuntimeError("boom")
+        sample_project.add_item.side_effect = [RuntimeError("boom"), RuntimeError("put back failed")]
 
-        with pytest.raises(RuntimeError):
+        with pytest.raises(CommandStateCorruptedError) as raised:
             command.undo()
+        put_back_error = raised.value.__cause__
+        assert put_back_error is not None
+        assert str(put_back_error) == "put back failed"
+        assert str(put_back_error.__context__) == "boom"
 
     def test_redo_returns_aborted_when_add_to_target_fails_but_rollback_succeeds(self, mock_app_context, sample_project):
         """redo() delegates to execute(); when execute()'s own rollback
@@ -346,14 +367,18 @@ class TestMoveItemCommandLogging:
         item = Mock()
         item.name = "Some Item"
         sample_project.find_item.return_value = item
-        sample_project.add_item.side_effect = RuntimeError("boom")
+        sample_project.add_item.side_effect = [RuntimeError("boom"), RuntimeError("put back failed")]
 
         command = MoveItemCommand(
             app_context, item_id="item-123", source_folder_id="source-folder", target_folder_id="root"
         )
 
-        with pytest.raises(RuntimeError):
+        with pytest.raises(CommandStateCorruptedError) as raised:
             command.redo()
+        put_back_error = raised.value.__cause__
+        assert put_back_error is not None
+        assert str(put_back_error) == "put back failed"
+        assert str(put_back_error.__context__) == "boom"
 
     def test_redo_returns_aborted_when_execute_fails_validation_without_mutating(self, mock_app_context):
         """redo() delegates to execute(); a FAILURE returned (not raised) by

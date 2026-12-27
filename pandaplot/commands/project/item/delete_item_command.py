@@ -1,7 +1,7 @@
 from copy import deepcopy
 from typing import Any, override
 
-from pandaplot.commands.base_command import Command, CommandResult
+from pandaplot.commands.base_command import Command, CommandResult, CommandStateCorruptedError
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_types import ProjectEvents
@@ -53,36 +53,48 @@ class DeleteItemCommand(Command):
                 ids |= self._collect_ids_under(child)
         return ids
 
-    def _apply_dependency_cleanup(self, project, removed_ids: set) -> None:
-        """Call on_items_removed() on every item whose class has ever
-        overridden referenced_item_ids(), snapshotting each one that was
-        actually affected so undo() can restore it exactly. Recomputes
-        from scratch every call, so it's safe to call again from redo()
-        after undo() has put those references back."""
+    def _apply_dependency_cleanup(self, project, removed_ids: set, before: list[tuple[Item, dict[str, Any]]]) -> None:
+        """Call on_items_removed() on every item that references something in
+        `removed_ids`, snapshotting each one that was actually affected so
+        undo() can restore it exactly. Recomputes from scratch every call, so
+        it's safe to call again from redo() after undo() has put those
+        references back.
+
+        Each item's state is appended to `before` ahead of its hook, so the
+        caller can reverse the cascade if a hook raises partway through."""
         self._snapshots = {}
         dependency_classes = tuple(Item._dependency_aware_classes)
-        if not dependency_classes:
-            return
-        # Not atomic: if on_items_removed() raises partway through, items
-        # already stripped before the exception are not rolled back. Accepted
-        # since execute() returning FAILURE means this command never reaches
-        # the undo stack anyway.
-        for other in project.get_all_items():
+        for other in project.get_all_items() if dependency_classes else ():
             if other.id in removed_ids or not isinstance(other, dependency_classes):
                 continue
+            if not removed_ids & (other.referenced_item_ids() or set()):
+                continue
+            before.append((other, deepcopy(vars(other))))
             snapshot = other.on_items_removed(removed_ids)
             if snapshot is not None:
                 self._snapshots[other.id] = snapshot
                 self._emit_dependency_update_event(other)
 
-    def _restore_dependency_cleanup(self, project) -> None:
+    def _restore_dependency_cleanup(self, project, before: list[tuple[Item, dict[str, Any]]]) -> None:
         """Undo _apply_dependency_cleanup: restore every affected item to
-        what it was right before this command's execute()/redo() ran."""
+        what it was right before this command's execute()/redo() ran.
+        `before` is filled as in _apply_dependency_cleanup()."""
         for item_id, snapshot in self._snapshots.items():
             item = project.find_item(item_id)
             if item is not None:
+                before.append((item, deepcopy(vars(item))))
                 item.restore_removed_items_snapshot(snapshot)
                 self._emit_dependency_update_event(item)
+
+    def _put_dependents_back(self, before: list[tuple[Item, dict[str, Any]]]) -> None:
+        """Reset each dependent to its state in `before`. This doesn't use the
+        items' own hooks because a hook that raised may have left its item half
+        changed, without a snapshot to restore."""
+        for item, state in before:
+            vars(item).clear()
+            vars(item).update(state)
+        for item, _ in before:
+            self._emit_dependency_update_event(item)
 
     def _parent_collection(self, project, item: Item) -> Item:
         """The collection that holds `item`; the project root for a top-level item."""
@@ -103,13 +115,55 @@ class DeleteItemCommand(Command):
         return project.find_item(item.id) is item and all(project.find_item(i) is not None for i in subtree_ids)
 
     def _remove_with_rollback(self, project, item: Item) -> None:
-        """Remove `item`; if that raises, undo the dependency cascade already
-        applied so no dependent is left stripped, then re-raise."""
+        """Strip the references to `item` and its subtree from their
+        dependents, then remove `item`. If either step raises, put the
+        dependents back and re-raise.
+
+        Raises:
+            CommandStateCorruptedError: If the dependents could not be put
+                back, or only part of the subtree was removed.
+        """
+        subtree_ids = self._collect_ids_under(item)
+        before: list[tuple[Item, dict[str, Any]]] = []
         try:
+            self._apply_dependency_cleanup(project, subtree_ids, before)
             project.remove_item(item)
-        except Exception:
-            self._restore_dependency_cleanup(project)
+        except Exception as remove_error:
             self._snapshots = {}
+            try:
+                self._put_dependents_back(before)
+            except Exception as restore_error:
+                raise CommandStateCorruptedError(f"Items referencing '{item.id}' could not be restored") from restore_error
+            if not self._subtree_intact(project, item, subtree_ids):
+                raise CommandStateCorruptedError(f"Item '{item.id}' was only partly removed") from remove_error
+            raise
+
+    def _restore_with_rollback(self, project, item: Item) -> None:
+        """Add the deleted `item` back and relink its dependents. If either
+        step raises, take `item` out again and unlink them, then re-raise.
+
+        Raises:
+            CommandStateCorruptedError: If that could not be reversed.
+        """
+        parent_id = self.parent_item.id if self.parent_item is not None else None
+        parent = project.find_item(parent_id) if parent_id is not None else None
+        if parent is None:
+            parent = project.root
+        parent_modified_at = parent.modified_at
+        before: list[tuple[Item, dict[str, Any]]] = []
+        try:
+            project.add_item(item, parent_id=parent_id, index=self._deleted_index)
+            if self._parent_modified_at is not None:
+                self._parent_collection(project, item).modified_at = self._parent_modified_at
+            self._restore_dependency_cleanup(project, before)
+        except Exception:
+            try:
+                if project.find_item(item.id) is item:
+                    project.take_out_item(item)
+                parent.modified_at = parent_modified_at
+                self._put_dependents_back(before)
+            except Exception as reverse_error:
+                raise CommandStateCorruptedError(f"Restoring item '{item.id}' failed halfway and could not be reversed") from reverse_error
             raise
 
     def _descendant_removal_payloads(self, item: Item) -> list[dict[str, Any]]:
@@ -200,9 +254,6 @@ class DeleteItemCommand(Command):
             sibling_index = self._sibling_index(project, item)
             parent_modified_at = self._parent_collection(project, item).modified_at
             descendants = self._descendant_removal_payloads(item)
-            self._apply_dependency_cleanup(project, self._collect_ids_under(item))
-
-            # Remove the item from the project
             self._remove_with_rollback(project, item)
 
             self._deleted_index = sibling_index
@@ -232,6 +283,8 @@ class DeleteItemCommand(Command):
             self.logger.exception("DeleteItemCommand Error: %s", error_msg)
             self.ui_controller.show_error_message(
                 "Delete Item Error", error_msg, error=e)
+            if isinstance(e, CommandStateCorruptedError):
+                raise
             return CommandResult.FAILURE
 
     def undo(self) -> CommandResult:
@@ -260,18 +313,16 @@ class DeleteItemCommand(Command):
                 else self.deleted_item_class.from_dict(self.deleted_item_data)
             )
 
-            # Determine the parent for restoration
-            parent_id = None
-            if self.parent_item is not None:
-                parent_id = self.parent_item.id
-
-            # Add the item back to the project
-            project.add_item(restored_item, parent_id=parent_id, index=self._deleted_index)
-            if self._parent_modified_at is not None:
-                self._parent_collection(project, restored_item).modified_at = self._parent_modified_at
-
-            # Restore any items this delete had cascaded into.
-            self._restore_dependency_cleanup(project)
+            try:
+                self._restore_with_rollback(project, restored_item)
+            except CommandStateCorruptedError:
+                raise
+            except Exception as restore_error:
+                # The item is out again and dependents are unlinked, so report
+                # ABORTED: the command stays on the undo stack for a retry.
+                self.logger.exception("DeleteItemCommand: undo aborted, restore failed (id=%s)", self.item_id)
+                self.ui_controller.show_error_message("Undo Error", "Couldn't undo delete item.", error=restore_error)
+                return CommandResult.ABORTED
 
             # Get item info for logging
             item_name = getattr(restored_item, "name", self.item_id)
@@ -297,6 +348,8 @@ class DeleteItemCommand(Command):
             error_msg = "Couldn't undo delete item."
             self.logger.exception("DeleteItemCommand Undo Error: %s", error_msg)
             self.ui_controller.show_error_message("Undo Error", error_msg, error=e)
+            if isinstance(e, CommandStateCorruptedError):
+                raise
             return CommandResult.FAILURE
 
     def redo(self) -> CommandResult:
@@ -330,18 +383,11 @@ class DeleteItemCommand(Command):
             parent_modified_at = self._parent_collection(project, item).modified_at
             descendants = self._descendant_removal_payloads(item)
 
-            # Re-run the dependency cascade -- undo() put those references
-            # back, so this recomputes fresh rather than assuming last
-            # time's result still applies.
-            self._apply_dependency_cleanup(project, self._collect_ids_under(item))
-
-            # Remove the item from the project
-            subtree_ids = self._collect_ids_under(item)
             try:
                 self._remove_with_rollback(project, item)
+            except CommandStateCorruptedError:
+                raise
             except Exception as remove_error:
-                if not self._subtree_intact(project, item, subtree_ids):
-                    raise
                 # Nothing was removed and dependents are restored, so report
                 # ABORTED: the command stays on the redo stack instead of
                 # moving to the undo stack and replaying over a live item.
@@ -376,6 +422,8 @@ class DeleteItemCommand(Command):
             error_msg = "Couldn't redo delete item."
             self.logger.exception("DeleteItemCommand Redo Error: %s", error_msg)
             self.ui_controller.show_error_message("Redo Error", error_msg, error=e)
+            if isinstance(e, CommandStateCorruptedError):
+                raise
             return CommandResult.FAILURE
 
     @override

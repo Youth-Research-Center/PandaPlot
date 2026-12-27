@@ -198,6 +198,19 @@ class Project:
             return None
         return parent.remove_item(item)
     
+    def take_out_item(self, item: Item) -> None:
+        """Remove `item` and its subtree from the project like remove_item(),
+        but leave the subtree itself assembled, so that the same object can be
+        passed to add_item() again."""
+        self.detach_item(item)
+        stack: list[Item] = [item]
+        while stack:
+            current = stack.pop()
+            if self.items_index.get(current.id) is current:
+                del self.items_index[current.id]
+            if isinstance(current, ItemCollection):
+                stack.extend(current.get_items())
+
     def remove_item_by_id(self, item_id: str):
         """Remove an item by ID from the project."""
         if item_id == self.root.id:

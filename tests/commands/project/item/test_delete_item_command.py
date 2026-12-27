@@ -374,7 +374,8 @@ class TestDeleteItemCommand:
         
         result = command.undo()
 
-        assert result is CommandResult.FAILURE
+        # Nothing was added, so the command stays on the undo stack.
+        assert result is CommandResult.ABORTED
         ui_controller.show_error_message.assert_called_once()
         assert ui_controller.show_error_message.call_args[0][1] == "Couldn't undo delete item."
         assert str(ui_controller.show_error_message.call_args.kwargs["error"]) == "Test error"

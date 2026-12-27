@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 
-from pandaplot.commands.base_command import Command, CommandResult
+from pandaplot.commands.base_command import Command, CommandResult, CommandStateCorruptedError
 
 
 class CompositeCommand(Command):
@@ -52,20 +52,16 @@ class CompositeCommand(Command):
 
     `cleanup()` invokes `cleanup()` on every configured sub-command.
 
-    Caveat: the "FAILURE always means nothing net changed" guarantee above
-    is only as strong as its sub-commands. It assumes each sub-command's
-    own execute()/undo()/redo() never leaves a partial mutation before
-    returning FAILURE or raising -- the same assumption every other Command
-    in this codebase already relies on for itself (see CommandResult) --
-    and that the compensating undo()/redo() call used to roll one back
-    always succeeds. A sub-command that breaks either assumption (e.g. one
-    that mutates two things in sequence with no rollback of its own if the
-    second one fails) can still leave an untracked, unmarked-dirty mutation
-    behind; that is a bug in the sub-command, not something a generic
-    composite can detect or repair. `_rollback()`/`_rollback_undo()` do log
-    an error (not just on an exception, also on a FAILURE return) when a
-    compensating call itself doesn't fully succeed, so such cases are at
-    least loud rather than silent.
+    FAILURE and ABORTED both promise that nothing net changed, so when a
+    rollback doesn't fully succeed `execute()`/`undo()`/`redo()` raise
+    `CommandStateCorruptedError` instead. When a sub-command raises that
+    error itself, even during a rollback, it is passed on at once without
+    rolling back the rest: the project is already in an unknown state, and
+    undoing the siblings could lose more.
+
+    Caveat: a sub-command that leaves a partial mutation behind and still
+    reports FAILURE (or raises an ordinary exception) is a bug in that
+    sub-command, which a generic composite can't detect or repair.
     """
 
     def __init__(self, commands: Iterable[Command] | None = None, *, display_name: str | None = None):
@@ -106,20 +102,23 @@ class CompositeCommand(Command):
         for cmd in self.commands:
             try:
                 res = cmd.execute()
-                if res is CommandResult.FAILURE:
-                    self.logger.warning(
-                        "Sub-command %s failed during execute(); rolling back %d completed sub-commands",
-                        cmd.__class__.__name__, len(executed),
-                    )
-                    self._rollback(executed)
-                    return CommandResult.FAILURE
-
-                if res is not CommandResult.NOOP:
-                    executed.append(cmd)
+            except CommandStateCorruptedError:
+                raise
             except Exception:
                 self.logger.exception("Sub-command %s raised exception during execute(); rolling back %d completed sub-commands", cmd.__class__.__name__, len(executed))
-                self._rollback(executed)
+                self._require_rolled_back(cmd, "executed", rolled_back=self._rollback(executed))
                 return CommandResult.FAILURE
+
+            if res is CommandResult.FAILURE:
+                self.logger.warning(
+                    "Sub-command %s failed during execute(); rolling back %d completed sub-commands",
+                    cmd.__class__.__name__, len(executed),
+                )
+                self._require_rolled_back(cmd, "executed", rolled_back=self._rollback(executed))
+                return CommandResult.FAILURE
+
+            if res is not CommandResult.NOOP:
+                executed.append(cmd)
 
         self._executed = executed
         if not self.commands or not executed:
@@ -132,9 +131,11 @@ class CompositeCommand(Command):
         for cmd in reversed(self._executed):
             try:
                 res = cmd.undo()
+            except CommandStateCorruptedError:
+                raise
             except Exception:
                 self.logger.exception("Sub-command %s raised exception during undo(); rolling back %d undone sub-commands", cmd.__class__.__name__, len(undone))
-                self._rollback_undo(undone)
+                self._require_rolled_back(cmd, "undone", rolled_back=self._rollback_undo(undone))
                 self._executed = []
                 return CommandResult.FAILURE
 
@@ -143,7 +144,7 @@ class CompositeCommand(Command):
                     "Sub-command %s failed during undo(); rolling back %d undone sub-commands",
                     cmd.__class__.__name__, len(undone),
                 )
-                self._rollback_undo(undone)
+                self._require_rolled_back(cmd, "undone", rolled_back=self._rollback_undo(undone))
                 # Nothing net changed (still fully applied), but
                 # CommandExecutor moves this composite to the redo stack
                 # regardless of this FAILURE. Go inert rather than risk a
@@ -167,21 +168,7 @@ class CompositeCommand(Command):
                     "%d undone sub-commands",
                     cmd.__class__.__name__, len(undone),
                 )
-                if not self._rollback_undo(undone):
-                    # The compensating re-apply of an earlier sibling failed
-                    # too, so the composite may now be partially undone -- a
-                    # genuinely uncertain state, not the "nothing net
-                    # changed" ABORTED promises. Escalate like every other
-                    # unrecoverable failure in this class: raise (deliberately
-                    # not caught by this loop's own except above, so it
-                    # propagates out of undo() itself) so CommandExecutor
-                    # invalidates history instead of trusting a partial
-                    # rollback.
-                    raise RuntimeError(
-                        f"CompositeCommand.undo(): failed to fully roll back after "
-                        f"{cmd.__class__.__name__} aborted -- composite may be left in a "
-                        "partially-undone state"
-                    )
+                self._require_rolled_back(cmd, "undone", rolled_back=self._rollback_undo(undone))
                 return CommandResult.ABORTED
 
             if res is not CommandResult.NOOP:
@@ -198,9 +185,11 @@ class CompositeCommand(Command):
         for cmd in self._executed:
             try:
                 res = cmd.redo()
+            except CommandStateCorruptedError:
+                raise
             except Exception:
                 self.logger.exception("Sub-command %s raised exception during redo(); rolling back %d redone sub-commands", cmd.__class__.__name__, len(redone))
-                self._rollback(redone)
+                self._require_rolled_back(cmd, "redone", rolled_back=self._rollback(redone))
                 self._executed = []
                 return CommandResult.FAILURE
 
@@ -209,7 +198,7 @@ class CompositeCommand(Command):
                     "Sub-command %s failed during redo(); rolling back %d redone sub-commands",
                     cmd.__class__.__name__, len(redone),
                 )
-                self._rollback(redone)
+                self._require_rolled_back(cmd, "redone", rolled_back=self._rollback(redone))
                 # The rolled-back prefix is undone again and the
                 # never-reached remainder was already undone, but
                 # CommandExecutor.redo() moves this composite to the
@@ -233,21 +222,7 @@ class CompositeCommand(Command):
                     "%d redone sub-commands",
                     cmd.__class__.__name__, len(redone),
                 )
-                if not self._rollback(redone):
-                    # The compensating undo() of an earlier sibling failed
-                    # too, so the composite may now be partially redone -- a
-                    # genuinely uncertain state, not the "nothing net
-                    # changed" ABORTED promises. Escalate like every other
-                    # unrecoverable failure in this class: raise
-                    # (deliberately not caught by this loop's own except
-                    # above, so it propagates out of redo() itself) so
-                    # CommandExecutor invalidates history instead of
-                    # trusting a partial rollback.
-                    raise RuntimeError(
-                        f"CompositeCommand.redo(): failed to fully roll back after "
-                        f"{cmd.__class__.__name__} aborted -- composite may be left in a "
-                        "partially-redone state"
-                    )
+                self._require_rolled_back(cmd, "redone", rolled_back=self._rollback(redone))
                 return CommandResult.ABORTED
 
             if res is not CommandResult.NOOP:
@@ -265,13 +240,18 @@ class CompositeCommand(Command):
             except Exception:
                 self.logger.exception("Error cleaning up sub-command %s", cmd.__class__.__name__)
 
+    @staticmethod
+    def _require_rolled_back(cmd: Command, partial_state: str, *, rolled_back: bool) -> None:
+        """Raise if a rollback after `cmd` didn't fully succeed, because
+        FAILURE and ABORTED would then wrongly promise that nothing changed."""
+        if not rolled_back:
+            raise CommandStateCorruptedError(
+                f"Failed to fully roll back after {cmd.__class__.__name__}: composite may be left in a partially-{partial_state} state"
+            )
+
     def _rollback(self, executed: list[Command]) -> bool:
         """Returns whether every compensating undo() call fully succeeded
-        (reported SUCCESS, didn't raise). The FAILURE/exception callers below
-        log-and-move-on regardless (see class caveat), but the ABORTED
-        callers need this to know whether it's still true that nothing net
-        changed -- a partial rollback is a genuinely uncertain state, not the
-        no-op ABORTED promises."""
+        (reported SUCCESS, didn't raise)."""
         all_succeeded = True
         for cmd in reversed(executed):
             try:
@@ -287,6 +267,8 @@ class CompositeCommand(Command):
                         cmd.__class__.__name__, res,
                     )
                     all_succeeded = False
+            except CommandStateCorruptedError:
+                raise
             except Exception:
                 self.logger.exception("Error rolling back sub-command %s", cmd.__class__.__name__)
                 all_succeeded = False
@@ -310,6 +292,8 @@ class CompositeCommand(Command):
                         cmd.__class__.__name__, res,
                     )
                     all_succeeded = False
+            except CommandStateCorruptedError:
+                raise
             except Exception:
                 self.logger.exception("Error rolling back (re-applying) sub-command %s", cmd.__class__.__name__)
                 all_succeeded = False

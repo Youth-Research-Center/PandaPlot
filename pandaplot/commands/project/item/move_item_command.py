@@ -1,6 +1,6 @@
 from typing import override
 
-from pandaplot.commands.base_command import Command, CommandResult
+from pandaplot.commands.base_command import Command, CommandResult, CommandStateCorruptedError
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_types import ProjectEvents
@@ -37,15 +37,6 @@ class MoveItemCommand(Command):
         # instead of a hard failure for that recovered, no-op case.
         self._rolled_back = False
 
-        # Set (by undo()) as soon as its compensating add_item() rollback is
-        # attempted, before knowing whether it succeeds. undo()'s outer
-        # exception handler uses this to tell "the rollback attempt itself
-        # also failed" (item potentially left genuinely orphaned -- must
-        # propagate, matching redo()'s equivalent double-failure) apart from
-        # any other, unrelated exception in undo() (kept as an ordinary
-        # FAILURE, undo()'s existing behavior).
-        self._recovery_attempted = False
-
         # Set (by execute()) to the sibling index `item` held in its source
         # folder just before this move detached it. undo() reuses it so a
         # successful restore puts the item back at its exact original
@@ -60,6 +51,14 @@ class MoveItemCommand(Command):
         if folder_id is None or folder_id == "root":
             return project.root
         return project.find_item(folder_id)
+
+    def _put_back(self, project: Project, item: Item, folder_id: str | None, index: int | None) -> None:
+        """Re-attach `item` where a failed move detached it from. If that fails
+        too, the item is in no folder, so raise CommandStateCorruptedError."""
+        try:
+            project.add_item(item, parent_id=None if folder_id == "root" else folder_id, index=index)
+        except Exception as e:
+            raise CommandStateCorruptedError(f"Item '{item.id}' could not be put back into folder '{folder_id}'") from e
 
     @override
     def execute(self) -> CommandResult:
@@ -171,8 +170,7 @@ class MoveItemCommand(Command):
                 # same parent modified_at) so the move is all-or-nothing and
                 # the ABORTED result this raises into (see redo()) is an
                 # actual no-op, not just a membership restore.
-                rollback_parent_id = None if self.source_folder_id == "root" else self.source_folder_id
-                project.add_item(item, parent_id=rollback_parent_id, index=source_index)
+                self._put_back(project, item, self.source_folder_id, source_index)
                 if source_folder is not None and source_modified_at_before is not None:
                     source_folder.modified_at = source_modified_at_before
                 self._rolled_back = True
@@ -203,7 +201,6 @@ class MoveItemCommand(Command):
     def undo(self) -> CommandResult:
         """Undo the move item command."""
         self._rolled_back = False
-        self._recovery_attempted = False
         try:
             if self.move_performed and self.app_state.has_project:
                 project = get_current_project(self.app_context)
@@ -240,9 +237,7 @@ class MoveItemCommand(Command):
                             # where undo() found it (same sibling position,
                             # same parent modified_at) so the undo is
                             # all-or-nothing, same as execute()/redo().
-                            self._recovery_attempted = True
-                            rollback_parent_id = None if self.target_folder_id == "root" else self.target_folder_id
-                            project.add_item(item, parent_id=rollback_parent_id, index=target_index)
+                            self._put_back(project, item, self.target_folder_id, target_index)
                             if target_folder is not None and target_modified_at_before is not None:
                                 target_folder.modified_at = target_modified_at_before
                             self._rolled_back = True
@@ -292,15 +287,7 @@ class MoveItemCommand(Command):
                 # a hard failure that CommandExecutor would move to the redo
                 # stack as if the item had actually been undone.
                 return CommandResult.ABORTED
-            if self._recovery_attempted:
-                # The compensating add_item() rollback was attempted but
-                # failed too -- the item may now be genuinely orphaned
-                # (removed from the target, never successfully re-added
-                # anywhere), a real uncertain state. Match redo()'s behavior
-                # for the same double-failure: propagate rather than
-                # swallow as an ordinary FAILURE, so CommandExecutor
-                # invalidates history instead of treating this as safe to
-                # retry.
+            if isinstance(e, CommandStateCorruptedError):
                 raise
             return CommandResult.FAILURE
 

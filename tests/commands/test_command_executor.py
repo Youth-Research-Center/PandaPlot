@@ -1,6 +1,6 @@
 from unittest.mock import Mock, patch
 
-from pandaplot.commands.base_command import Command, CommandResult
+from pandaplot.commands.base_command import Command, CommandResult, CommandStateCorruptedError
 from pandaplot.commands.command_executor import CommandExecutor
 
 
@@ -1310,6 +1310,46 @@ class TestUndoRedoErrorHook:
         executor.undo()
 
         assert calls == [("still here", "undo")]
+
+    def test_execute_leaving_the_project_corrupted_resets_the_history(self):
+        """#376: execute() changed the project without being able to undo it,
+        so the project is modified and older entries can't be trusted."""
+
+        class CorruptingCommand(MockCommand):
+            def execute(self):
+                raise CommandStateCorruptedError("item orphaned")
+
+        calls = []
+        executor = CommandExecutor(
+            on_history_changed=lambda: calls.append("history"),
+            on_project_modified=lambda: calls.append("modified"),
+            on_undo_redo_error=lambda command_description, operation: calls.append((command_description, operation)),
+        )
+        done, undone, corrupting = MockCommand("done"), MockCommand("undone"), CorruptingCommand("Corrupting")
+        executor.execute_command(done)
+        executor.execute_command(undone)
+        executor.undo()
+        calls.clear()
+
+        assert executor.execute_command(corrupting) is False
+
+        assert executor.undo_stack == []
+        assert executor.redo_stack == []
+        assert [done.cleanup_count, undone.cleanup_count, corrupting.cleanup_count] == [1, 1, 1]
+        assert calls == ["modified", ("Corrupting", "execute"), "history"]
+
+    def test_execute_raising_an_ordinary_error_keeps_the_history(self):
+        on_project_modified, on_error = Mock(), Mock()
+        executor = CommandExecutor(on_project_modified=on_project_modified, on_undo_redo_error=on_error)
+        done = MockCommand("done")
+        executor.execute_command(done)
+        on_project_modified.reset_mock()
+
+        assert executor.execute_command(MockCommand("Failing", should_fail=True, fail_on="execute")) is False
+
+        assert executor.undo_stack == [done]
+        on_project_modified.assert_not_called()
+        on_error.assert_not_called()
 
 
 class TestCleanupOnEviction:

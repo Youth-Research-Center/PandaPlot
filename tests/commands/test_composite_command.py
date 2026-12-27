@@ -2,7 +2,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from pandaplot.commands import Command, CommandExecutor, CommandResult, CompositeCommand, MacroCommand
+from pandaplot.commands import Command, CommandExecutor, CommandResult, CommandStateCorruptedError, CompositeCommand, MacroCommand
+from pandaplot.commands.project.item import MoveItemCommand
+from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.project import Project
+from pandaplot.models.project.items import Folder, Note
+from pandaplot.models.state import AppContext, AppState
 
 
 class SimpleCommand(Command):
@@ -148,13 +153,15 @@ def test_rollback_logs_error_when_a_compensating_undo_returns_failure_without_ra
     exceptions from the compensating undo() call, silently treating a
     CommandResult.FAILURE return the same as success. Project commands
     normally signal trouble by returning FAILURE, not by raising, so a
-    failed rollback could go completely unlogged (see PR #333 review)."""
+    failed rollback could go completely unlogged (see PR #333 review).
+    A failed rollback also makes the composite raise: something did change,
+    which FAILURE would deny (#376)."""
     cmd1 = SimpleCommand("c1", undo_result=CommandResult.FAILURE)
     cmd2 = SimpleCommand("c2", execute_result=CommandResult.FAILURE)
 
     composite = CompositeCommand([cmd1, cmd2])
-    with caplog.at_level("ERROR"):
-        assert composite.execute() is CommandResult.FAILURE
+    with caplog.at_level("ERROR"), pytest.raises(CommandStateCorruptedError, match="partially-executed"):
+        composite.execute()
 
     assert cmd1.undone_count == 1  # rollback was attempted
     assert any(
@@ -172,8 +179,8 @@ def test_rollback_undo_logs_error_when_a_compensating_redo_returns_failure_witho
     composite = CompositeCommand([cmd1, cmd2])
     composite.execute()
 
-    with caplog.at_level("ERROR"):
-        assert composite.undo() is CommandResult.FAILURE
+    with caplog.at_level("ERROR"), pytest.raises(CommandStateCorruptedError, match="partially-undone"):
+        composite.undo()
 
     assert cmd2.undone_count == 1
     assert cmd2.redone_count == 1  # rollback (re-apply) was attempted
@@ -189,8 +196,8 @@ def test_rollback_logs_error_when_a_compensating_undo_returns_noop(caplog):
     cmd2 = SimpleCommand("c2", execute_result=CommandResult.FAILURE)
 
     composite = CompositeCommand([cmd1, cmd2])
-    with caplog.at_level("ERROR"):
-        assert composite.execute() is CommandResult.FAILURE
+    with caplog.at_level("ERROR"), pytest.raises(CommandStateCorruptedError, match="partially-executed"):
+        composite.execute()
 
     assert cmd1.undone_count == 1
     assert any(
@@ -206,8 +213,8 @@ def test_rollback_undo_logs_error_when_a_compensating_redo_returns_noop(caplog):
     composite = CompositeCommand([cmd1, cmd2])
     composite.execute()
 
-    with caplog.at_level("ERROR"):
-        assert composite.undo() is CommandResult.FAILURE
+    with caplog.at_level("ERROR"), pytest.raises(CommandStateCorruptedError, match="partially-undone"):
+        composite.undo()
 
     assert cmd2.redone_count == 1
     assert any("rolling back" in record.message for record in caplog.records)
@@ -413,7 +420,7 @@ def test_composite_command_undo_raises_when_rollback_after_aborted_also_fails():
     composite = CompositeCommand([cmd1, cmd2, cmd3])
     composite.execute()
 
-    with pytest.raises(RuntimeError, match="partially-undone"):
+    with pytest.raises(CommandStateCorruptedError, match="partially-undone"):
         composite.undo()
 
     assert cmd3.undone_count == 1
@@ -445,7 +452,7 @@ def test_composite_command_redo_raises_when_rollback_after_aborted_also_fails():
     composite.execute()
     assert composite.undo() is CommandResult.SUCCESS
 
-    with pytest.raises(RuntimeError, match="partially-redone"):
+    with pytest.raises(CommandStateCorruptedError, match="partially-redone"):
         composite.redo()
 
     assert cmd1.redone_count == 1
@@ -684,3 +691,227 @@ def test_command_executor_does_not_mark_project_modified_after_partial_undo_fail
     assert cmd2.undone_count == 1
     assert cmd2.redone_count == 1  # rolled back -- no net change
     on_project_modified.assert_not_called()
+
+
+def _corrupted() -> CommandStateCorruptedError:
+    return CommandStateCorruptedError("item orphaned")
+
+
+def _assert_history_reset(executor: CommandExecutor, on_project_modified: Mock, on_error: Mock, operation: str) -> None:
+    assert executor.undo_stack == []
+    assert executor.redo_stack == []
+    on_project_modified.assert_called_once_with()
+    on_error.assert_called_once_with("Batch", operation)
+
+
+def _executor_with_hooks() -> tuple[CommandExecutor, Mock, Mock]:
+    on_project_modified = Mock()
+    on_error = Mock()
+    return CommandExecutor(on_project_modified=on_project_modified, on_undo_redo_error=on_error), on_project_modified, on_error
+
+
+def test_corrupted_subcommand_in_execute_propagates_without_touching_siblings():
+    """#376: the project is already in an unknown state, so rolling the
+    siblings back could do further damage."""
+    error = _corrupted()
+    cmd1 = SimpleCommand("c1")
+    cmd2 = SimpleCommand("c2", execute_exception=error)
+    composite = CompositeCommand([cmd1, cmd2], display_name="Batch")
+    executor, on_project_modified, on_error = _executor_with_hooks()
+
+    with pytest.raises(CommandStateCorruptedError) as raised:
+        composite.execute()
+
+    assert raised.value is error
+    assert cmd1.undone_count == 0
+
+    assert executor.execute_command(composite) is False
+    _assert_history_reset(executor, on_project_modified, on_error, "execute")
+
+
+def test_corrupted_subcommand_in_undo_propagates_without_touching_siblings():
+    error = _corrupted()
+    cmd1 = SimpleCommand("c1", undo_exception=error)
+    cmd2 = SimpleCommand("c2")
+    composite = CompositeCommand([cmd1, cmd2], display_name="Batch")
+    composite.execute()
+
+    with pytest.raises(CommandStateCorruptedError) as raised:
+        composite.undo()
+
+    assert raised.value is error
+    assert cmd2.undone_count == 1
+    assert cmd2.redone_count == 0
+
+
+def test_corrupted_subcommand_in_redo_propagates_without_touching_siblings():
+    error = _corrupted()
+    cmd1 = SimpleCommand("c1")
+    cmd2 = SimpleCommand("c2", redo_exception=error)
+    composite = CompositeCommand([cmd1, cmd2], display_name="Batch")
+    composite.execute()
+    composite.undo()
+    assert cmd1.undone_count == 1
+
+    with pytest.raises(CommandStateCorruptedError) as raised:
+        composite.redo()
+
+    assert raised.value is error
+    assert cmd1.redone_count == 1
+    assert cmd1.undone_count == 1  # only the setup undo(), no rollback
+
+
+@pytest.mark.parametrize("failure", [{"execute_result": CommandResult.FAILURE}, {"execute_exception": ValueError("bad")}])
+def test_execute_raises_when_rolling_back_after_a_failure_also_fails(failure):
+    cmd1 = SimpleCommand("c1", undo_exception=RuntimeError("compensation failed"))
+    composite = CompositeCommand([cmd1, SimpleCommand("c2", **failure)], display_name="Batch")
+    executor, on_project_modified, on_error = _executor_with_hooks()
+
+    assert executor.execute_command(composite) is False
+
+    assert cmd1.undone_count == 1  # one rollback, not a second one for the raise
+    _assert_history_reset(executor, on_project_modified, on_error, "execute")
+
+
+@pytest.mark.parametrize("failure", [{"undo_result": CommandResult.FAILURE}, {"undo_exception": ValueError("bad")}])
+def test_undo_raises_when_rolling_back_after_a_failure_also_fails(failure):
+    cmd2 = SimpleCommand("c2", redo_exception=RuntimeError("compensation failed"))
+    composite = CompositeCommand([SimpleCommand("c1", **failure), cmd2], display_name="Batch")
+    executor, on_project_modified, on_error = _executor_with_hooks()
+    assert executor.execute_command(composite) is True
+    on_project_modified.reset_mock()
+
+    assert executor.undo() is False
+
+    assert cmd2.redone_count == 1
+    _assert_history_reset(executor, on_project_modified, on_error, "undo")
+
+
+@pytest.mark.parametrize("failure", [{"redo_result": CommandResult.FAILURE}, {"redo_exception": ValueError("bad")}])
+def test_redo_raises_when_rolling_back_after_a_failure_also_fails(failure):
+    cmd1 = SimpleCommand("c1")
+    composite = CompositeCommand([cmd1, SimpleCommand("c2", **failure)], display_name="Batch")
+    executor, on_project_modified, on_error = _executor_with_hooks()
+    assert executor.execute_command(composite) is True
+    assert executor.undo() is True
+    on_project_modified.reset_mock()
+    cmd1.undo_result = CommandResult.FAILURE
+
+    assert executor.redo() is False
+
+    assert cmd1.undone_count == 2  # the setup undo() and one rollback
+    _assert_history_reset(executor, on_project_modified, on_error, "redo")
+
+
+@pytest.mark.parametrize("operation", ["execute", "undo", "redo"])
+def test_a_rollback_stops_at_a_corrupted_subcommand(operation):
+    """The same rule applies when a compensating call is what corrupts the project."""
+    error = _corrupted()
+    if operation == "undo":
+        commands = [SimpleCommand("c1", undo_result=CommandResult.FAILURE), SimpleCommand("c2"), SimpleCommand("c3")]
+        corrupting, untouched = commands[1], commands[2]
+        corrupting.redo_exception = error
+    else:
+        commands = [SimpleCommand("c1"), SimpleCommand("c2"), SimpleCommand("c3")]
+        corrupting, untouched = commands[1], commands[0]
+    composite = CompositeCommand(commands)
+    if operation == "execute":
+        commands[2].execute_result = CommandResult.FAILURE
+    else:
+        composite.execute()
+    if operation == "redo":
+        composite.undo()
+        commands[2].redo_result = CommandResult.FAILURE
+    if operation != "undo":
+        corrupting.undo_exception = error
+    undone_before = untouched.undone_count
+
+    with pytest.raises(CommandStateCorruptedError) as raised:
+        getattr(composite, operation)()
+
+    assert raised.value is error
+    if operation == "undo":
+        assert untouched.redone_count == 0
+    else:
+        assert untouched.undone_count == undone_before
+
+
+class TestCompositeOfRealMoves:
+    """#376: two real MoveItemCommands on a real Project, where one note can
+    no longer be attached anywhere."""
+
+    @pytest.fixture
+    def setup(self):
+        project = Project(name="p")
+        source, target = Folder(id="source", name="Source"), Folder(id="target", name="Target")
+        project.add_item(source)
+        project.add_item(target)
+        for note_id in ("a", "b"):
+            project.add_item(Note(id=note_id, name=note_id), parent_id="source")
+
+        app_context = Mock(spec=AppContext)
+        app_state = Mock(spec=AppState)
+        app_state.event_bus = Mock()
+        app_state.has_project = True
+        app_state.current_project = project
+        app_context.get_app_state.return_value = app_state
+        app_context.get_ui_controller.return_value = Mock(spec=UIController)
+
+        composite = CompositeCommand(
+            [
+                MoveItemCommand(app_context, item_id=note_id, item_type="note", source_folder_id="source", target_folder_id="target")
+                for note_id in ("a", "b")
+            ],
+            display_name="Batch",
+        )
+        executor, on_project_modified, on_error = _executor_with_hooks()
+        executor.execute_command(SimpleCommand("earlier"))
+        on_project_modified.reset_mock()
+        return project, source, target, composite, executor, on_project_modified, on_error
+
+    @staticmethod
+    def _refuse(monkeypatch, project, note_id):
+        original = project.add_item
+
+        def add_item(item, *args, **kwargs):
+            if item.id == note_id:
+                raise RuntimeError("boom")
+            return original(item, *args, **kwargs)
+
+        monkeypatch.setattr(project, "add_item", add_item)
+
+    def test_execute(self, setup, monkeypatch):
+        project, source, target, composite, executor, on_project_modified, on_error = setup
+        self._refuse(monkeypatch, project, "b")
+
+        assert executor.execute_command(composite) is False
+
+        # "b" is lost, "a" stays where its own move put it.
+        assert list(source.items) == []
+        assert list(target.items) == ["a"]
+        _assert_history_reset(executor, on_project_modified, on_error, "execute")
+
+    def test_undo(self, setup, monkeypatch):
+        project, source, target, composite, executor, on_project_modified, on_error = setup
+        assert executor.execute_command(composite) is True
+        on_project_modified.reset_mock()
+        self._refuse(monkeypatch, project, "a")
+
+        assert executor.undo() is False
+
+        assert list(source.items) == ["b"]
+        assert list(target.items) == []
+        _assert_history_reset(executor, on_project_modified, on_error, "undo")
+
+    def test_redo(self, setup, monkeypatch):
+        project, source, target, composite, executor, on_project_modified, on_error = setup
+        assert executor.execute_command(composite) is True
+        assert executor.undo() is True
+        on_project_modified.reset_mock()
+        self._refuse(monkeypatch, project, "b")
+
+        assert executor.redo() is False
+
+        assert list(source.items) == []
+        assert list(target.items) == ["a"]
+        _assert_history_reset(executor, on_project_modified, on_error, "redo")
