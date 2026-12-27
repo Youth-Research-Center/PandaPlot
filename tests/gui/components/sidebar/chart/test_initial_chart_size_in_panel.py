@@ -33,6 +33,7 @@ class Shown:
         self.context.app_state.load_project(self.project)
         self.panel = ChartPropertiesPanel(app_context=self.context)
         qtbot.addWidget(self.panel)
+        self.panel.show()
         self.updates: list[dict] = []
         self.context.event_bus.subscribe(ChartEvents.CHART_UPDATED, self.updates.append)
 

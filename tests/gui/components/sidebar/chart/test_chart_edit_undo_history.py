@@ -41,6 +41,7 @@ class Env:
         self.context.app_state.load_project(self.project)
         self.panel = ChartPropertiesPanel(app_context=self.context)
         qtbot.addWidget(self.panel)
+        self.panel.show()
         self.panel.set_project(self.project)
 
     def column(self, name: str) -> str:
