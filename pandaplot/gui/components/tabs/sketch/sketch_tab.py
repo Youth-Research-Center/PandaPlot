@@ -1,6 +1,6 @@
 """Tab that shows a Sketch on its canvas, with the drawing toolbar."""
 from pathlib import Path
-from typing import override
+from typing import Any, override
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShowEvent
@@ -216,13 +216,8 @@ class SketchTab(PWidget):
 
     def refresh_tab_title(self):
         """Push the current tab title up to the tab container."""
-        parent_container = self.parent()
+        parent_container: Any = self.parent()
         while parent_container is not None and not hasattr(parent_container, "update_tab_title"):
             parent_container = parent_container.parent()
         if parent_container:
-            update_fn = getattr(parent_container, "update_tab_title", None)
-            if callable(update_fn):
-                try:
-                    update_fn(self, self.get_tab_title())
-                except Exception:
-                    self.logger.debug("Failed to update tab title on parent container", exc_info=True)
+            parent_container.update_tab_title(self, self.get_tab_title())

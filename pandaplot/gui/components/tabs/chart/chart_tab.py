@@ -1,6 +1,6 @@
 """Chart tab widget for displaying and editing charts."""
 
-from typing import override
+from typing import Any, override
 
 from PySide6.QtWidgets import (
     QVBoxLayout,
@@ -62,16 +62,11 @@ class ChartTab(PWidget):
 
     def refresh_tab_title(self):
         """Push the current tab title up to the tab container."""
-        parent_container = self.parent()
+        parent_container: Any = self.parent()
         while parent_container is not None and not hasattr(parent_container, "update_tab_title"):
             parent_container = parent_container.parent()
         if parent_container:
-            update_fn = getattr(parent_container, "update_tab_title", None)
-            if callable(update_fn):
-                try:
-                    update_fn(self, self.get_tab_title())
-                except Exception:
-                    self.logger.debug("Failed to update tab title on parent container", exc_info=True)
+            parent_container.update_tab_title(self, self.get_tab_title())
 
     def on_chart_updated(self, event_data: dict):
         """Handle chart update events from other components."""
@@ -93,7 +88,7 @@ class ChartTab(PWidget):
 
     def _refresh_chart_editor(self):
         """Refresh the chart editor's preview, guarding against a deleted widget."""
-        if hasattr(self, "chart_editor") and isValid(self.chart_editor):
+        if isValid(self.chart_editor):
             try:
                 self.chart_editor.refresh_chart()
                 self.logger.debug(
