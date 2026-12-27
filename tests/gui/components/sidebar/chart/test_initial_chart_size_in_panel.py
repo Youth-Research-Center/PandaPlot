@@ -129,14 +129,22 @@ def test_sizing_is_announced_once_without_an_undo_step_or_a_modified_project(qtb
     assert not shown.executor.can_undo()
 
 
-def test_an_edit_made_before_the_initial_size_survives_it_and_can_be_undone(shown):
+def test_an_edit_made_before_the_initial_size_survives_it_and_can_be_undone(qtbot, monkeypatch):
+    shown = Shown(qtbot)
+    shown.chart.data_series.append(shown.series)
+    # Sized only when the test asks for it: on a slow machine the timer fires while the tab is still opening.
+    with monkeypatch.context() as opening:
+        opening.setattr(ChartEditorWidget, "_apply_initial_fit_size", lambda _editor: None)
+        shown.open_tab()
     title = shown.chart.config.title
     edit = shown.panel.chart_tab.title_edit
     edit.setText("Early")
     assert shown.size() == (None, None)
     edit.setCursorPosition(3)
 
-    size = shown.wait_for_size()
+    shown.tab.chart_editor._apply_initial_fit_size()
+    size = shown.size()
+    assert None not in size
 
     assert (shown.chart.config.title, edit.text(), edit.cursorPosition()) == ("Early", "Early", 3)
     edit.insert("!")
