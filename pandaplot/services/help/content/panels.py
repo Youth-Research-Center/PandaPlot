@@ -78,7 +78,8 @@ def topics() -> list[HelpTopic]:
                 'Then "Live (recompute when sources change)" appears; tick it if the column should update by itself.'),
                 "Click Preview to see sample results. Use the rows list next to it to show 5, 10 or 20 rows.",
                 ("Click Apply. The new column is added to the dataset and the panel is cleared. "
-                "Apply stays greyed out until a source column, a new column name and an expression are filled in."),
+                "Preview stays greyed out until a source column and a valid expression are filled in; Apply also needs a new column name. "
+                "The panel says what is missing."),
             ),
             explanation=(
                 "The Type list (Custom Function, Math Operations, String Operations, Date/Time Operations, Statistical Operations) "
@@ -165,7 +166,7 @@ def topics() -> list[HelpTopic]:
                 "Compute stays greyed out until at least one column is selected; the panel says what is missing."),
                 ("Click Add to Project to save the results as a new dataset in the project, plus the written report if it is ticked. "
                 "The button is available once you have computed the statistics. "
-                "If you changed the columns or options since then, the results are computed again for the new choices."),
+                "If you change the columns, the digits or the data, the old results are removed: click Compute again."),
             ),
             explanation="Clear empties the preview. Adding results to the project can be undone with Edit > Undo.",
             keywords=("descriptive", "summary statistics", "mean", "median", "standard deviation", "describe"),
@@ -187,7 +188,7 @@ def topics() -> list[HelpTopic]:
                 ("Click Run to see the result in the Results box. Nothing is added to the project yet. "
                 "Run stays greyed out until the columns the test needs are selected; the panel says what is missing."),
                 ("Click Add to Project to save the results as a new dataset in the project. The button is available once you have run the test. "
-                "If you changed the columns or parameters since then, the test is run again with the new choices."),
+                "If you change the test, the columns, the parameters or the data, the old result is removed: click Run again."),
             ),
             explanation="Clear empties the Results box. Adding results to the project can be undone with Edit > Undo.",
             keywords=("statistics", "hypothesis test", "p-value", "significance", "t-test", "anova", "correlation"),
@@ -204,8 +205,10 @@ def topics() -> list[HelpTopic]:
                 "Under Input, choose the Signal column. Only numeric columns are listed.",
                 ("Under Parameters, set the options the method offers. Depending on the method these can be "
                 "Sampling rate, FFT size, Window, Segment size, Overlap, Minimum height, Minimum distance, Prominence and Threshold."),
-                "Click Run. The calculation runs in the background and a summary appears in the Results box.",
-                "Click Add to Project to save the full result as a new dataset in the project.",
+                ("Click Run. The calculation runs in the background and a summary appears in the Results box. "
+                "Run stays greyed out while no numeric column can be selected; the panel says what is missing."),
+                ("Click Add to Project to save the full result as a new dataset in the project. "
+                "The button is available after a run and adds each result once."),
             ),
             explanation=(
                 f"The sampling rate is how many samples were recorded per unit of time. It is set to {SAMPLING_RATE_DATASET.default} by default, "
@@ -232,7 +235,8 @@ def topics() -> list[HelpTopic]:
                 'Tick "Show Confidence Bands" if you want a band around the curve. "Calculate R²" is ticked by default.',
                 ("Fit Range is Auto by default and uses the range of the data. Untick Auto to type a Min and a Max, for example to extend the curve past your data. "
                 "Max must be greater than Min."),
-                "Click Perform Fit. The parameters, their errors and the equation appear in Fit Results and under Equation.",
+                ("Click Perform Fit. The parameters, their errors and the equation appear in Fit Results and under Equation. "
+                "Perform Fit stays greyed out until the series, the range and the custom function can be used; the panel says what to correct."),
                 "Click Apply to add the fitted curve to the chart. A report note and a dataset of the fitted values are also added to the project.",
             ),
             explanation=(
@@ -258,7 +262,9 @@ def topics() -> list[HelpTopic]:
                 "Next to each box the x and y values at that point are shown."),
                 ("Under Result, type a Dataset name or leave it empty to use the suggested name. "
                 'Keep "Plot result" ticked to draw the result, and choose in "Plot on:" whether it goes on a new chart or an existing one.'),
-                "Click Preview to see how many points the result has and the first values.",
+                ("Click Preview to see how many points the result has and the first values. "
+                "Preview and Apply stay greyed out while the chart has no usable series or End index comes before Start index; "
+                "the panel says what to change."),
                 'Click Apply. A new dataset with the X values and the result is added to the project, and plotted if "Plot result" is ticked.',
             ),
             explanation="Clear empties the dataset name, resets the segment and the operation, and clears the preview.",
@@ -278,9 +284,12 @@ def topics() -> list[HelpTopic]:
                 ("Under Parameters, set the options the method offers. If there is a Sampling rate, it is filled in from the spacing of the x values "
                 "in the segment (1 divided by the typical spacing) and is filled in again whenever you change the series, the method or the segment, "
                 "replacing a value you typed. Set it last, and change it if it is not right."),
-                "Click Run. The calculation runs in the background and a summary appears in the Results box.",
+                ("Click Run. The calculation runs in the background and a summary appears in the Results box. "
+                "Run stays greyed out while the chart has no usable series or End index is not greater than Start index; "
+                "the panel says what to change."),
                 'Keep "Plot result" ticked to draw the result, and choose in "Plot on:" whether it goes on a new chart or an existing one.',
-                'Click Add to Project to save the result as a new dataset, and plot it if "Plot result" is ticked.',
+                ('Click Add to Project to save the result as a new dataset, and plot it if "Plot result" is ticked. '
+                "The button is available after a run and adds each result once."),
             ),
             explanation="Clear empties the Results box.",
             keywords=("chart signal", "fft", "frequency", "spectrum", "peaks", "series"),
@@ -298,7 +307,8 @@ def topics() -> list[HelpTopic]:
                 ('Under Transform Expression, type an expression using x and y, or choose a ready-made one from "Insert function". '
                 "Click the ? button to see the names you can use."),
                 "Under Result, type a Dataset name or leave it empty to use the suggested name.",
-                "Click Preview to see the number of points and the first values.",
+                ("Click Preview to see the number of points and the first values. "
+                "Preview and Apply stay greyed out until a series is selected and the expression is valid; the panel says what is missing."),
                 "Click Apply. A new dataset is added to the project and a new series using it is added to the chart.",
             ),
             explanation=(

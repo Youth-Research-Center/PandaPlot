@@ -1,3 +1,5 @@
+import ast
+import keyword
 import logging
 import re
 from dataclasses import dataclass
@@ -388,6 +390,88 @@ class FitService:
         return fit["function"], fit["parameters"]
 
 
+    @staticmethod
+    def _parse_parameter_names(text: str | None) -> list[str]:
+        """Split the comma-separated parameter names of a custom function."""
+        text = (text or "").strip()
+        return [name.strip() for name in text.split(",")] if text else []
+
+    @staticmethod
+    def _parse_fixed_parameters(text: str | None) -> dict[str, float]:
+        """Parse fixed parameter values such as ``b=2.1, c=1``. An item without ``=`` is ignored.
+
+        Raises:
+            ValueError: When a value is not a number.
+        """
+        fixed: dict[str, float] = {}
+        for item in (text or "").split(","):
+            if "=" in item:
+                name, value = item.split("=", 1)
+                fixed[name.strip()] = float(value)
+        return fixed
+
+    def custom_function_problem(self, function: str | None, parameters: str | None, fixed_parameters: str | None) -> str | None:
+        """Why a custom function cannot be fitted, as far as its text shows, or `None` when nothing is wrong with it.
+
+        The function is only parsed, never evaluated, so this is cheap enough for every keystroke. Problems that depend
+        on the values (a wrong number of arguments, a fit that does not converge) show up only when the fit runs.
+
+        Args:
+            function: The expression of ``x`` and the parameters.
+            parameters: The comma-separated parameter names.
+            fixed_parameters: The fixed values, such as ``b=2.1, c=1``.
+
+        Returns:
+            A message for the user, or `None`.
+        """
+        function = (function or "").strip()
+        if not function:
+            return "Please enter a custom function."
+        try:
+            tree = ast.parse(function, mode="eval")
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return "The custom function has a typo, for example a missing bracket or operator."
+
+        names = self._parse_parameter_names(parameters)
+        if not names:
+            return "Please enter the parameter names."
+        for index, name in enumerate(names):
+            if not name:
+                return "A parameter name is missing next to a comma."
+            if not name.isidentifier() or keyword.iskeyword(name):
+                return f"'{name}' is not a valid parameter name. Use letters and digits, such as a or b1."
+            if name == "x":
+                return "'x' stands for the X values and cannot be a parameter name."
+            if name in names[:index]:
+                return f"The parameter '{name}' is listed twice."
+
+        for item in (fixed_parameters or "").split(","):
+            try:
+                self._parse_fixed_parameters(item)
+            except ValueError:
+                return f"The value of '{item.split('=', 1)[0].strip()}' must be a number."
+        fixed = self._parse_fixed_parameters(fixed_parameters)
+
+        known = {"x", "np", *CUSTOM_FUNCTION_NAMES, *names, *fixed}
+        known.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
+        known.update(node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id not in known:
+                return f"'{node.id}' in the custom function is neither a parameter nor an available function."
+
+        if not self.custom_free_parameters(parameters, fixed_parameters):
+            return "At least one fit parameter must remain free."
+        return None
+
+    def custom_free_parameters(self, parameters: str | None, fixed_parameters: str | None) -> list[str]:
+        """Return the parameter names of a custom function that have no fixed value.
+
+        Raises:
+            ValueError: When a fixed value is not a number.
+        """
+        fixed = self._parse_fixed_parameters(fixed_parameters)
+        return [name for name in self._parse_parameter_names(parameters) if name not in fixed]
+
     def _create_custom_function(
             self,
             function_str: str | None,
@@ -396,24 +480,13 @@ class FitService:
     ):
         function_str = (function_str or "").strip()
         params_str = (params_str or "").strip()
-        initial_str = (initial_str or "").strip()
 
         if not function_str or not params_str:
             raise UserFacingError("Enter a custom function and its parameter names.")
 
-        params = [p.strip() for p in params_str.split(",")]
-
-        fixed_params = {}
-        if initial_str:
-            for item in initial_str.split(","):
-                if "=" in item:
-                    key, val = item.split("=", 1)
-                    fixed_params[key.strip()] = float(val)
-
-        free_params = [
-            p for p in params
-            if p not in fixed_params
-        ]
+        params = self._parse_parameter_names(params_str)
+        fixed_params = self._parse_fixed_parameters(initial_str)
+        free_params = self.custom_free_parameters(params_str, initial_str)
 
         def custom_func(x, *free_args):
             local_vars = {name: getattr(np, name) for name in CUSTOM_FUNCTION_NAMES}
@@ -463,13 +536,7 @@ class FitService:
                 custom_parameters=custom_parameters,
                 fixed_parameters=fixed_parameters,
             )
-            fixed_params = {}
-
-            if fixed_parameters:
-                for item in fixed_parameters.split(","):
-                    if "=" in item:
-                        key, val = item.split("=", 1)
-                        fixed_params[key.strip()] = float(val)
+            fixed_params = self._parse_fixed_parameters(fixed_parameters)
 
             fit_definition = FIT_DEFINITIONS.get(self._get_fit_name(fit_type))
             free_param_names = [name for name in param_names if name not in fixed_params]

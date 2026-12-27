@@ -2,7 +2,7 @@
 
 FitPanel moved its `apply_button`/`fit_button`/`clear_button` `.clicked.connect(...)`
 calls into the constructor via PButton's `on_click=`/`enabled=` params. That made
-construction order matter: `fit_button` is built with `enabled=self.scipy_available`,
+construction order matter: `fit_button` is enabled by a check that starts with `scipy_available`,
 which requires `self.scipy_available` to already be assigned before
 `_create_action_buttons` runs. Nothing previously constructed FitPanel in tests, so a
 future construction-order regression (e.g. reordering the scipy check after UI setup)
@@ -21,6 +21,7 @@ from pandaplot.commands.base_command import CommandResult
 from pandaplot.commands.project.chart.apply_fit_command import ApplyFitCommand
 from pandaplot.gui.components.common.icon_label import IconLabel
 from pandaplot.gui.components.common.p_button import PButton
+from pandaplot.gui.components.common.status_message import StatusKind
 from pandaplot.gui.components.sidebar.fit.fit_panel import CUSTOM_SERIES_SENTINEL, FitPanel
 from pandaplot.models.chart.chart_type import ChartType
 from pandaplot.models.events import ProjectEvents
@@ -72,8 +73,7 @@ def test_fit_panel_constructs_with_expected_buttons(fit_panel):
 
 
 def test_fit_button_enabled_state_matches_scipy_availability(app_context):
-    # Directly covers the construction-order-sensitive `enabled=self.scipy_available`
-    # retrofit: fit_button's enabled state must reflect scipy_available as computed
+    # fit_button's enabled state must reflect scipy_available as computed
     # at construction time, not some later/default value.
     #
     # A valid series with enough data points must be loaded first: the fit
@@ -1896,8 +1896,9 @@ def test_perform_fit_failure_path_shows_error_and_stops_spinner(app_context):
     assert panel.fit_button.isEnabled() is True
     assert panel.apply_button.isEnabled() is False
     assert panel.fit_results is None
-    assert panel.results_text.toPlainText() == "The fit did not converge.\n\nTry another model."
-    assert "color: red;" in panel.results_text.styleSheet()
+    assert panel.status_message.kind() is StatusKind.ERROR
+    assert panel.status_message.message() == "The fit did not converge. Try another model."
+    assert panel.results_text.toPlainText() == ""
     assert "background-color: transparent;" in panel.results_text.styleSheet()
 
 
@@ -1917,7 +1918,7 @@ def test_scipy_non_convergence_shows_plain_text_without_library_wording(app_cont
     )))
     command.execute()
 
-    text = panel.results_text.toPlainText()
+    text = panel.status_message.message()
     assert text == "The fit did not converge for this data. Try another model or a narrower X range."
     assert "RuntimeError" not in text
     assert "Optimal parameters" not in text
@@ -1933,7 +1934,7 @@ def test_failed_fit_without_a_description_shows_a_generic_plain_text(app_context
     command.error_description = None
     command.on_complete(CommandResult.FAILURE)
 
-    assert panel.results_text.toPlainText() == "The fit could not be calculated."
+    assert panel.status_message.message() == "The fit could not be calculated."
 
 
 def test_perform_fit_sync_dispatch_failure_stops_spinner_without_on_complete(app_context):
@@ -2203,7 +2204,7 @@ def test_apply_goes_fresh_again_after_a_live_type_switch_back_to_an_allowed_type
     # clears the stale result); Apply stays off until a new fit runs, but the
     # "isn't available" tooltip is gone and the series are offered again.
     assert panel.series_combo.count() > 0
-    assert panel.apply_button.toolTip() == ""
+    assert panel.apply_button.toolTip() == "Perform a fit first."
 
 
 def test_apply_fit_passes_the_fitted_series_y_axis(app_context):

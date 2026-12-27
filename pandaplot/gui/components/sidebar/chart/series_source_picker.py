@@ -132,13 +132,37 @@ def series_source_hint(*, has_sources: bool, any_series_excluded: bool) -> str:
     """Hint label text for the outcome of populate_series_fit_sources()."""
     if not has_sources:
         if any_series_excluded:
-            # Operation-neutral wording: shared by ChartAnalysisPanel and
-            # ChartTransformPanel, so it can't say "analysis" specifically.
+            # Operation-neutral wording: the chart panels share it, so it can't say
+            # "analysis" specifically. `missing_source_reason` says what to do about it.
             return (
                 "This chart's series (bar/hist/vector/colormap/heatmap/3-D) "
-                "aren't supported here -- add a line, scatter, or fit."
+                "aren't supported here."
             )
         return "This chart has no data series or fits yet."
     if any_series_excluded:
         return "Line/scatter series and fitted curves of this chart -- other series types aren't shown."
     return "Data series and fitted curves of this chart."
+
+
+def missing_source_reason(chart: Chart | None, combo: QComboBox) -> str | None:
+    """Why a chart panel has no series to work on, or `None` when one is selected.
+
+    Args:
+        chart: The chart of the active tab, or `None` when no chart tab is active.
+        combo: The source picker filled by :func:`populate_series_fit_sources`.
+
+    Returns:
+        A message naming what the user can do about it, which depends on the series the chart type accepts.
+    """
+    if chart is None:
+        return "No chart selected."
+    if combo.currentData() is not None:
+        return None
+    if combo.count() > 0:
+        return "Please select a series."
+    spec = get_chart_type_spec(chart.chart_type)
+    if quick_plot_compatible(spec):
+        return "Please add a line or scatter series to this chart."
+    if spec.allows_fit:
+        return "Please fit a curve to this chart, or open a chart with a line or scatter series."
+    return "This chart type has no series that can be used here. Open a chart with a line or scatter series."

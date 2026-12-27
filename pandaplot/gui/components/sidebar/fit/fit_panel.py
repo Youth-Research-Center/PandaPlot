@@ -28,10 +28,11 @@ from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.icon_label import IconLabel
 from pandaplot.gui.components.common.number_input import DecimalInput, IntegerInput
 from pandaplot.gui.components.common.p_button import PButton
+from pandaplot.gui.components.common.status_message import StatusMessage
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.resources.themed_icons import IconRole
 from pandaplot.models.chart.chart_type_spec import CHART_TYPE_SPECS, get_chart_type_spec
-from pandaplot.models.events import ChartEvents, ProjectEvents, UIEvents
+from pandaplot.models.events import ChartEvents, DatasetEvents, ProjectEvents, UIEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.project.items.chart import Chart, DataSeries, resolve_series_column
 from pandaplot.models.state import AppContext
@@ -75,6 +76,10 @@ class FitPanel(SidebarPanel):
         self._needs_chart_refresh: bool = False
         self._tab_inputs: dict[tuple[str, str], dict] = {}
         self._active_tab_key: tuple[str, str] | None = None
+        # Valid (x, y) points of the selected source, or None without one: kept from the last data
+        # readout so checking the inputs on every keystroke does not go through the columns again.
+        self._data_point_count: int | None = None
+        self._needs_data_refresh: bool = False
 
         # Check scipy availability lazily (only when FitPanel is instantiated)
         self.scipy_available = self._check_scipy_available()
@@ -82,9 +87,8 @@ class FitPanel(SidebarPanel):
         self._initialize()
         self._connect_signals()
         self._default_inputs = self._capture_inputs()
-
-        if not self.scipy_available:
-            self._show_scipy_warning()
+        self._update_apply_enabled()
+        self._update_readiness()
 
     def _check_scipy_available(self) -> bool:
         """Check if scipy is installed without importing it (import is deferred to fit time)."""
@@ -162,13 +166,16 @@ class FitPanel(SidebarPanel):
             f"font-family: monospace; background-color: {card_bg}; "
             f"color: {base_fg}; padding: 5px; border: 1px solid {card_border};"
         )
-        self._set_results_text_style(base_fg)
+        self.results_text.setStyleSheet(
+            f"QPlainTextEdit {{ color: {base_fg}; background-color: transparent; border: none; }}"
+        )
+        self.status_message.retint()
 
         warning_fg = tokens.get("status_modified_text", "#B06A00")
         self.fit_availability_label.setStyleSheet(f"color: {warning_fg};")
         self.range_warning_label.setStyleSheet(f"color: {warning_fg};")
 
-        self.update_data_points_display()
+        self._refresh_data_readouts()
 
     def _apply_menu_styling(self):
             """Apply theme styling to the function menu"""
@@ -318,13 +325,13 @@ class FitPanel(SidebarPanel):
         self.initial_guess_edit.setPlaceholderText("e.g. b=2.1, c=1")
         custom_layout.addWidget(self.initial_guess_edit, 2, 1)
         # display that some parameters are free
-        
+
         self.custom_group.setVisible(False)
         fit_layout.addWidget(self.custom_group)
-        
+
         # Fit options
         self.fit_options_layout = QGridLayout()
-        
+
         # Number of fit points
         self.fit_options_layout.addWidget(QLabel("Fit Points:"), 0, 0)
         self.fit_points_spin = IntegerInput()
@@ -332,17 +339,17 @@ class FitPanel(SidebarPanel):
         self.fit_points_spin.setValue(500)
         self.fit_options_layout.addWidget(self.fit_points_spin, 0, 1, alignment=Qt.AlignmentFlag.AlignLeft)
         self.fit_options_layout.setColumnStretch(2, 1)
-        
+
         # Show confidence bands
         self.confidence_check = QCheckBox("Show Confidence Bands")
         self.confidence_check.setChecked(False)
         self.fit_options_layout.addWidget(self.confidence_check, 1, 0, 1, 2)
-        
+
         # R-squared calculation
         self.r_squared_check = QCheckBox("Calculate R²")
         self.r_squared_check.setChecked(True)
         self.fit_options_layout.addWidget(self.r_squared_check, 2, 0, 1, 2)
-        
+
         fit_layout.addLayout(self.fit_options_layout)
 
         # Fit range (plot the fitted curve outside the source data's own range)
@@ -387,6 +394,9 @@ class FitPanel(SidebarPanel):
         results_group = QGroupBox("Fit Results")
         results_layout = QVBoxLayout(results_group)
 
+        self.status_message = StatusMessage(self.app_context)
+        results_layout.addWidget(self.status_message)
+
         # Results text area
         self.results_text = QPlainTextEdit()
         self.results_text.setReadOnly(True)
@@ -409,7 +419,7 @@ class FitPanel(SidebarPanel):
         button_layout = QHBoxLayout()
 
         self.fit_button = PButton(
-            "Perform Fit", role="primary", on_click=self._perform_fit, enabled=self.scipy_available
+            "Perform Fit", role="primary", on_click=self._perform_fit, enabled=False
         )
         button_layout.addWidget(self.fit_button)
 
@@ -423,7 +433,7 @@ class FitPanel(SidebarPanel):
         button_layout.addWidget(self.busy_spinner)
 
         layout.addLayout(button_layout)
-    
+
     def _connect_signals(self):
         """Connect widget signals."""
         self.fit_model_select.currentValueChanged.connect(self._on_fit_type_changed)
@@ -434,6 +444,13 @@ class FitPanel(SidebarPanel):
         self.range_auto_check.toggled.connect(self._on_range_auto_toggled)
         self.range_min_spin.valueChanged.connect(self.update_data_points_display)
         self.range_max_spin.valueChanged.connect(self.update_data_points_display)
+        self.custom_function_edit.textChanged.connect(self._update_readiness)
+        self.custom_params_edit.textChanged.connect(self._update_readiness)
+        self.initial_guess_edit.textChanged.connect(self._update_readiness)
+        # These are always valid, but an error of the previous fit no longer applies.
+        self.fit_points_spin.valueChanged.connect(self._update_readiness)
+        self.confidence_check.toggled.connect(self._update_readiness)
+        self.r_squared_check.toggled.connect(self._update_readiness)
 
     @staticmethod
     def _fit_label(fit_name: str) -> str:
@@ -450,21 +467,11 @@ class FitPanel(SidebarPanel):
 
     @staticmethod
     def _fit_failure_text(command: PerformFitCommand) -> str:
-        """Return the plain-language reason (and next step) a fit failed, for the results box."""
+        """Return the plain-language reason (and next step) a fit failed, for the status message."""
         description = command.error_description
         if description is None:
             return "The fit could not be calculated."
-        return description.text
-
-    def _set_results_text_style(self, color: str | None = None):
-        if color is None:
-            palette = self.app_context.get_manager(ThemeManager).get_surface_palette()
-            text_color = palette.get("base_fg", "#333333") if isinstance(palette, dict) else "#333333"
-        else:
-            text_color = color
-        self.results_text.setStyleSheet(
-            f"QPlainTextEdit {{ color: {text_color}; background-color: transparent; border: none; }}"
-        )
+        return description.inline_text
 
     def setup_event_subscriptions(self):
         """Set up event subscriptions for tab changes."""
@@ -474,6 +481,7 @@ class FitPanel(SidebarPanel):
         self.subscribe_to_event(ProjectEvents.PROJECT_LOADED, self._on_project_changed)
         self.subscribe_to_event(ChartEvents.CHART_UPDATED, self._on_chart_updated)
         self.subscribe_to_event(ChartEvents.SERIES_SELECTED, self._on_series_selected_event)
+        self.subscribe_to_event(DatasetEvents.DATASET_CHANGED, self._on_dataset_changed)
 
     def _on_series_selected_event(self, event_data):
         """Clicking a data series on the chart canvas or its legend also
@@ -504,15 +512,6 @@ class FitPanel(SidebarPanel):
                 self.series_combo.setCurrentIndex(row)
                 break
 
-    def _show_scipy_warning(self):
-        """Show warning if scipy is not available."""
-        warning_text = (
-            "SciPy is not available. Curve fitting functionality is disabled.\n"
-            "Please install SciPy to enable curve fitting: pip install scipy"
-        )
-        self.results_text.setPlainText(warning_text)
-        self._set_results_text_style("red")
-    
     @property
     def current_project(self):
         """The active project, read live from app state.
@@ -817,18 +816,77 @@ class FitPanel(SidebarPanel):
         return None
 
     def _minimum_fit_points(self) -> int:
+        """Fewest data points the selected fit works with. A custom function must have passed its check before."""
         fit_definition = FIT_DEFINITIONS.get(self._selected_fit_name())
         if fit_definition is None:
-            return MIN_FIT_POINTS
+            free_parameters = self.fit_service.custom_free_parameters(self.custom_params_edit.text(), self.initial_guess_edit.text())
+            return max(MIN_FIT_POINTS, len(free_parameters))
         return max(MIN_FIT_POINTS, len(fit_definition["parameters"]))
 
+    def _custom_function_problem(self) -> str | None:
+        """What is wrong with the text of the custom function, or `None` for a valid one or a predefined model."""
+        if self._selected_fit_name() != CUSTOM_FUNCTION_FIT:
+            return None
+        return self.fit_service.custom_function_problem(
+            self.custom_function_edit.text(), self.custom_params_edit.text(), self.initial_guess_edit.text()
+        )
+
+    def _too_few_points_reason(self) -> str | None:
+        """Why the selected source has too few points for the selected fit, or `None` when it has enough."""
+        if self._data_point_count is None or self._custom_function_problem() is not None:
+            return None
+        minimum_points = self._minimum_fit_points()
+        if self._data_point_count >= minimum_points:
+            return None
+        return f"At least {minimum_points} valid (x, y) data points are required for this fit."
+
+    def _not_ready_reason(self) -> str | None:
+        """Why the fit cannot run yet, or `None` when it can.
+
+        Checks the inputs and the number of points of the last data readout. A custom function is parsed, never evaluated.
+        """
+        if not self.scipy_available:
+            return "SciPy is not installed. To enable curve fitting, install it with: pip install scipy"
+        reason = self._fit_unavailable_reason()
+        if reason is not None:
+            return reason
+        if self._data_point_count is None:
+            return "No chart selected." if self.current_chart is None else "Select a chart series with valid data to perform a fit."
+        reason = self._custom_function_problem() or self._too_few_points_reason()
+        if reason is not None:
+            return reason
+        return None if self._is_range_valid() else self._range_invalid_reason()
+
+    def _update_readiness(self) -> None:
+        """Enable Perform Fit only while the inputs are valid and no fit is running, and show what is missing.
+
+        The reason is left out of the results section when the source or range section already shows it.
+        """
+        reason = self._not_ready_reason()
+        self._show_readiness(reason, self.fit_button)
+        if self._pending_fit_command is not None:
+            self.fit_button.setEnabled(False)
+        shown_reasons = [label.text() for label in (self.fit_availability_label, self.range_warning_label) if not label.isHidden()]
+        if reason in shown_reasons:
+            self.status_message.clear()
+        if self._data_point_count is not None:
+            self._refresh_too_few_points_warning()
+
+    @override
+    def _status_output(self) -> QPlainTextEdit:
+        """The text area a status message replaces."""
+        return self.results_text
+
     def update_data_points_display(self):
-        """Update the data points display and enable/disable the Fit button accordingly."""
+        """Update the data readouts and enable or disable the Fit button accordingly."""
+        self._refresh_data_readouts()
+        self._update_readiness()
+
+    def _refresh_data_readouts(self) -> None:
+        """Update the number of points, the data range and the messages next to the source and range inputs."""
         theme_manager = self.app_context.get_manager(ThemeManager)
         palette = theme_manager.get_surface_palette()
-        base_fg = palette.get("base_fg", "#333333")
         secondary_fg = palette.get("secondary_fg", "#555555")
-        warning_fg = theme_manager.get_design_tokens().get("status_modified_text", "#B06A00")
 
         unavailable_reason = self._fit_unavailable_reason()
         self.fit_availability_label.setText(unavailable_reason or "")
@@ -836,10 +894,9 @@ class FitPanel(SidebarPanel):
         self.fit_configuration_group.setEnabled(not self._chart_disallows_fit())
         self.series_combo.setEnabled(self.current_chart is not None and not self._chart_disallows_fit())
         self.custom_source_widget.setEnabled(not self._chart_disallows_fit())
-        if unavailable_reason and self._chart_disallows_fit():
-            self.fit_button.setEnabled(False)
-            self.fit_button.setToolTip(unavailable_reason)
+        if self._chart_disallows_fit():
             # Clear data readouts left over from the previously loaded chart.
+            self._data_point_count = None
             self.range_warning_label.setVisible(False)
             self.range_min_value_label.setText("—")
             self.range_max_value_label.setText("—")
@@ -855,41 +912,8 @@ class FitPanel(SidebarPanel):
             self.range_warning_label.setText(self._range_invalid_reason())
 
         current_data = self.get_current_data()
-        if current_data is not None:
-            _df, _mask, x_data, _y_data, _series = current_data
-            if len(x_data) > 0:
-                self.range_min_value_label.setText(f"{x_data.min():.6g}")
-                self.range_max_value_label.setText(f"{x_data.max():.6g}")
-            else:
-                self.range_min_value_label.setText("—")
-                self.range_max_value_label.setText("—")
-            self.data_points_label.setText(f"{len(x_data)} points")
-
-            minimum_points = self._minimum_fit_points()
-            if len(x_data) < minimum_points:
-                tooltip = f"At least {minimum_points} valid (x, y) data points are required for this fit."
-                self.data_points_label.setStyleSheet(f"color: {warning_fg};")
-                self.data_points_label.setToolTip(tooltip)
-                self.data_points_warning_icon.setToolTip(tooltip)
-                self.data_points_warning_icon.setVisible(True)
-                self.fit_button.setEnabled(False)
-                self.fit_button.setToolTip(tooltip)
-            elif not range_valid:
-                self.data_points_label.setStyleSheet(f"color: {base_fg};")
-                self.data_points_label.setToolTip("")
-                self.data_points_warning_icon.setVisible(False)
-                self.fit_button.setEnabled(False)
-                self.fit_button.setToolTip(self._range_invalid_reason())
-            else:
-                self.data_points_label.setStyleSheet(f"color: {base_fg};")
-                self.data_points_label.setToolTip("")
-                self.data_points_warning_icon.setVisible(False)
-                # Don't re-enable while a fit is already in flight -- this
-                # runs from unrelated range/series-change signals that know
-                # nothing about that state.
-                self.fit_button.setEnabled(self.scipy_available and self._pending_fit_command is None)
-                self.fit_button.setToolTip("")
-        else:
+        if current_data is None:
+            self._data_point_count = None
             tooltip = "Select a chart series with valid data to perform a fit."
             self.range_min_value_label.setText("—")
             self.range_max_value_label.setText("—")
@@ -898,14 +922,30 @@ class FitPanel(SidebarPanel):
             self.data_points_label.setToolTip(tooltip)
             self.data_points_warning_icon.setToolTip(tooltip)
             self.data_points_warning_icon.setVisible(True)
-            self.fit_button.setEnabled(False)
-            self.fit_button.setToolTip(tooltip)
+            return
 
-        if unavailable_reason:
-            # Series-level reason (e.g. no X column): data readouts above may
-            # still be valid for Y alone, but a fit cannot run.
-            self.fit_button.setEnabled(False)
-            self.fit_button.setToolTip(unavailable_reason)
+        _df, _mask, x_data, _y_data, _series = current_data
+        self._data_point_count = len(x_data)
+        if len(x_data) > 0:
+            self.range_min_value_label.setText(f"{x_data.min():.6g}")
+            self.range_max_value_label.setText(f"{x_data.max():.6g}")
+        else:
+            self.range_min_value_label.setText("—")
+            self.range_max_value_label.setText("—")
+        self.data_points_label.setText(f"{len(x_data)} points")
+
+        self._refresh_too_few_points_warning()
+
+    def _refresh_too_few_points_warning(self) -> None:
+        """Mark the number of points when the selected fit needs more; the parameters of a custom function decide how many."""
+        theme_manager = self.app_context.get_manager(ThemeManager)
+        base_fg = theme_manager.get_surface_palette().get("base_fg", "#333333")
+        warning_fg = theme_manager.get_design_tokens().get("status_modified_text", "#B06A00")
+        too_few_reason = self._too_few_points_reason()
+        self.data_points_label.setStyleSheet(f"color: {base_fg if too_few_reason is None else warning_fg};")
+        self.data_points_label.setToolTip(too_few_reason or "")
+        self.data_points_warning_icon.setToolTip(too_few_reason or "")
+        self.data_points_warning_icon.setVisible(too_few_reason is not None)
 
     def _on_fit_type_changed(self):
         """Handle fit type selection change."""
@@ -943,7 +983,6 @@ class FitPanel(SidebarPanel):
         results_text += f"\nData points: {len(results.x_data)}\n"
         results_text += f"Fit points: {len(results.x_fit)}"
 
-        self._set_results_text_style()
         self.results_text.setPlainText(results_text)
 
     def _apply_fit(self):
@@ -1000,10 +1039,11 @@ class FitPanel(SidebarPanel):
         self.fit_results = None
         self.fit_fixed_parameters = None
         self.results_text.clear()
-        self._set_results_text_style()
         self.equation_label.setText("No fit performed")
-        self.apply_button.setEnabled(False)
-        if hasattr(self, "busy_spinner"):
+        self._update_apply_enabled()
+        self._update_readiness()
+        # A fit that is still running keeps its spinner; its completion callback stops it.
+        if self._pending_fit_command is None:
             self.busy_spinner.stop()
 
     def _chart_allows_fit(self) -> bool:
@@ -1020,7 +1060,11 @@ class FitPanel(SidebarPanel):
         and _on_complete, not from a chart_id-only CHART_UPDATED)."""
         allowed = self._chart_allows_fit()
         spec = CHART_TYPE_SPECS[self.current_chart.chart_type] if self.current_chart is not None else None
-        self.apply_button.setToolTip("" if spec is None or allowed else f"Fits aren't available on {spec.display_name} charts.")
+        if spec is not None and not allowed:
+            tooltip = f"Fits aren't available on {spec.display_name} charts."
+        else:
+            tooltip = "Perform a fit first." if self.fit_results is None else ""
+        self.apply_button.setToolTip(tooltip)
         self.apply_button.setEnabled(self.fit_results is not None and allowed and self._pending_fit_command is None)
 
     def load_chart_object(self, chart):
@@ -1219,17 +1263,30 @@ class FitPanel(SidebarPanel):
         self.load_chart_object(chart)
         self._restore_inputs(saved)
 
+    def _on_dataset_changed(self, event_data: dict) -> None:
+        """Check the number of points and the columns again when the data of the selected source changed."""
+        series = self._resolve_selected_series()
+        if series is None or event_data.get("dataset_id") != series.dataset_id:
+            return
+        if self.isVisible():
+            self.update_data_points_display()
+        else:
+            self._needs_data_refresh = True
+
     @override
     def showEvent(self, event):
         """Apply context that was skipped while the panel was hidden: replay
         a pending tab-change event, or -- if only a chart update was
-        skipped -- reload the current chart fresh from the project."""
+        skipped -- reload the current chart fresh from the project. When only
+        the data changed, refresh the readouts."""
         super().showEvent(event)
 
         pending_tab_event = self._pending_tab_event_data
         self._pending_tab_event_data = None
         needs_chart_refresh = self._needs_chart_refresh
         self._needs_chart_refresh = False
+        needs_data_refresh = self._needs_data_refresh
+        self._needs_data_refresh = False
 
         if pending_tab_event is not None:
             self._apply_tab_change(pending_tab_event)
@@ -1239,6 +1296,8 @@ class FitPanel(SidebarPanel):
             saved = self._capture_inputs()
             self.load_chart_object(chart)
             self._restore_inputs(saved)
+        elif needs_data_refresh:
+            self.update_data_points_display()
 
     def _insert_function(self, function_str):
         cursor_pos = self.custom_function_edit.cursorPosition()
@@ -1255,14 +1314,12 @@ class FitPanel(SidebarPanel):
 
     def _perform_fit(self):
         """Create and execute a curve fitting command."""
-        if self._fit_unavailable_reason():
-            return
-        # update_data_points_display() (fired by unrelated range/series
-        # changes while a fit is in flight) re-enables fit_button based only
-        # on data validity, not on whether a fit is already running -- so a
-        # click can still reach here mid-flight. Guard on the pending
-        # command itself rather than trusting the button's enabled state.
         if self._pending_fit_command is not None:
+            return
+        self.update_data_points_display()
+        reason = self._not_ready_reason()
+        if reason is not None:
+            self._show_error(reason)
             return
 
         current_data = self.get_current_data()
@@ -1298,6 +1355,7 @@ class FitPanel(SidebarPanel):
             # Recompute from the current chart/selection: the chart may have
             # switched to an unsupported one while the fit was in flight.
             self.update_data_points_display()
+            self._update_apply_enabled()
 
             # Drop the result if the user is on a different tab, or the project was
             # edited, since the fit started. Returning to the same tab keeps it,
@@ -1328,8 +1386,7 @@ class FitPanel(SidebarPanel):
             if result is not CommandResult.SUCCESS:
                 self.logger.error("PerformFitCommand failed: %s", command.error_message)
                 self._clear_results()
-                self.results_text.setPlainText(self._fit_failure_text(command))
-                self._set_results_text_style("red")
+                self._show_error(self._fit_failure_text(command))
                 return
 
             self.fit_results = command.result
@@ -1364,7 +1421,7 @@ class FitPanel(SidebarPanel):
         # Disable Apply too: it's bound to the *previous* self.fit_results,
         # which must not be committable while a new fit is still computing.
         apply_was_enabled = self.apply_button.isEnabled()
-        self.fit_button.setEnabled(False)
+        self._update_readiness()
         self.apply_button.setEnabled(False)
         self.busy_spinner.start()
 

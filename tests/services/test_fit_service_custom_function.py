@@ -74,3 +74,52 @@ def test_custom_function_parameter_takes_precedence_over_function_name():
 
     x = np.linspace(0.0, 1.0, 4)
     np.testing.assert_allclose(func(x, 3.0), 3.0 * x)
+
+
+@pytest.mark.parametrize(
+    ("function", "parameters", "fixed"),
+    [
+        ("a*x + b", "a, b", ""),
+        (" a*np.exp(-b*x) ", " a ,b ", "b=2.1"),
+        ("a*arctan2(x, 1) + k", "a", "k=3"),  # a fixed value may name a constant that is not a parameter
+        ("a*np.sum([x**n for n in np.arange(3)], axis=0)", "a", None),
+        ("(lambda t: a*t)(x)", "a", None),
+        ("a*x", "a", "just text"),  # the fit ignores an item without "="
+    ],
+)
+def test_a_usable_custom_function_has_no_problem(function, parameters, fixed):
+    assert FitService().custom_function_problem(function, parameters, fixed) is None
+
+
+@pytest.mark.parametrize(
+    ("function", "parameters", "fixed", "part"),
+    [
+        (None, None, None, "enter a custom function"),
+        ("   ", "a", None, "enter a custom function"),
+        ("a*x", "  ", None, "enter the parameter names"),
+        ("a*x +", "a", None, "typo"),
+        ("a = x", "a", None, "typo"),
+        ("a*x", "a,", None, "missing next to a comma"),
+        ("a*x", "a, 1b", None, "'1b' is not a valid parameter name"),
+        ("a*x", "a, lambda", None, "'lambda' is not a valid parameter name"),
+        ("a*x", "a, x", None, "'x' stands for the X values"),
+        ("a*x", "a, a", None, "'a' is listed twice"),
+        ("a*x + b", "a", None, "'b' in the custom function"),
+        ("open('f')", "a", None, "'open' in the custom function"),
+        ("a*x", "a", "a=", "'a' must be a number"),
+        ("a*x", "a", "a=1", "must remain free"),
+    ],
+)
+def test_a_custom_function_problem_names_what_to_correct(function, parameters, fixed, part):
+    problem = FitService().custom_function_problem(function, parameters, fixed)
+    assert problem is not None
+    assert part in problem
+
+
+def test_checking_a_custom_function_does_not_evaluate_it(monkeypatch):
+    monkeypatch.setattr("builtins.eval", lambda *_args: pytest.fail("the custom function was evaluated"))
+    assert FitService().custom_function_problem("a*x", "a", None) is None
+
+
+def test_fixed_parameters_are_not_free():
+    assert FitService().custom_free_parameters("a, b, c", "b=1, k=2") == ["a", "c"]

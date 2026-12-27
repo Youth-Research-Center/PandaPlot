@@ -55,6 +55,7 @@ from pandaplot.gui.components.sidebar.chart.chart_series_context_mixin import (
 )
 from pandaplot.gui.components.sidebar.chart.series_result_messages import format_series_point
 from pandaplot.gui.components.sidebar.chart.series_source_picker import (
+    missing_source_reason,
     populate_chart_target_combo,
     populate_series_fit_sources,
     refresh_chart_target_combo_preserving_selection,
@@ -63,7 +64,10 @@ from pandaplot.gui.components.sidebar.chart.series_source_picker import (
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.signal.signal_panel import SignalPanel
 from pandaplot.gui.components.sidebar.signal.signal_parameter_widgets import (
+    RESULTS_ADDED_REASON,
+    RUN_FIRST_REASON,
     build_signal_parameter_widgets,
+    connect_signal_parameter_changes,
 )
 from pandaplot.models.events import DatasetEvents
 from pandaplot.models.project.items.chart import Chart
@@ -87,6 +91,8 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self.last_result: SignalAnalysisResult | None = None
         self._last_run_params = None
         self._pending_command = None
+        # Why "Add to Project" has nothing to add, besides the inputs themselves; None once a result can be added.
+        self._add_blocked_reason: str | None = RUN_FIRST_REASON
 
         # Set while an in-flight add_results_to_project() dispatch has
         # quick-plot enabled, so _on_chart_updated() can recognize the
@@ -255,6 +261,8 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self.start_index.valueChanged.connect(self._on_segment_changed)
         self.end_index.valueChanged.connect(self._on_segment_changed)
         self.plot_result_cb.toggled.connect(self._update_plot_target_visibility)
+        self.plot_result_cb.toggled.connect(self._update_readiness)
+        self.plot_target_combo.currentIndexChanged.connect(self._update_readiness)
 
     # -- dynamic parameters ---------------------------------------------------
 
@@ -300,6 +308,43 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self.distance_spin = widgets.get("distance")
         self.prominence_spin = widgets.get("prominence")
         self.threshold_spin = widgets.get("threshold")
+
+        connect_signal_parameter_changes(widgets, self._update_readiness)
+
+    # -- readiness -------------------------------------------------------------
+
+    def _not_ready_reason(self) -> str | None:
+        """Why the analysis cannot run yet, or `None` when it can.
+
+        Checks the inputs only: whether the values of the series suit the method (dates as Y values, fewer points than
+        the segment size) is known only after Run resolved them.
+        """
+        reason = missing_source_reason(self.current_chart, self.source_combo)
+        if reason is not None:
+            return reason
+        # With a maximum of 0 there is no segment to choose: running explains what is wrong with the values.
+        if self.end_index.maximum() > 0 and self.end_index.value() <= self.start_index.value():
+            return "End index must be greater than start index."
+        return None
+
+    def _update_readiness(self) -> None:
+        """Enable Run and Add to Project for the current inputs; neither can start while a Run/Add command is in flight.
+
+        The panel text shows only why Run is not ready. What Add to Project waits for is on its tooltip, and the empty
+        results area already asks for a run.
+        """
+        reason = self._not_ready_reason()
+        self._show_readiness(reason, self.run_btn)
+        add_reason = reason or self._add_blocked_reason
+        self.add_btn.setToolTip(add_reason or "")
+        self.add_btn.setEnabled(add_reason is None and self._pending_command is None)
+        if self._pending_command is not None:
+            self.run_btn.setEnabled(False)
+
+    def _set_add_blocked(self, reason: str | None) -> None:
+        """Record why there is no result to add (`None` when there is one) and update the buttons."""
+        self._add_blocked_reason = reason
+        self._update_readiness()
 
     # -- sampling-rate pre-fill ----------------------------------------------
 
@@ -443,29 +488,29 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         dispatch_params = self._get_dispatch_params()
         dispatch_generation = self._generation
 
-        self.run_btn.setEnabled(False)
-        self.add_btn.setEnabled(False)
-        self.busy_spinner.start()
         self._pending_command = command  # keep alive until on_complete fires
+        self._update_readiness()
+        self.busy_spinner.start()
 
         def _on_complete(result, error):
             self.busy_spinner.stop()
+            self._pending_command = None
             # Restore Run from the current source context rather than
             # unconditionally re-enabling it -- the user may have navigated
             # to a chart/tab with no eligible source while this was running.
-            self.run_btn.setEnabled(self.source_combo.count() > 0)
-            self._pending_command = None
+            self._update_readiness()
 
             if self._generation != dispatch_generation or self._get_dispatch_params() != dispatch_params:
                 self.logger.info(
                     "Discarding stale chart signal analysis preview: dispatch parameters changed."
                 )
+                self._set_add_blocked(RUN_FIRST_REASON)
                 return
 
             if error is not None:
                 self.last_result = None
                 self._last_run_params = None
-                self.add_btn.setEnabled(False)
+                self._set_add_blocked(RUN_FIRST_REASON)
                 self._show_error(f"Analysis failed: {error}")
                 return
 
@@ -474,15 +519,24 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             try:
                 self.results_text.setPlainText(SignalPanel._format_result(result))
                 self.status_message.clear()
-                self.add_btn.setEnabled(True)
+                self._set_add_blocked(None)
             except Exception as e:
                 self.last_result = None
                 self._last_run_params = None
-                self.add_btn.setEnabled(False)
+                self._set_add_blocked(RUN_FIRST_REASON)
                 self.logger.exception("Chart signal analysis panel failed to show the result")
                 self._show_error(f"Analysis failed: {describe_error(e).inline_text}")
 
-        command.run_analysis_async(_on_complete)
+        try:
+            command.run_analysis_async(_on_complete)
+        except Exception as e:  # a failed dispatch must release the busy state, or Run stays dead
+            self.logger.exception("Failed to start chart signal analysis")
+            self.busy_spinner.stop()
+            self._pending_command = None
+            self.last_result = None
+            self._last_run_params = None
+            self._set_add_blocked(RUN_FIRST_REASON)
+            self._show_error(f"Analysis failed: {describe_error(e).inline_text}")
 
     def add_results_to_project(self):
         # See the matching guard/comment in run_analysis(): Run and Add
@@ -522,10 +576,8 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
                 success = executor.execute_command(apply_command)
 
             if success:
+                self._set_add_blocked(RESULTS_ADDED_REASON)
                 self.status_message.set_message(StatusKind.SUCCESS, "Results added to project")
-                self.add_btn.setEnabled(False)
-            else:
-                self.add_btn.setEnabled(True)
             return
 
         command = self._build_command()
@@ -539,18 +591,13 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         # dispatch parameters are current now -- skip it if any changed.
         dispatch_generation = self._generation
 
-        self.run_btn.setEnabled(False)
-        self.add_btn.setEnabled(False)
-        self.busy_spinner.start()
         self._pending_command = command
+        self._update_readiness()
+        self.busy_spinner.start()
         self._pending_quick_plot = command.plot_result
 
         def _on_complete(result):
             self.busy_spinner.stop()
-            # Restore Run from the current source context rather than
-            # unconditionally re-enabling it -- see the matching comment in
-            # run_analysis().
-            self.run_btn.setEnabled(self.source_combo.count() > 0)
             self._pending_command = None
             # The one benign self-caused CHART_UPDATED this dispatch could
             # produce (see _on_chart_updated()) has either already arrived
@@ -563,12 +610,14 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
                 self.logger.info(
                     "Not displaying chart signal analysis commit result: dispatch parameters changed."
                 )
+                self._set_add_blocked(RUN_FIRST_REASON)
             elif result is CommandResult.SUCCESS:
                 self.last_result = command.result
                 self._last_run_params = current_params
+                self._set_add_blocked(RESULTS_ADDED_REASON)
                 self.status_message.set_message(StatusKind.SUCCESS, "Results added to project")
             else:
-                self.add_btn.setEnabled(True)  # let the user retry
+                self._set_add_blocked(None)  # let the user retry
 
             # Chart-update replay must run before the tab-change replay:
             # both can be queued together (quick-plotting onto the current
@@ -600,9 +649,8 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             # be mistaken for this (failed, never-dispatched) commit's own
             # event and wrongly skip invalidation.
             self.busy_spinner.stop()
-            self.run_btn.setEnabled(True)
-            self.add_btn.setEnabled(True)
             self._pending_command = None
+            self._set_add_blocked(None)
             self._pending_quick_plot = False
             # Same replay-ordering reason as in _on_complete above: chart
             # updates first, tab change last.
@@ -629,8 +677,7 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
 
         self.last_result = None
         self._last_run_params = None
-        if hasattr(self, "add_btn"):
-            self.add_btn.setEnabled(False)
+        self._set_add_blocked(RUN_FIRST_REASON)
         # Don't stop the busy spinner while a Run/Add computation is still
         # in flight (this is called from the Clear button and from every
         # analysis-method change) -- it must keep reflecting that until the
@@ -693,10 +740,12 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self.end_index.setValue(last)
         self._update_range_labels()
         self._refresh_sampling_rate_default()
+        self._update_readiness()
 
     def _on_segment_changed(self):
         self._update_range_labels()
         self._refresh_sampling_rate_default()
+        self._update_readiness()
 
     def _format_point(self, point: tuple[float | pd.Timestamp | pd.Timedelta, float] | None) -> str:
         if point is None:
@@ -756,15 +805,8 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             self.last_result = None
             self._last_run_params = None
             self._generation += 1
-            if hasattr(self, "add_btn"):
-                self.add_btn.setEnabled(False)
+            self._add_blocked_reason = RUN_FIRST_REASON
         has_sources, any_series_excluded = populate_series_fit_sources(self.source_combo, self.current_chart, app_context=self.app_context)
-        # A tab switch while a Run/Add-to-Project computation is still in
-        # flight (for whatever chart/source was previously selected) must
-        # not re-enable the Run button -- _pending_command's own guard would
-        # silently no-op the click until that computation's on_complete
-        # fires and re-enables it for real.
-        self.run_btn.setEnabled(has_sources and self._pending_command is None)
         self.source_hint.setText(
             series_source_hint(has_sources=has_sources, any_series_excluded=any_series_excluded)
         )

@@ -457,7 +457,7 @@ class TestChartAnalysisPanelStatusMessage:
         panel.preview()
 
         assert panel.status_message.kind() is StatusKind.ERROR
-        assert panel.status_message.message() == "Select a series to analyze."
+        assert panel.status_message.message() == "No chart selected."
         assert panel.preview_text.toPlainText() == ""
 
     def test_apply_without_a_series_is_an_error_status(self, app_context):
@@ -466,7 +466,7 @@ class TestChartAnalysisPanelStatusMessage:
         panel.apply()
 
         assert panel.status_message.kind() is StatusKind.ERROR
-        assert panel.status_message.message() == "Select a series to analyze."
+        assert panel.status_message.message() == "No chart selected."
 
     def test_preview_error_is_an_error_status(self, panel, monkeypatch):
         monkeypatch.setattr(AnalyzeChartSeriesCommand, "run_analysis", Mock(side_effect=ValueError("bad <b>input</b>")))
@@ -522,8 +522,8 @@ class TestChartAnalysisPanelStatusMessage:
         assert panel.status_message.kind() is StatusKind.SUCCESS
         assert panel.preview_text.toPlainText() == ""
 
-    def test_clear_inputs_clears_the_status_message(self, app_context):
-        panel = ChartAnalysisPanel(app_context)
+    def test_clear_inputs_clears_the_status_message(self, panel, monkeypatch):
+        monkeypatch.setattr(AnalyzeChartSeriesCommand, "run_analysis", Mock(side_effect=ValueError("bad input")))
         panel.preview()
         assert panel.status_message.kind() is StatusKind.ERROR
 

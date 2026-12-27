@@ -4,7 +4,8 @@ statistics (mean, standard deviation, quartiles, etc.) for dataset columns,
 previewing a report, and adding the results to the project as data.
 """
 
-from typing import override
+import weakref
+from typing import Any, override
 
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (
@@ -25,7 +26,7 @@ from pandaplot.gui.components.common.number_input import IntegerInput
 from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.components.common.status_message import StatusKind, StatusMessage
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
-from pandaplot.models.events import DatasetOperationEvents, UIEvents
+from pandaplot.models.events import DatasetEvents, DatasetOperationEvents, UIEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.help.help_types import PANEL_TOPIC_DESCRIPTIVE
@@ -43,6 +44,8 @@ class DescriptiveStatsPanel(SidebarPanel):
         self.current_dataset: Dataset | None = None
         self.current_dataset_id: str | None = None
         self.last_result: DescriptiveStatsResult | None = None
+        # What `last_result` was calculated from (see _current_inputs), to notice when it is out of date.
+        self._result_inputs: dict[str, Any] | None = None
 
         self._initialize()
 
@@ -162,8 +165,35 @@ class DescriptiveStatsPanel(SidebarPanel):
             return "Please select at least one column."
         return None
 
+    @staticmethod
+    def _comparable_columns(columns: list[str]) -> list[str]:
+        """`columns` in one order, because the order of selecting them makes no difference."""
+        return sorted(columns)
+
+    def _current_inputs(self) -> dict[str, Any]:
+        """Everything the preview depends on, for comparison with the inputs of the last computation.
+
+        The dataset object is part of it, because a reloaded project or an undone delete brings back the same ID. Whether
+        a report note is added too does not change the statistics, so it is left out.
+        """
+        return {
+            "dataset_id": self.current_dataset_id,
+            "dataset": weakref.ref(self.current_dataset) if self.current_dataset is not None else None,
+            "columns": self._comparable_columns(self._selected_columns()),
+            "digits": self.digits_spin.value(),
+        }
+
+    def _drop_result(self) -> None:
+        """Forget the last result and remove its report, which no longer describes the inputs."""
+        self.last_result = None
+        self._result_inputs = None
+        self.results_text.clear()
+
     def _update_readiness(self) -> None:
         """Enable Compute for valid inputs, and Add to Project once statistics have also been computed."""
+        # Without a dataset (another kind of tab is active) nothing replaced the inputs, so the result waits for the way back.
+        if self.last_result is not None and self.current_dataset_id is not None and self._current_inputs() != self._result_inputs:
+            self._drop_result()
         reason = self._not_ready_reason()
         self._show_readiness(reason, self.run_btn, self.add_btn)
         if reason is None and self.last_result is None:
@@ -200,12 +230,13 @@ class DescriptiveStatsPanel(SidebarPanel):
             result = command.compute()
         except Exception as e:
             self.logger.exception("Descriptive statistics failed")
-            self.last_result = None
+            self._drop_result()
             self._update_readiness()
             self._show_status(StatusKind.ERROR, f"Computation failed: {describe_error(e).inline_text}")
             return
 
         self.last_result = result
+        self._result_inputs = self._current_inputs()
         self.status_message.clear()
         self._update_readiness()
         self.results_text.setPlainText(result.report())
@@ -218,6 +249,7 @@ class DescriptiveStatsPanel(SidebarPanel):
         executed = self.app_context.get_command_executor().execute_command(command)
         if executed and command.result_dataset_id:
             self.last_result = command.result
+            self._result_inputs = self._current_inputs()
             name = command.result.result_name() if command.result else "results"
             report = command.result.report() if command.result else ""
             self.results_text.setPlainText(report)
@@ -226,9 +258,8 @@ class DescriptiveStatsPanel(SidebarPanel):
             self._show_status(StatusKind.ERROR, "Failed to add results. Please check your selection.")
 
     def clear(self):
-        self.results_text.clear()
+        self._drop_result()
         self.status_message.clear()
-        self.last_result = None
         self._update_readiness()
 
     # ------------------------------------------------------------------
@@ -277,6 +308,9 @@ class DescriptiveStatsPanel(SidebarPanel):
             (DatasetOperationEvents.DATASET_COLUMN_ADDED, self.on_columns_changed),
             (DatasetOperationEvents.DATASET_COLUMN_REMOVED, self.on_columns_changed),
             (DatasetOperationEvents.DATASET_COLUMN_RENAMED, self.on_columns_changed),
+            (DatasetEvents.DATASET_DATA_CHANGED, self.on_dataset_data_changed),
+            (DatasetOperationEvents.DATASET_ROW_ADDED, self.on_dataset_data_changed),
+            (DatasetOperationEvents.DATASET_ROW_REMOVED, self.on_dataset_data_changed),
         ])
 
     def on_tab_changed(self, event_data):
@@ -300,12 +334,22 @@ class DescriptiveStatsPanel(SidebarPanel):
         """Rebuild the column list after a column is added, removed or renamed, keeping the user's columns."""
         if event_data.get("dataset_id") != self.current_dataset_id:
             return
+        if self._result_inputs is not None:
+            self._result_inputs["columns"] = self._comparable_columns(
+                self._follow_column_rename(self._result_inputs["columns"], event_data)
+            )
         kept = self._follow_column_rename(self._selected_columns(), event_data)
         self._refresh_inputs(keep=kept)
         if self._column_selection_changed(kept, self._selected_columns()):
             # A computed column is gone (or an empty selection became select-all),
             # so the shown result no longer matches the selection.
             self.clear()
+
+    def on_dataset_data_changed(self, event_data: dict) -> None:
+        """Remove a result that was calculated from values that have changed since."""
+        if self._result_inputs is not None and event_data.get("dataset_id") == self._result_inputs["dataset_id"]:
+            self._drop_result()
+            self._update_readiness()
 
     # ------------------------------------------------------------------
     # Helpers / theming

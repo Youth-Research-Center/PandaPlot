@@ -14,7 +14,8 @@ label | "<b>Variables</b>: <code>x</code> and <code>y</code> are the series' ful
 group | "Result" |
 text | "Dataset name:" | value="" placeholder="Signal (Y transformed)"
 group | "Preview" |
-button | "Preview" |
+button | "Preview" | disabled
+label | "Please enter an expression." |
 text | "" | value="" placeholder="Preview results will appear here..." read-only
-button | "Apply" |
+button | "Apply" | disabled
 button | "Clear" |
