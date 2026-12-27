@@ -10,9 +10,12 @@ from typing import override
 from pandaplot.analysis import DescriptiveStatsEngine, DescriptiveStatsResult
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import add_items, latest
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData, ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import DatasetEvents, ProjectEvents
 from pandaplot.models.project.items import Dataset, Note
+from pandaplot.models.project.project import Project
 from pandaplot.models.state import AppContext, AppState
 from pandaplot.utils.errors import UserFacingError
 
@@ -49,6 +52,8 @@ class DescriptiveStatsCommand(Command):
 
         # State for undo/redo.
         self.result_dataset_id: str | None = None
+        self._dataset: Dataset | None = None
+        self._note: Note | None = None
         self.report_note_id: str | None = None
         self.result: DescriptiveStatsResult | None = None
 
@@ -96,16 +101,9 @@ class DescriptiveStatsCommand(Command):
                 data=self.result.to_dataframe(),
                 source_file=None,
             )
-            project.add_item(dataset, parent_id=self.folder_id)
-            self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, {
-                "project": project,
-                "dataset_id": self.result_dataset_id,
-                "dataset_name": name,
-                "folder_id": self.folder_id,
-                "dataset_data": dataset.data,
-            })
 
             # Optional written report note.
+            note = None
             if self.include_report:
                 report_name = self.result.report_name()
                 self.report_note_id = str(uuid.uuid4())
@@ -114,14 +112,10 @@ class DescriptiveStatsCommand(Command):
                     name=report_name,
                     content=self.result.report(),
                 )
-                project.add_item(note, parent_id=self.folder_id)
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                    "project": project,
-                    "note_id": self.report_note_id,
-                    "note_name": report_name,
-                    "folder_id": self.folder_id,
-                    "note": note,
-                })
+
+            add_items(project, [dataset] if note is None else [dataset, note], self.folder_id)
+            self._dataset, self._note = dataset, note
+            self._announce_created(project)
 
             self.logger.info("Created descriptive stats results '%s' (%s)", name, self.result_dataset_id)
             return CommandResult.SUCCESS
@@ -142,25 +136,24 @@ class DescriptiveStatsCommand(Command):
                 )
                 return CommandResult.FAILURE
 
+            if self._note is not None:
+                self._note = latest(project, self._note)
+            if self._dataset is not None:
+                self._dataset = latest(project, self._dataset)
+
             if self.report_note_id:
                 note = project.find_item(self.report_note_id)
                 if note:
+                    removed_note = ProjectItemRemovedData.for_item(project, note)
                     project.remove_item(note)
-                    self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                        "project": project,
-                        "note_id": self.report_note_id,
-                        "note": note,
-                    })
+                    self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed_note.to_dict())
 
             if self.result_dataset_id:
                 dataset = project.find_item(self.result_dataset_id)
                 if dataset:
+                    removed_dataset = DatasetDeletedData.for_item(project, dataset)
                     project.remove_item(dataset)
-                    self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, {
-                        "project": project,
-                        "dataset_id": self.result_dataset_id,
-                        "dataset_name": dataset.name,
-                    })
+                    self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, removed_dataset.to_dict())
 
             self.logger.info("Undone descriptive stats results '%s'", self.result_dataset_id)
             return CommandResult.SUCCESS
@@ -170,7 +163,29 @@ class DescriptiveStatsCommand(Command):
 
     @override
     def redo(self) -> CommandResult:
-        return self.execute()
+        """Put the items execute() created back, without computing them again."""
+        if self._dataset is None:
+            self.logger.warning("DescriptiveStatsCommand.redo: cannot redo, execute() never created results")
+            return CommandResult.FAILURE
+        try:
+            project = get_current_project(self.app_context)
+            if project is None:
+                self.logger.warning("DescriptiveStatsCommand.redo: no project loaded")
+                return CommandResult.ABORTED
+            items = [self._dataset] if self._note is None else [self._dataset, self._note]
+            add_items(project, items, self.folder_id)
+            self._announce_created(project)
+            return CommandResult.SUCCESS
+        except Exception as e:
+            self.logger.exception("Failed to redo descriptive statistics")
+            self.ui_controller.show_error_message("Redo Error", "Couldn't redo the descriptive statistics.", error=e)
+            return CommandResult.ABORTED
+
+    def _announce_created(self, project: Project) -> None:
+        assert self._dataset is not None
+        self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(project, self._dataset).to_dict())
+        if self._note is not None:
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, self._note).to_dict())
 
     @override
     def cleanup(self) -> None:
@@ -180,6 +195,8 @@ class DescriptiveStatsCommand(Command):
         self.result_dataset_id = None
         self.report_note_id = None
         self.result = None
+        self._dataset = None
+        self._note = None
 
     def _get_source_dataset(self) -> Dataset | None:
         project = get_current_project(self.app_context)

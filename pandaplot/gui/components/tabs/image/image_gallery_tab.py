@@ -174,15 +174,13 @@ class ImageGalleryTab(PWidget):
         # event anywhere in the project.
         self._thumbnail_cache: dict[str, QPixmap | None] = {}
         # Ids of the CURRENT gallery's children as of the last successful
-        # _populate_grid() call. Some PROJECT_ITEM_REMOVED events (e.g.
-        # undo of an import or of a gallery creation) fire *after* the item
-        # has already been removed from self.current_gallery, carrying only
-        # the removed item's own id and no parent_id -- so matching against
-        # current children alone would miss them. Keeping this snapshot
-        # lets _event_concerns_this_gallery still recognize such ids as
-        # "was ours as of last populate". Reset whenever current_gallery
-        # changes (a stale snapshot from a different gallery level must not
-        # leak into this one's filter).
+        # _populate_grid() call. An event that names only an item id can arrive
+        # *after* the item has left self.current_gallery, so matching against
+        # current children alone would miss it. This snapshot lets
+        # _event_concerns_this_gallery still recognize such an id as "was ours
+        # as of last populate". Reset whenever current_gallery changes (a stale
+        # snapshot from a different gallery level must not leak into this one's
+        # filter).
         self._last_child_ids: set[str] = set()
         self._sort_field: str = "name"
         self._sort_ascending: bool = True
@@ -470,6 +468,10 @@ class ImageGalleryTab(PWidget):
             value = event_data.get(key)
             if value is not None and value == self.current_gallery.id:
                 return True
+
+        # Before the parent test: removing (or restoring) the displayed gallery names its container as parent.
+        if event_data.get("item_id") == self.current_gallery.id:
+            return True
 
         parent_id = event_data.get("parent_id")
         if parent_id is not None:

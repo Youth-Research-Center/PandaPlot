@@ -13,6 +13,8 @@ from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.commands.project.item_replay import latest
+from pandaplot.models.events.event_data import DatasetCreatedData, DatasetDeletedData
 from pandaplot.models.events.event_types import DatasetEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.state import AppContext, AppState
@@ -45,19 +47,7 @@ class AddImportedDatasetsCommand(Command):
         try:
             for dataset in self.datasets:
                 project.add_item(dataset, parent_id=self.folder_id)
-                # TODO(#219): migrate to item created and create data class
-                self.app_state.event_bus.emit(
-                    DatasetEvents.DATASET_CREATED,
-                    {
-                        "project": project,
-                        "dataset_id": dataset.id,
-                        "dataset_name": dataset.name,
-                        "folder_id": self.folder_id,
-                        "dataset_data": dataset.data,
-                        "file_path": self.file_path,
-                        "dataframe": dataset.data,
-                    },
-                )
+                self.app_state.event_bus.emit(DatasetEvents.DATASET_CREATED, DatasetCreatedData.for_item(project, dataset).to_dict())
             self.logger.info("AddImportedDatasetsCommand: added %d dataset(s)", len(self.datasets))
             return CommandResult.SUCCESS
         except Exception:
@@ -71,14 +61,13 @@ class AddImportedDatasetsCommand(Command):
             self.logger.warning("AddImportedDatasetsCommand.undo: no project is currently loaded")
             return CommandResult.FAILURE
         try:
+            self.datasets = [latest(project, dataset) for dataset in self.datasets]
             for dataset_id in self.dataset_ids:
                 dataset = project.find_item(dataset_id)
                 if dataset:
+                    removed = DatasetDeletedData.for_item(project, dataset)
                     project.remove_item(dataset)
-                self.app_state.event_bus.emit(
-                    DatasetEvents.DATASET_DELETED,
-                    {"project": project, "dataset_id": dataset_id, "dataset_data": None},
-                )
+                    self.app_state.event_bus.emit(DatasetEvents.DATASET_DELETED, removed.to_dict())
             self.logger.info("AddImportedDatasetsCommand: undid addition of %d dataset(s)", len(self.dataset_ids))
             return CommandResult.SUCCESS
         except Exception:

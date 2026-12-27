@@ -384,8 +384,7 @@ class TestTransformChartSeriesCommand:
     def test_execute_emits_the_generic_project_item_added_event(self, ctx):
         """The project explorer tree and other item-type-agnostic listeners
         (e.g. tab_container's item-removed tab closer) key off the generic
-        ProjectEvents, not the narrower DatasetEvents.DATASET_CREATED/DELETED
-        -- see import_data_command.py's TODO(#219) migration note."""
+        ProjectEvents, not the narrower DatasetEvents.DATASET_CREATED/DELETED."""
         app_context, project = ctx
         command = _cmd(ctx)
         command.execute()
@@ -397,8 +396,8 @@ class TestTransformChartSeriesCommand:
                 "item_id": command.result_dataset_id,
                 "item_type": "dataset",
                 "item_name": new_dataset.name,
+                "parent_id": project.root.id,
                 "item": new_dataset,
-                "folder_id": None,
             },
         )
 
@@ -415,6 +414,8 @@ class TestTransformChartSeriesCommand:
                 "item_id": command.result_dataset_id,
                 "item_type": "dataset",
                 "item_name": dataset_name,
+                "parent_id": project.root.id,
+                "item_data": None,
             },
         )
 
@@ -434,12 +435,12 @@ class TestTransformChartSeriesCommand:
         new_dataset = project.find_item(command.result_dataset_id)
         assert new_dataset.parent_id == "folder-1"
 
-    def test_emitted_folder_id_falls_back_to_none_when_the_requested_folder_is_gone(self, ctx):
+    def test_emitted_parent_id_is_the_root_when_the_requested_folder_is_gone(self, ctx):
         """project.add_item() silently places the dataset at the project
         root if folder_id no longer resolves to a real folder (e.g. the
         folder was deleted between an undo and a redo) -- the emitted
-        event must report that as folder_id=None (the "no folder"
-        convention), not the stale, now-nonexistent folder id."""
+        event must report the root, where the dataset really is, not the
+        stale, now-nonexistent folder id."""
         app_context, project = ctx
         command = TransformChartSeriesCommand(
             app_context, "chart-1", source_index=0,
@@ -455,8 +456,8 @@ class TestTransformChartSeriesCommand:
                 "item_id": command.result_dataset_id,
                 "item_type": "dataset",
                 "item_name": new_dataset.name,
+                "parent_id": project.root.id,
                 "item": new_dataset,
-                "folder_id": None,
             },
         )
 
