@@ -1,34 +1,43 @@
-"""Application version and metadata, sourced from pyproject.toml.
+"""Application version and metadata, with ``[project]`` in pyproject.toml as the single source.
 
-Reads directly from pyproject.toml rather than importlib.metadata since the
-app is normally run from source (not installed as a package), so package
-metadata isn't available. Falls back to hardcoded values if the file can't
-be read (e.g. a future frozen/packaged build).
+Read from the metadata of the installed ``pandaplot`` distribution (a wheel, the
+editable install ``uv sync`` makes, or an installer build that includes it), and
+from pyproject.toml itself when running from a checkout that is not installed.
 """
 
 import tomllib
+from importlib.metadata import PackageNotFoundError, metadata
 from pathlib import Path
 
-FALLBACK_NAME = "PandaPlot"
-FALLBACK_VERSION = "0.1.0"
+FALLBACK_VERSION = "0+unknown"
 FALLBACK_DESCRIPTION = (
-    "PandaPlot is educational scientific visualization and analysis application "
-    "built with Python. The project is open source and welcomes contribution."
+    "PandaPlot is an educational scientific visualization and analysis application "
+    "built with Python. The project is open source and welcomes contributions."
 )
+_PYPROJECT_PATH = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
 
-def _load_project_metadata() -> dict:
+def _load_project_metadata(pyproject_path: Path = _PYPROJECT_PATH) -> tuple[str, str]:
+    """Return the application's version and description.
+
+    Args:
+        pyproject_path: The file to read when the distribution is not installed.
+
+    Returns:
+        The version and the description; the fallback constants when neither source is available.
+    """
     try:
-        pyproject_path = Path(__file__).resolve().parent.parent / "pyproject.toml"
+        installed = metadata("pandaplot")
+        return installed["Version"], installed["Summary"]
+    except PackageNotFoundError:
+        pass
+    try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
-        return data.get("project", {})
-    except Exception:  # noqa: BLE001 -- Best-effort metadata read; falls back to an empty dict if pyproject.toml is missing/malformed
-        return {}
+            project = tomllib.load(f)["project"]
+        return project["version"], project["description"]
+    except (OSError, tomllib.TOMLDecodeError, KeyError):
+        return FALLBACK_VERSION, FALLBACK_DESCRIPTION
 
 
-_project = _load_project_metadata()
-
-__version__ = _project.get("version", FALLBACK_VERSION)
+__version__, __description__ = _load_project_metadata()
 __app_name__ = "PandaPlot"
-__description__ = _project.get("description", FALLBACK_DESCRIPTION)

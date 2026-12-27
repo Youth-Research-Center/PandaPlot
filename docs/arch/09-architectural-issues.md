@@ -27,7 +27,7 @@ The `UIController` is used inside commands to show error dialogs. The correct fi
 
 ## HIGH: `CommandExecutor` ignores the return value of `execute()`
 
-**File:** [commands/command_executor.py:35-38](../../pandaplot/commands/command_executor.py)
+**File:** [commands/command_executor.py:35-38](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/command_executor.py)
 
 ```python
 command.execute()          # Returns bool — True = success, False = failure
@@ -40,7 +40,7 @@ When a command returns `False` (e.g., dataset not found, validation failed), the
 
 ## HIGH: `undo()` and `redo()` pop the command before calling it
 
-**File:** [commands/command_executor.py:74-76](../../pandaplot/commands/command_executor.py), [102-104](../../pandaplot/commands/command_executor.py)
+**File:** [commands/command_executor.py:74-76](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/command_executor.py), [102-104](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/command_executor.py)
 
 ```python
 command = self.undo_stack.pop()   # Command removed from stack BEFORE undo runs
@@ -54,7 +54,7 @@ If `command.undo()` raises an exception, the command has already been removed fr
 
 ## MEDIUM: `EditCommand.undo()` has no error handling and assumes `self.dataset` is set
 
-**File:** [commands/project/dataset/edit_command.py:76-82](../../pandaplot/commands/project/dataset/edit_command.py)
+**File:** [commands/project/dataset/edit_command.py:76-82](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/project/dataset/edit_command.py)
 
 ```python
 def undo(self):
@@ -68,7 +68,7 @@ def undo(self):
 
 ## RESOLVED: `PerformFitCommand` was not a Command and had no logic
 
-**File:** [commands/project/fit/perform_fit_command.py](../../pandaplot/commands/project/fit/perform_fit_command.py)
+**File:** [commands/project/fit/perform_fit_command.py](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/project/fit/perform_fit_command.py)
 
 `PerformFitCommand` used to be a 9-line stub that didn't extend `Command`, had no `execute()`/`undo()`/`redo()`, held a reference to a GUI panel, and wasn't wired into `CommandExecutor`. It is now a `BackgroundTaskCommand` that `FitPanel` runs through `CommandExecutor` (see the #283 section below). It computes a preview only, so it deliberately takes no undo slot; applying a fit to a chart goes through the undoable `ApplyFitCommand`.
 
@@ -76,7 +76,7 @@ def undo(self):
 
 ## RESOLVED: Analysis operations blocked the Qt main thread
 
-**Files:** [commands/project/dataset/analysis_command.py](../../pandaplot/commands/project/dataset/analysis_command.py), [commands/project/dataset/signal_analysis_command.py](../../pandaplot/commands/project/dataset/signal_analysis_command.py), [commands/project/fit/perform_fit_command.py](../../pandaplot/commands/project/fit/perform_fit_command.py)
+**Files:** [commands/project/dataset/analysis_command.py](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/project/dataset/analysis_command.py), [commands/project/dataset/signal_analysis_command.py](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/project/dataset/signal_analysis_command.py), [commands/project/fit/perform_fit_command.py](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/project/fit/perform_fit_command.py)
 
 `AnalysisCommand`, `SignalAnalysisCommand`, and `PerformFitCommand` used to call `AnalysisEngine`/`SignalEngine`/`FitService` synchronously inside `execute()`, freezing the UI on large datasets (#283).
 
@@ -86,7 +86,7 @@ Each now validates inputs synchronously, then dispatches the actual computation 
 
 ## RESOLVED: `CreateChartCommand` queried the same dataset twice and had a dead TODO
 
-**File:** [commands/project/chart/create_chart_from_wizard_command.py](../../pandaplot/commands/project/chart/create_chart_from_wizard_command.py)
+**File:** [commands/project/chart/create_chart_from_wizard_command.py](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/project/chart/create_chart_from_wizard_command.py)
 
 `CreateChartCommand` used to look the dataset up twice (the second lookup guarded by a `# TODO: remove this`) and construct a chart with hardcoded default series from the first two columns with no user input, bypassing the intended series-configuration workflow.
 
@@ -115,7 +115,7 @@ Direct mutations bypass any metadata updates (`updated_at`, validation) that `se
 
 ## LOW: Undo stack eviction does not clean command references
 
-**File:** [commands/command_executor.py:39-42](../../pandaplot/commands/command_executor.py)
+**File:** [commands/command_executor.py:39-42](https://github.com/Youth-Research-Center/PandaPlot/blob/main/pandaplot/commands/command_executor.py)
 
 ```python
 if len(self.undo_stack) > self.max_undo_levels:
