@@ -834,17 +834,11 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         panel (PanelArea is a QStackedWidget, and Qt fires this on
         setCurrentWidget()).
 
-        A Chart Properties > Data tab edit to a series' dataset/X/Y/type
-        binding mutates the chart live but deliberately emits only a
-        `dirtyOnly` signal, not ChartEvents.CHART_UPDATED (see data_tab.py's
-        _on_series_config_changed -- routing every keystroke-driven combo
-        change through CHART_UPDATED would redraw the chart on every one),
-        and switching the active sidebar panel emits nothing at all. Without
-        this, a user could edit a series' source in the Data tab, switch to
-        this panel, and have Add to Project's cached-result fast path commit
-        a preview computed from the pre-edit source. _populate_sources()
-        already does exactly the invalidation this scenario needs -- it's
-        just never otherwise triggered by either of those two events.
+        Switching the active sidebar panel emits no event. Edits in Chart
+        Properties do publish ChartEvents.CHART_UPDATED, so this is a second
+        line of defence: whatever changed while the panel was hidden, Add to
+        Project's cached-result fast path never commits a preview computed
+        from an earlier state of the chart.
         """
         super().showEvent(event)
         if self.current_chart is not None:

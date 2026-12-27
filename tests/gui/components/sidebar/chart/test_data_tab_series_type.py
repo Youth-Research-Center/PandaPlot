@@ -590,9 +590,12 @@ def test_editing_a_manual_fits_column_to_an_unresolvable_one_rolls_back_atomical
     import numpy as np
     original_y_data = fit.precomputed_y_data.copy()
 
+    change_calls = []
+    tab.configChanged.connect(lambda: change_calls.append(True))
     label_index = tab.y_column_combo.findData(dataset.column_id("label"))
     tab.y_column_combo.setCurrentIndex(label_index)
 
+    assert change_calls == []
     fit = next(s for s in chart.data_series if s.is_fit)
     assert fit.y_column_id == original_y_column_id
     np.testing.assert_array_equal(fit.precomputed_y_data, original_y_data)
@@ -623,9 +626,12 @@ def test_picking_an_unresolvable_confidence_column_rolls_back_the_whole_edit():
     assert fit.style.confidence_lower_column_id == ""
     assert fit.style.confidence_lower is None
 
+    change_calls = []
+    tab.configChanged.connect(lambda: change_calls.append(True))
     label_index = tab.confidence_lower_column_combo.findData(dataset.column_id("label"))
     tab.confidence_lower_column_combo.setCurrentIndex(label_index)
 
+    assert change_calls == []
     fit = next(s for s in chart.data_series if s.is_fit)
     assert fit.style.confidence_lower_column_id == ""
     assert fit.style.confidence_lower is None
@@ -636,8 +642,8 @@ def test_touching_confidence_combos_while_a_regular_series_is_selected_does_not_
     """Regression test (PR #309 review): the confidence combos are
     write-only-at-conversion-time for a regular DataSeries (no model
     field they'd persist to) -- touching them there must be a true
-    no-op, not mark the panel dirty via the shared
-    _on_series_config_changed handler's unconditional dirtyOnly.emit()."""
+    no-op, not mark the panel dirty and redraw the chart via the shared
+    _on_series_config_changed handler's trailing configChanged.emit()."""
     app_context, project, dataset = _app_context_with_project()
     dataset.data["label"] = ["a", "b"]
     dataset._sync_column_ids()
@@ -651,6 +657,7 @@ def test_touching_confidence_combos_while_a_regular_series_is_selected_does_not_
 
     dirty_calls = []
     tab.dirtyOnly.connect(lambda: dirty_calls.append(True))
+    tab.configChanged.connect(lambda: dirty_calls.append(True))
 
     label_index = tab.confidence_lower_column_combo.findData(dataset.column_id("label"))
     tab.confidence_lower_column_combo.setCurrentIndex(label_index)
@@ -926,7 +933,7 @@ def test_a_fits_y_axis_control_is_enabled_and_shows_the_fits_own_axis():
     assert tab.series_y_axis_control.currentValue() == YAxis.SECONDARY
 
 
-def test_changing_an_auto_fits_y_axis_writes_it_and_marks_dirty():
+def test_changing_an_auto_fits_y_axis_writes_it_and_reports_the_change():
     app_context, project, dataset = _app_context_with_project()
     chart = _chart_with_auto_fit(dataset)
     project.add_item(chart)
@@ -934,14 +941,14 @@ def test_changing_an_auto_fits_y_axis_writes_it_and_marks_dirty():
     tab = DataTab(app_context=app_context)
     tab.set_project(project)
     tab.load(chart)
-    dirty_calls = []
-    tab.dirtyOnly.connect(lambda: dirty_calls.append(True))
+    change_calls = []
+    tab.configChanged.connect(lambda: change_calls.append(True))
 
     tab.series_y_axis_control.setCurrentValue(YAxis.SECONDARY)
     tab._on_series_y_axis_changed()
 
     assert chart.data_series[0].y_axis == YAxis.SECONDARY
-    assert dirty_calls
+    assert change_calls == [True]
     # The auto-applied fit's frozen source columns stay untouched.
     assert tab.dataset_combo.isEnabled() is False
 
@@ -1062,7 +1069,7 @@ def test_toggling_a_manual_fits_y_axis_does_not_resnapshot_its_data_even_when_so
 def test_clicking_the_y_axis_control_on_a_regular_series_writes_axis_and_refreshes_ui():
     """Regression guard: a real click (not a direct handler call) on the
     segmented control for a plain, non-FIT series must write y_axis,
-    fire both axesRefreshRequested and dirtyOnly, and update the expanded
+    fire both axesRefreshRequested and configChanged, and update the expanded
     card's own Y1/Y2 badge in place -- exercising the full, real signal
     path (`currentValueChanged` -> `_on_series_y_axis_changed`) rather
     than just the handler in isolation."""
@@ -1077,14 +1084,14 @@ def test_clicking_the_y_axis_control_on_a_regular_series_writes_axis_and_refresh
 
     axes_refresh_calls = []
     tab.axesRefreshRequested.connect(lambda: axes_refresh_calls.append(True))
-    dirty_calls = []
-    tab.dirtyOnly.connect(lambda: dirty_calls.append(True))
+    change_calls = []
+    tab.configChanged.connect(lambda: change_calls.append(True))
 
     tab.series_y_axis_control._buttons[1].click()
 
     assert chart.data_series[0].y_axis == YAxis.SECONDARY
     assert axes_refresh_calls
-    assert dirty_calls
+    assert change_calls == [True]
     assert tab._expanded_card_y_axis_badge.text() == "Y₂"
 
 
@@ -1223,6 +1230,7 @@ def test_forcing_the_series_type_combo_on_a_selected_fit_changes_nothing():
     tab.load(chart)
     dirty_calls = []
     tab.dirtyOnly.connect(lambda: dirty_calls.append(True))
+    tab.configChanged.connect(lambda: dirty_calls.append(True))
 
     tab.series_type_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
     tab.series_type_combo.setCurrentIndex(tab.series_type_combo.findData(SeriesType.LINE))

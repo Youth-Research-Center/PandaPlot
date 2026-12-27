@@ -657,13 +657,10 @@ class TestDatasetChangedInvalidatesCache:
 
 
 class TestShowEventRefresh:
-    """Regression: a Chart Properties > Data tab edit to a series'
-    dataset/X/Y binding mutates the chart live but deliberately emits only
-    `dirtyOnly`, not ChartEvents.CHART_UPDATED, and switching the active
-    sidebar panel emits nothing at all -- so neither of this panel's two
-    existing invalidation hooks ever fired for that edit. Qt's showEvent
+    """Switching the active sidebar panel emits no event, so Qt's showEvent
     (fired when PanelArea, a QStackedWidget, makes this panel current)
-    closes that gap."""
+    refreshes the sources and drops a result computed from an earlier state
+    of the chart."""
 
     def test_show_event_refreshes_sources_and_invalidates_cache(self, panel):
         stale_range_command = panel._range_command(0)
