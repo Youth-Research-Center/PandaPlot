@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from pandaplot.commands.app.change_settings_command import ChangeSettingsCommand
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.number_input import DecimalInput, IntegerInput
+from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.core.widget_extension import PDialog
 from pandaplot.models.events.event_types import ConfigEvents
 from pandaplot.models.state.config import (
@@ -435,12 +436,6 @@ class SettingsDialog(PDialog):
     
     def create_buttons(self, layout):
         """Create the button frame."""
-        # Imported lazily to avoid a circular import: this module is imported
-        # by pandaplot.gui.dialogs.__init__, and pandaplot.gui.components.common.p_button
-        # sits under the pandaplot.gui.components package, whose __init__ imports
-        # CollapsibleSidebar, which in turn imports SettingsDialog from this module.
-        from pandaplot.gui.components.common.p_button import PButton
-
         self.button_frame = QFrame()
         button_layout = QHBoxLayout(self.button_frame)
         button_layout.setContentsMargins(16, 12, 16, 12)
@@ -749,9 +744,3 @@ class SettingsDialog(PDialog):
                 return
         
         super().reject()
-    
-    @staticmethod
-    def show_settings_dialog(app_context, parent=None):
-        """Convenient static method to show the settings dialog."""
-        dialog = SettingsDialog(app_context, parent)
-        return dialog.exec()

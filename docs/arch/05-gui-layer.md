@@ -45,6 +45,8 @@ Icon-based left panel switcher. Each icon maps to a panel:
 
 `ConditionalPanelManager` listens to `UIEvents` and `ProjectEvents` to show/hide the correct panel automatically based on active workspace context and selection.
 
+`IconBar` holds the panel buttons at the top (`add_panel_button()`) and action buttons at the bottom (`add_anchored_button(label, icon_name=..., on_click=...)`). It does not know what an anchored button does: `CollapsibleSidebar` adds the settings button, which runs `ShowSettingsDialogCommand`, the same command as **Settings > Preferences...** in the main menu.
+
 ### SidebarPanel (`gui/components/sidebar/panels/sidebar_panel.py`)
 
 Base class (extends `PWidget`) all sidebar panels use for a consistent shell: a title pinned at the top via `_set_title()`, and a content area added via `_set_content(widget, scrollable=...)` — wrapped in a `QScrollArea` when `scrollable=True`, added directly otherwise (used by `ChartPropertiesPanel`, which scrolls per-tab instead, and `ProjectViewPanel`, whose tree scrolls natively).

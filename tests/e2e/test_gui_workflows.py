@@ -5,11 +5,14 @@ from pathlib import Path
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDialog, QLineEdit
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDialog, QLineEdit, QPushButton
 from pytestqt.qtbot import QtBot
 
+from pandaplot.commands.app.change_settings_command import ChangeSettingsCommand
+from pandaplot.commands.app.show_settings_dialog_command import ShowSettingsDialogCommand
+from pandaplot.commands.base_command import Command
 from pandaplot.commands.project.dataset.create_empty_dataset_command import CreateEmptyDatasetCommand
 from pandaplot.gui.components.sidebar.project.project_view_panel import ProjectViewPanel
 from pandaplot.gui.components.tabs.note.note_tab import NoteTab
@@ -20,10 +23,13 @@ from pandaplot.gui.dialogs.chart.add_series_dialog import AddSeriesDialog
 from pandaplot.gui.dialogs.chart.chart_wizard import ChartWizard
 from pandaplot.gui.dialogs.examples_dialog import ExamplesDialog
 from pandaplot.gui.dialogs.import_wizard_dialog import ImportWizardDialog
+from pandaplot.gui.dialogs.settings_dialog import SettingsDialog
 from pandaplot.gui.dialogs.sketch.export_sketch_dialog import ExportSketchDialog
 from pandaplot.gui.main_window import PandaMainWindow
+from pandaplot.models.events.event_types import ThemeEvents
 from pandaplot.models.project.items import Chart, Dataset, Sketch
 from pandaplot.models.project.items.sketch import RectangleElement
+from pandaplot.services.config.config_manager import ConfigManager
 from pandaplot.services.data_managers.project_manager import ProjectManager
 from pandaplot.utils.examples import ExampleProject, discover_example_projects
 
@@ -37,7 +43,7 @@ def click_menu(qtbot: QtBot, window: PandaMainWindow, menu_name: str, action_nam
     qtbot.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
 
 
-def drive_modal(qtbot: QtBot, dialog_type: type[QDialog], interact: Callable[[QDialog], None]) -> tuple[QTimer, list[Exception]]:
+def drive_modal[D: QDialog](qtbot: QtBot, dialog_type: type[D], interact: Callable[[D], None]) -> tuple[QTimer, list[Exception]]:
     """Run inside exec()'s event loop; reject on failure rather than hang pytest."""
     errors = []
     timer = QTimer()
@@ -642,3 +648,109 @@ def test_declining_to_replace_a_modified_project_opens_no_example_tab(
     assert prompts == ["Open Project"]
     assert state.current_project is before
     assert set(tabs.tabs) == tabs_before
+
+
+def _click_sidebar_settings(qtbot: QtBot, window: PandaMainWindow) -> None:
+    button = next(b for b in window.sidebar.icon_bar.findChildren(QPushButton) if b.accessibleName() == "Settings")
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+
+
+def _press_sidebar_settings(qtbot: QtBot, window: PandaMainWindow) -> None:
+    button = next(b for b in window.sidebar.icon_bar.findChildren(QPushButton) if b.accessibleName() == "Settings")
+    button.setFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.keyClick(button, Qt.Key.Key_Space)
+
+
+def _click_preferences(qtbot: QtBot, window: PandaMainWindow) -> None:
+    click_menu(qtbot, window, "Settings", "Preferences...")
+
+
+settings_openers = pytest.mark.parametrize(
+    "open_settings", [_click_sidebar_settings, _press_sidebar_settings, _click_preferences], ids=["sidebar", "sidebar-keyboard", "menu"]
+)
+SettingsOpener = Callable[[QtBot, PandaMainWindow], None]
+
+
+@settings_openers
+def test_cancelled_settings_leave_history_and_modified_flag_alone(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, open_settings: SettingsOpener
+) -> None:
+    new_project(qtbot, app_window)
+    import_csv(qtbot, app_window, monkeypatch, tmp_path)
+    context = app_window.app_context
+    executor = context.get_command_executor()
+    assert executor.undo()
+    context.app_state.mark_saved()
+    undo_before, redo_before = list(executor.undo_stack), list(executor.redo_stack)
+    assert redo_before
+    config_before = context.get_manager(ConfigManager).as_dict()
+
+    timer, errors = drive_modal(qtbot, SettingsDialog, lambda dialog: qtbot.mouseClick(dialog.cancel_btn, Qt.MouseButton.LeftButton))
+    open_settings(qtbot, app_window)
+    timer.stop()
+
+    assert not errors
+    assert executor.undo_stack == undo_before
+    assert executor.redo_stack == redo_before
+    assert not context.app_state.is_modified
+    assert context.get_manager(ConfigManager).as_dict() == config_before
+
+
+@settings_openers
+def test_settings_open_through_one_command_and_save_without_a_project(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, open_settings: SettingsOpener
+) -> None:
+    context = app_window.app_context
+    executor = context.get_command_executor()
+    config_manager = context.get_manager(ConfigManager)
+    assert not context.app_state.has_project
+    old_tab_size = config_manager.config.editor.tab_size
+    executed: list[tuple[type, bool]] = []
+    execute_command = executor.execute_command
+
+    def recording_execute(command: Command, *, track_undo: bool = True) -> bool:
+        result = execute_command(command, track_undo=track_undo)
+        executed.append((type(command), result))
+        return result
+
+    monkeypatch.setattr(executor, "execute_command", recording_execute)
+
+    def save_new_tab_size(dialog: SettingsDialog) -> None:
+        dialog.tab_size_spin.setValue(old_tab_size + 1)
+        qtbot.mouseClick(dialog.ok_btn, Qt.MouseButton.LeftButton)
+
+    timer, errors = drive_modal(qtbot, SettingsDialog, save_new_tab_size)
+    open_settings(qtbot, app_window)
+    timer.stop()
+
+    assert not errors
+    # The change runs inside the dialog, so it finishes before the command that opened the dialog.
+    assert executed == [(ChangeSettingsCommand, True), (ShowSettingsDialogCommand, True)]
+    assert config_manager.config.editor.tab_size == old_tab_size + 1
+    assert [type(command) for command in executor.undo_stack] == [ChangeSettingsCommand]
+    assert not context.app_state.is_modified
+    assert executor.undo()
+    assert config_manager.config.editor.tab_size == old_tab_size
+
+
+@settings_openers
+def test_closed_settings_dialog_is_deleted(app_window: PandaMainWindow, qtbot: QtBot, open_settings: SettingsOpener) -> None:
+    def subscriber_count() -> int:
+        return len(app_window.app_context.event_bus._subscribers[ThemeEvents.THEME_CHANGED])
+
+    opened: list[SettingsDialog] = []
+    subscribers_before = subscriber_count()
+
+    def cancel(dialog: SettingsDialog) -> None:
+        opened.append(dialog)
+        qtbot.mouseClick(dialog.cancel_btn, Qt.MouseButton.LeftButton)
+
+    timer, errors = drive_modal(qtbot, SettingsDialog, cancel)
+    open_settings(qtbot, app_window)
+    timer.stop()
+
+    assert not errors
+    assert subscriber_count() == subscribers_before
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert len(opened) == 1
+    assert not shiboken6.isValid(opened[0])

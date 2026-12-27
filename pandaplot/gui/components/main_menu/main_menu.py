@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMenu, QWidget
 from shiboken6 import isValid
 
 from pandaplot.commands.app.exit_command import ExitCommand
+from pandaplot.commands.app.show_settings_dialog_command import ShowSettingsDialogCommand
 from pandaplot.commands.project.chart import CreateChartFromWizardCommand
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.dataset import ImportDataCommand
@@ -171,7 +172,6 @@ class MainMenu(PMenuBar):
         self.addMenu(settings_menu)
 
         preferences_action = QAction("Preferences...", self)
-        # TODO(#216): consider showing settings dialog by triggering event which invokes a command
         preferences_action.triggered.connect(self.show_settings_dialog)
         settings_menu.addAction(preferences_action)
 
@@ -448,9 +448,7 @@ class MainMenu(PMenuBar):
 
     def show_settings_dialog(self):
         """Show the settings dialog."""
-        from pandaplot.gui.dialogs.settings_dialog import SettingsDialog
-        dialog = SettingsDialog(self.app_context, self.parent())
-        dialog.exec()
+        self.app_context.get_command_executor().execute_command(ShowSettingsDialogCommand(self.app_context, parent=self.window()))
 
     def show_project_details_dialog(self) -> None:
         """Open the Project Details dialog for the current project."""

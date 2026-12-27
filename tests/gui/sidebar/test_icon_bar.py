@@ -11,10 +11,11 @@ from unittest.mock import Mock
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
+from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.components.sidebar.icon_bar import IconBar
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.models.state.config import Theme
@@ -84,7 +85,6 @@ def test_icon_only_buttons_have_accessible_names(icon_bar):
 
     assert button.accessibleName() == "Chart Properties panel"
     assert button.toolTip() == "Chart Properties panel"
-    assert icon_bar.settings_button.accessibleName() == "Settings"
 
 
 def test_panel_button_label_uses_given_panel_title(icon_bar):
@@ -157,23 +157,78 @@ def test_active_panel_button_icon_is_retinted_with_the_active_colour(icon_bar):
     _assert_tinted(button, DESIGN_TOKENS["accent_icon_active"])
 
 
-def test_settings_button_uses_a_bundled_icon(icon_bar):
-    assert icon_bar.settings_button.text() == ""
-    assert not icon_bar.settings_button.icon().isNull()
-    assert icon_bar.settings_button.accessibleName() == "Settings"
+def test_sidebar_settings_button_is_an_anchored_icon_only_button(app_context, qtbot):
+    from pandaplot.gui.components.sidebar.sidebar import CollapsibleSidebar
+
+    app_context.get_manager.return_value.get_surface_palette.return_value = surface_palette()
+    window = QWidget()
+    qtbot.addWidget(window)
+    sidebar = CollapsibleSidebar(app_context=app_context, parent=window)
+    panel = sidebar.icon_bar.add_panel_button("fit", icon_name="function")
+
+    button = _bar_widgets(sidebar.icon_bar)[-1]
+
+    assert _bar_widgets(sidebar.icon_bar) == [panel, None, button]
+    assert isinstance(button, PButton)
+    assert button.text() == ""
+    assert button.accessibleName() == "Settings"
+    assert button.toolTip() == "Settings"
+    assert button.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    _assert_tinted(button, DESIGN_TOKENS["text_muted"])
+
+
+def _bar_widgets(icon_bar) -> list[QWidget | None]:
+    """Return the icon bar's layout from top to bottom, with None for the stretch."""
+    layout = icon_bar.button_layout
+    return [layout.itemAt(index).widget() for index in range(layout.count())]
+
+
+def test_anchored_buttons_stay_below_the_stretch_in_the_order_added(icon_bar):
+    early_panel = icon_bar.add_panel_button("early", icon_name="folder")
+    first = icon_bar.add_anchored_button("First", icon_name="gear", on_click=Mock())
+    second = icon_bar.add_anchored_button("Second", icon_name="table", on_click=Mock())
+    late_panel = icon_bar.add_panel_button("late", icon_name="function")
+
+    assert _bar_widgets(icon_bar) == [early_panel, late_panel, None, first, second]
+
+    icon_bar.remove_panel_button("early")
+    third_panel = icon_bar.add_panel_button("third", icon_name="folder")
+
+    assert _bar_widgets(icon_bar) == [late_panel, third_panel, None, first, second]
+
+
+def test_anchored_button_runs_its_own_callback_and_is_not_a_panel(icon_bar, qtbot):
+    clicks: list[str] = []
+    requested: list[str] = []
+    icon_bar.panel_requested.connect(requested.append)
+    first = icon_bar.add_anchored_button("First", icon_name="gear", on_click=lambda: clicks.append("first"))
+    second = icon_bar.add_anchored_button("Second", icon_name="table", on_click=lambda: clicks.append("second"))
+
+    qtbot.mouseClick(second, Qt.MouseButton.LeftButton)
+    qtbot.keyClick(first, Qt.Key.Key_Space)
+
+    assert clicks == ["second", "first"]
+    assert requested == []
+    assert icon_bar.panels == {}
 
 
 def _assert_tinted(button, expected_hex: str) -> None:
     assert_tinted(strongest_pixel(button.icon(), size=20), expected_hex)
 
 
-def test_settings_button_gear_is_tinted_with_the_muted_text_colour(icon_bar):
-    _assert_tinted(icon_bar.settings_button, DESIGN_TOKENS["text_muted"])
+def test_anchored_button_is_icon_only_labelled_and_tinted_with_the_muted_text_colour(icon_bar):
+    button = icon_bar.add_anchored_button("Preferences", icon_name="gear", on_click=Mock())
+
+    assert button.text() == ""
+    assert button.accessibleName() == "Preferences"
+    assert button.toolTip() == "Preferences"
+    _assert_tinted(button, DESIGN_TOKENS["text_muted"])
 
 
 def test_theme_change_keeps_the_active_panel_state_and_retints_every_icon(icon_bar, app_context):
     active = icon_bar.add_panel_button("fit", icon_name="function")
     inactive = icon_bar.add_panel_button("explorer", icon_name="folder")
+    anchored = icon_bar.add_anchored_button("Preferences", icon_name="gear", on_click=Mock())
     icon_bar.set_active_button("fit")
 
     app_context.get_manager.return_value.get_design_tokens.return_value = dict(DARK_DESIGN_TOKENS)
@@ -185,7 +240,7 @@ def test_theme_change_keeps_the_active_panel_state_and_retints_every_icon(icon_b
     assert inactive.property("navActive") is False
     _assert_tinted(active, DARK_DESIGN_TOKENS["accent_icon_active"])
     _assert_tinted(inactive, DARK_DESIGN_TOKENS["text_muted"])
-    _assert_tinted(icon_bar.settings_button, DARK_DESIGN_TOKENS["text_muted"])
+    _assert_tinted(anchored, DARK_DESIGN_TOKENS["text_muted"])
 
 
 def test_removing_the_active_panel_clears_the_stored_active_state(icon_bar):

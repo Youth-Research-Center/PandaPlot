@@ -126,6 +126,8 @@ A fit is removed the same way as any other series, via `RemoveSeriesCommand` -- 
 | Command | Description |
 |---------|-------------|
 | `ExitCommand` | Prompts save-on-exit then quits |
+| `ShowSettingsDialogCommand` | Opens the Settings dialog, from **Settings > Preferences...** and the sidebar's settings button; takes no undo slot |
+| `ChangeSettingsCommand` | Saves the settings changed in that dialog; undoable, but never marks the project modified |
 
 ## Example: ImportCsvCommand
 
