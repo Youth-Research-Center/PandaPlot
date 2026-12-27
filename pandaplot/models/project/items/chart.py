@@ -536,8 +536,9 @@ class Chart(Item):
 
     def dependency_update_event(self) -> tuple | None:
         """Event DeleteItemCommand should emit after this chart's series
-        are stripped or restored."""
-        return ChartEvents.CHART_UPDATED, ChartUpdatedData(chart_id=self.id).to_dict()
+        are stripped or restored. Carrying the chart marks it as a command's
+        change, so the properties panel takes a new baseline for Reset and Apply."""
+        return ChartEvents.CHART_UPDATED, ChartUpdatedData(chart_id=self.id, chart=self).to_dict()
 
     def add_fit_series(self, source_dataset_id: str, x_data: np.ndarray, y_data: np.ndarray,
                         label: str, style: FitStyle, *, source_x_column_id: str = "",

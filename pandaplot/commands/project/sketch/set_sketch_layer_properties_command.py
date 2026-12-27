@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch, SketchLayer
 from pandaplot.models.state import AppContext
 
@@ -91,10 +91,14 @@ class SetSketchLayerPropertiesCommand(Command):
     def undo(self) -> CommandResult:
         if self._before is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "SetSketchLayerPropertiesCommand.undo"):
+            return CommandResult.ABORTED
         return self._apply(self._before, "undo")
 
     @override
     def redo(self) -> CommandResult:
         if self._after is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "SetSketchLayerPropertiesCommand.redo"):
+            return CommandResult.ABORTED
         return self._apply(self._after, "redo")

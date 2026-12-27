@@ -19,10 +19,11 @@ from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.dataset.column_change_events import emit_columns_changed
 from pandaplot.commands.project.dataset.column_identity import keep_created_column_ids
-from pandaplot.commands.project.dataset.formula_guard import refuse_live_formula_edit
+from pandaplot.commands.project.dataset.formula_guard import detach_formulas, refuse_live_formula_edit, restore_formulas
 from pandaplot.commands.project.dataset.live_dataset import rebind_live_dataset
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.project.items import Dataset
+from pandaplot.models.project.items.formula_column import FormulaColumnSpec
 from pandaplot.models.state.app_context import AppContext
 
 
@@ -48,6 +49,8 @@ class ApplyAnalysisResultCommand(Command):
         self.column_existed_before = column_existed_before
         self.original_data = original_data
         self._created_column_ids: dict[str, str] = {}
+        # Formula of the replaced column, put back by undo().
+        self._detached_formulas: dict[str, FormulaColumnSpec] = {}
 
         self.dataset: Dataset | None = None
 
@@ -100,6 +103,8 @@ class ApplyAnalysisResultCommand(Command):
                     self.new_column_name, df_copy.shape)
 
             self.dataset.set_data(df_copy)
+            if self.column_existed_before:
+                self._detached_formulas = detach_formulas(self.dataset, [self.new_column_name])
             # redo() re-runs execute(): give a created column back its first id (#667).
             self._created_column_ids = keep_created_column_ids(
                 self.dataset, [] if self.column_existed_before else [self.new_column_name], self._created_column_ids,
@@ -144,6 +149,7 @@ class ApplyAnalysisResultCommand(Command):
                 df_copy = df.copy()
                 df_copy[self.new_column_name] = self.original_data
                 self.dataset.set_data(df_copy)
+                restore_formulas(self.dataset, self._detached_formulas)
                 col = int(df_copy.columns.get_loc(self.new_column_name))
                 event_bus.emit(
                     DatasetEvents.DATASET_DATA_CHANGED,
@@ -184,3 +190,4 @@ class ApplyAnalysisResultCommand(Command):
         """Release the original-data snapshot held for undo once this
         command is dropped from the stacks for good (see Command.cleanup)."""
         self.original_data = None
+        self._detached_formulas = {}

@@ -2,7 +2,7 @@ import dataclasses
 from typing import Any, override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, locked_element_ids
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, locked_element_ids, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch, SketchElement
 from pandaplot.models.state import AppContext
 
@@ -103,6 +103,8 @@ class TransformSketchElementsCommand(Command):
     def _restore(self, state: GeometryChanges, operation: str) -> CommandResult:
         if not self._before:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, f"TransformSketchElementsCommand.{operation}"):
+            return CommandResult.ABORTED
         elements = self._elements()
         if elements is None:
             self.logger.warning("Cannot %s transform: not every element of %s is in sketch '%s'", operation, list(self.changes), self.sketch.id)

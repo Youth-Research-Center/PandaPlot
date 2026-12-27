@@ -1627,7 +1627,7 @@ class NoteEditorWidget(PWidget):
             # Execute save command
             command = EditNoteCommand(self.app_context, self.note.id, content)
             succeeded = self.app_context.get_command_executor().execute_command(command, track_undo=track_undo)
-            if not succeeded:
+            if not succeeded and not command.unchanged:
                 self.update_status("Error: save failed")
                 return False
 

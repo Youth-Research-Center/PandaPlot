@@ -397,6 +397,8 @@ def test_undo_restores_the_previous_projects_dirty_state():
 
     command = LoadProjectCommand(app_context, "/p/other.pplot")
     assert command.execute() is CommandResult.SUCCESS
+    command._on_load_result({"success": True, "project": Mock(), "file_path": "/p/other.pplot"})
+    assert app_state.current_project is not previous_project
 
     assert command.undo() is CommandResult.SUCCESS
     assert app_state.current_project is previous_project
@@ -423,6 +425,8 @@ def test_undo_flushes_pending_note_edits_before_restoring_the_previous_project(m
 
     command = LoadProjectCommand(app_context, "/p/other.pplot")
     assert command.execute() is CommandResult.SUCCESS
+    command._on_load_result({"success": True, "project": Mock(), "file_path": "/p/other.pplot"})
+    assert app_state.current_project is not previous_project
 
     calls = []
     monkeypatch.setattr(

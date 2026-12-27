@@ -133,12 +133,14 @@ class NewProjectCommand(Command):
                 self.app_state.load_project(self.previous_project)
                 if self.previous_was_modified:
                     self.app_state.mark_modified()
+                remember_session_project(self.app_context, self.previous_project.project_file_path)
                 self.logger.info(
                     "Restored previous project '%s'", self.previous_project.name
                 )
             else:
                 # No previous project, close current project
                 self.app_state.close_project()
+                remember_session_project(self.app_context, None)
                 self.logger.info(
                     "Closed project (no previous project to restore)"
                 )

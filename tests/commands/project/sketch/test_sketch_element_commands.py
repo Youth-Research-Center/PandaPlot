@@ -21,6 +21,7 @@ from pandaplot.models.project.items.sketch import (
     Sketch,
     SketchLayer,
 )
+from pandaplot.models.project.project import Project
 
 
 @pytest.fixture
@@ -29,11 +30,14 @@ def events() -> list[dict]:
 
 
 @pytest.fixture
-def app_context(events):
+def app_context(events, sketch):
     event_bus = EventBus()
     event_bus.subscribe(SketchEvents.SKETCH_CHANGED, events.append)
     context = Mock()
     context.event_bus = event_bus
+    project = Project("Sketches")
+    project.add_item(sketch)
+    context.get_app_state.return_value.current_project = project
     return context
 
 

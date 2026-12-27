@@ -88,6 +88,17 @@ class LoadProjectCommand(Command):
         return False
 
     @override
+    def display_name(self) -> str:
+        return "Open project"
+
+    @override
+    def occupies_undo_slot(self) -> bool:
+        """execute() only starts the load. _on_load_result() records the command
+        with the executor once the project is installed, so a load that fails or
+        is declined leaves the undo and redo history as it was."""
+        return False
+
+    @override
     def execute(self) -> CommandResult:
         """Execute the load project command."""
         try:
@@ -128,11 +139,6 @@ class LoadProjectCommand(Command):
                 if not should_continue:
                     self.logger.info("Load project cancelled by user (unsaved changes)")
                     return CommandResult.NOOP
-
-            # Store current state for undo
-            self.previous_project = self.app_state.current_project
-            self.previous_file_path = self.app_state.project_file_path
-            self.previous_was_modified = self.app_state.is_modified
 
             # Show starting message
             self.ui_controller.show_info_message("Load Starting", f"Starting to load project from:\n{self.file_path}")
@@ -300,11 +306,19 @@ class LoadProjectCommand(Command):
                     # prompts for a location instead of writing to file_path.
                     project.project_file_path = None if self.as_untitled_copy else file_path
 
-                    # Store the loaded project for undo/redo
-                    self.loaded_project = project
+                    # Store the state being replaced for undo. Taken now, not at
+                    # dispatch, because the old project could still be edited or
+                    # saved while the new one loaded.
+                    self.previous_project = self.app_state.current_project
+                    self.previous_file_path = self.app_state.project_file_path
+                    self.previous_was_modified = self.app_state.is_modified
 
                     # Update app state with the loaded project
                     self.app_state.load_project(project)
+
+                    # Store the loaded project for redo
+                    self.loaded_project = project
+                    self.app_context.get_command_executor().record_completed(self)
 
                     # Remember this project so it can be restored on next launch. An
                     # untitled copy has no file to restore from, so record "no project",

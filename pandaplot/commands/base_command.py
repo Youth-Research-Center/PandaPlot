@@ -54,6 +54,12 @@ class Command(ABC):
         CreateChartFromWizardCommand)."""
         return True
 
+    def invalidates_redo(self) -> bool:
+        """Whether a successful execute() makes the undone commands on the redo
+        stack unsafe to replay. Default True; override to False for a command
+        that changes nothing the project's commands depend on."""
+        return True
+
     def marks_project_modified(self) -> bool:
         """Whether a successful execute()/undo()/redo() of this command
         should flag the project as having unsaved changes (see

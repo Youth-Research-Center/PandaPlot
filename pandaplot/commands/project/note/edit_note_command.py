@@ -25,6 +25,8 @@ class EditNoteCommand(Command):
 
         # Store state for undo
         self.old_content = None
+        # Set when execute() returned NOOP because the note already had this content.
+        self.unchanged = False
 
     @override
     def execute(self) -> CommandResult:
@@ -52,6 +54,9 @@ class EditNoteCommand(Command):
                     f"Note '{self.note_id}' not found in the project."
                 )
                 return CommandResult.FAILURE
+            if note.content == self.new_content:
+                self.unchanged = True
+                return CommandResult.NOOP
             # Store old content for undo
             self.old_content = note.content
             note.update_content(self.new_content)

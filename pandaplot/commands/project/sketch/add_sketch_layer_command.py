@@ -1,7 +1,7 @@
 from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch, SketchLayer
 from pandaplot.models.state import AppContext
 
@@ -59,10 +59,13 @@ class AddSketchLayerCommand(Command):
     def undo(self) -> CommandResult:
         if self.layer is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "AddSketchLayerCommand.undo"):
+            return CommandResult.ABORTED
         if self.sketch.get_layer(self.layer.id) is None:
             self.logger.warning("Cannot undo add: layer '%s' is not in sketch '%s'", self.layer.id, self.sketch.id)
             return CommandResult.FAILURE
-        self.sketch.remove_layer(self.layer.id)
+        # Keep the layer the sketch held: later undos may have changed a copy of ours.
+        self.layer, _index = self.sketch.remove_layer(self.layer.id)
         if self._previous_active_id is not None and self.sketch.get_layer(self._previous_active_id) is not None:
             self.sketch.active_layer_id = self._previous_active_id
         emit_sketch_changed(self.app_context, self.sketch)
@@ -72,6 +75,8 @@ class AddSketchLayerCommand(Command):
     def redo(self) -> CommandResult:
         if self.layer is None or self._added_index is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "AddSketchLayerCommand.redo"):
+            return CommandResult.ABORTED
         if self.sketch.get_layer(self.layer.id) is not None:
             self.logger.warning("Cannot redo add: layer '%s' is already in sketch '%s'", self.layer.id, self.sketch.id)
             return CommandResult.FAILURE

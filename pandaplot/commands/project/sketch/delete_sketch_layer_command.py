@@ -1,7 +1,7 @@
 from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch, SketchLayer
 from pandaplot.models.state import AppContext
 
@@ -58,6 +58,8 @@ class DeleteSketchLayerCommand(Command):
     def undo(self) -> CommandResult:
         if self._removed is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "DeleteSketchLayerCommand.undo"):
+            return CommandResult.ABORTED
         layer, index = self._removed
         if self.sketch.get_layer(layer.id) is not None:
             self.logger.warning("Cannot undo delete: layer '%s' is already back in sketch '%s'", layer.id, self.sketch.id)
@@ -72,6 +74,8 @@ class DeleteSketchLayerCommand(Command):
     def redo(self) -> CommandResult:
         if self._removed is None:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, "DeleteSketchLayerCommand.redo"):
+            return CommandResult.ABORTED
         return self._delete("redo")
 
     @override

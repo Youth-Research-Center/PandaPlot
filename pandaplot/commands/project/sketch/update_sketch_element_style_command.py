@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from typing import Any, override
 
 from pandaplot.commands.base_command import Command, CommandResult
-from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, locked_element_ids
+from pandaplot.commands.project.sketch.sketch_change import emit_sketch_changed, locked_element_ids, rebind_live_sketch
 from pandaplot.models.project.items.sketch import Sketch, SketchElement
 from pandaplot.models.project.items.sketch.sketch_element import STYLE_VALUE_CHECKS
 from pandaplot.models.state import AppContext
@@ -111,6 +111,8 @@ class UpdateSketchElementStyleCommand(Command):
     def _restore(self, state: StyleState, operation: str) -> CommandResult:
         if not self._changes:
             return CommandResult.FAILURE
+        if not rebind_live_sketch(self, f"UpdateSketchElementStyleCommand.{operation}"):
+            return CommandResult.ABORTED
         elements = self._elements()
         if elements is None:
             self.logger.warning("Cannot %s restyle: not every element of %s is in sketch '%s'", operation, self.element_ids, self.sketch.id)

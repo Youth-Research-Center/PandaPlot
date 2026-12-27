@@ -97,6 +97,33 @@ class CommandExecutor:
                 command_name, method_name, result,
             )
 
+    def _push_undo(self, command: Command) -> None:
+        """Put a done command on the undo stack, dropping the oldest entry over the limit."""
+        self.undo_stack.append(command)
+        if len(self.undo_stack) > self.max_undo_levels:
+            removed_command = self.undo_stack.pop(0)
+            self._safe_cleanup(removed_command)
+            self.logger.debug("Removed old command from undo stack: %s", removed_command.__class__.__name__)
+
+    def _clear_redo(self) -> None:
+        """Drop the redo stack because its commands may no longer be valid to replay."""
+        if self.redo_stack:
+            self.logger.debug("Clearing redo stack (%d commands)", len(self.redo_stack))
+            for stale_command in self.redo_stack:
+                self._safe_cleanup(stale_command)
+            self.redo_stack.clear()
+
+    def record_completed(self, command: Command) -> None:
+        """Add a command to the undo history once its work, started earlier in execute(), has finished.
+
+        For a command that dispatches background work: it returns False from
+        occupies_undo_slot(), so a dispatch that fails later leaves the history
+        alone, and calls this after its change was made.
+        """
+        self._push_undo(command)
+        self._clear_redo()
+        self._notify_history_changed()
+
     def execute_command(self, command: Command, *, track_undo: bool = True) -> bool:
         """
         Execute a command instance directly.
@@ -133,21 +160,14 @@ class CommandExecutor:
 
             if command.occupies_undo_slot():
                 if track_undo:
-                    self.undo_stack.append(command)
-                    if len(self.undo_stack) > self.max_undo_levels:
-                        removed_command = self.undo_stack.pop(0)
-                        self._safe_cleanup(removed_command)
-                        self.logger.debug("Removed old command from undo stack: %s", removed_command.__class__.__name__)
+                    self._push_undo(command)
 
                 # Clear redo stack since we executed a new command -- even
                 # one not itself pushed onto the undo stack (track_undo=False)
                 # still changed project state, so a stale redo-stack entry
                 # recorded before it may no longer be valid to replay.
-                if self.redo_stack:
-                    self.logger.debug("Clearing redo stack (%d commands) due to new command execution", len(self.redo_stack))
-                    for stale_command in self.redo_stack:
-                        self._safe_cleanup(stale_command)
-                    self.redo_stack.clear()
+                if command.invalidates_redo():
+                    self._clear_redo()
 
             self._notify_project_modified(command)
             self.logger.info("Successfully executed command: %s", command_name)

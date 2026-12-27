@@ -21,6 +21,8 @@ class AddSeriesCommand(Command):
         self.chart_id = chart_id
         self.series = series
         self.added_index: int | None = None
+        # Fill targets by position before undo(), which clears those pointing at the series.
+        self._fill_targets: list[int | None] | None = None
         self._chart_finder = ChartFinder(app_context)
 
     @override
@@ -37,6 +39,8 @@ class AddSeriesCommand(Command):
             return CommandResult.FAILURE
 
         chart.data_series.append(self.series)
+        if self._fill_targets is not None:
+            chart.restore_fill_targets(self._fill_targets)
         chart.update_modified_time()
         self.added_index = len(chart.data_series) - 1
 
@@ -50,9 +54,12 @@ class AddSeriesCommand(Command):
     @override
     def undo(self) -> CommandResult:
         chart = self._chart_finder.find(self.chart_id)
-        if not chart or self.added_index is None:
+        if not chart or self.added_index is None or self.added_index >= len(chart.data_series):
             return CommandResult.FAILURE
 
+        self._fill_targets = chart.fill_targets()
+        # Keep the series the chart held: later undos may have changed a copy of ours.
+        self.series = chart.data_series[self.added_index]
         chart.remove_data_series(self.added_index)
         self.app_context.event_bus.emit(ChartEvents.CHART_UPDATED, ChartUpdatedData(
             chart_id=self.chart_id,
@@ -67,6 +74,7 @@ class AddSeriesCommand(Command):
 
     @override
     def cleanup(self) -> None:
-        """Release the insertion-index bookkeeping held for undo once this
+        """Release the bookkeeping held for undo once this
         command is dropped from the stacks for good (see Command.cleanup)."""
         self.added_index = None
+        self._fill_targets = None
