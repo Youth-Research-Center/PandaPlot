@@ -39,7 +39,6 @@ from pandaplot.gui.components.sidebar.chart.series_result_messages import (
     format_series_result_preview,
 )
 from pandaplot.gui.components.sidebar.chart.series_source_picker import (
-    populate_series_fit_sources,
     series_source_hint,
 )
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
@@ -305,13 +304,19 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
         self.result_name.setPlaceholderText(f"{self.source_combo.currentText()} ({target} transformed)")
 
     def _populate_sources(self):
-        has_sources, any_series_excluded = populate_series_fit_sources(self.source_combo, self.current_chart, app_context=self.app_context)
+        has_sources, any_series_excluded = self._fill_source_combo()
         self.apply_btn.setEnabled(has_sources)
         self.preview_btn.setEnabled(has_sources)
         self.source_hint.setText(
             series_source_hint(has_sources=has_sources, any_series_excluded=any_series_excluded)
         )
         self._auto_name()
+
+    @override
+    def _on_source_data_changed(self):
+        """Drop the preview of what the series plotted before."""
+        self.preview_text.clear()
+        self.status_message.clear()
 
     @override
     def setup_event_subscriptions(self):

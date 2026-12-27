@@ -338,7 +338,7 @@ def test_selecting_color_chip_shows_its_form_hides_others():
     assert tab.axes_forms["y"]["widget"].isHidden() is True
 
 
-def test_apply_and_load_color_axis_config_round_trip():
+def test_edit_and_load_color_axis_config_round_trip():
     chart = Chart(name="C", chart_type="heatmap")
     chart.data_series.append(_heatmap_series())
 
@@ -352,8 +352,6 @@ def test_apply_and_load_color_axis_config_round_trip():
     color_form["color_scale_auto_toggle"].setChecked(checked=False)
     color_form["color_vmin_spin"].setValue(-5.0)
     color_form["color_vmax_spin"].setValue(42.0)
-
-    tab.apply_to(chart)
 
     assert chart.config["colormap"] == "plasma"
     assert chart.config["colorbar_show"] is False

@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -105,3 +106,54 @@ def test_updating_guard_is_reset_when_setting_the_value_raises(monkeypatch):
         widget.setValue(3.0)
 
     assert widget._updating is False
+
+
+def _shown_slider(qtbot) -> SliderWithSpinbox:
+    widget = SliderWithSpinbox(minimum=0.0, maximum=10.0, decimals=1)
+    qtbot.addWidget(widget)
+    widget.resize(300, 30)
+    widget.show()
+    return widget
+
+
+def test_editing_finished_when_the_slider_is_released(qtbot):
+    widget = _shown_slider(qtbot)
+    widget._slider.setSliderDown(True)
+    with qtbot.assertNotEmitted(widget.editingFinished):
+        widget._slider.setSliderPosition(500)
+    with qtbot.waitSignal(widget.editingFinished):
+        widget._slider.setSliderDown(False)
+
+
+def test_editing_finished_when_the_number_is_entered(qtbot):
+    widget = _shown_slider(qtbot)
+    edit = widget._spinbox._edit
+    edit.selectAll()
+    qtbot.keyClicks(edit, "4")
+    with qtbot.waitSignal(widget.editingFinished):
+        qtbot.keyClick(edit, Qt.Key.Key_Return)
+    assert widget.value() == 4.0
+
+
+def test_a_cancelled_drag_keeps_the_value_until_the_next_drag(qtbot):
+    widget = _shown_slider(qtbot)
+    widget.setValue(2.0)
+    changes: list[float] = []
+    widget.valueChanged.connect(changes.append)
+    slider = widget._slider
+    slider.setSliderDown(True)
+    widget.cancel_drag()
+    slider.setSliderPosition(slider.maximum())
+    assert (widget.value(), changes) == (2.0, [])
+    slider.setSliderDown(False)
+
+    slider.setSliderDown(True)
+    slider.setSliderPosition(slider.maximum())
+    assert (widget.value(), changes) == (10.0, [10.0])
+
+
+def test_cancelling_without_a_drag_does_nothing(qtbot):
+    widget = _shown_slider(qtbot)
+    widget.cancel_drag()
+    widget._slider.setValue(widget._slider.maximum())
+    assert widget.value() == 10.0

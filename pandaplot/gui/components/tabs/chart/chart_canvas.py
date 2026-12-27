@@ -1,9 +1,10 @@
 import logging
+from typing import override
 
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,9 @@ class CursorReadoutLabel(QLabel):
 class ChartNavigationToolbar(NavigationToolbar2QT):
     """Matplotlib's pan/zoom/save toolbar with a layout-stable (x, y) readout (#511)."""
 
+    # A button that saves the figure or opens a dialog on its present state was pressed.
+    aboutToReadFigure = Signal()
+
     def __init__(self, canvas: FigureCanvas, parent: QWidget | None = None) -> None:
         # Matplotlib's own readout label sizes itself to its text; add ours instead.
         super().__init__(canvas, parent, coordinates=False)
@@ -82,6 +86,21 @@ class ChartNavigationToolbar(NavigationToolbar2QT):
     def set_message(self, s: str) -> None:
         """Show matplotlib's mouse-position (or pan/zoom status) message in the readout."""
         self.readout_label.setText(s)
+
+    @override
+    def save_figure(self, *args: object) -> object:
+        self.aboutToReadFigure.emit()
+        return super().save_figure(*args)
+
+    @override
+    def edit_parameters(self) -> None:
+        self.aboutToReadFigure.emit()
+        super().edit_parameters()
+
+    @override
+    def configure_subplots(self) -> object:
+        self.aboutToReadFigure.emit()
+        return super().configure_subplots()
 
 
 CM_PER_INCH = 2.54

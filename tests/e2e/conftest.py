@@ -1,6 +1,7 @@
 """Isolated, real application services and windows for GUI workflows."""
 
 import gc
+import logging
 from collections.abc import Iterator
 
 import pytest
@@ -14,6 +15,7 @@ from pandaplot.gui.main_window import PandaMainWindow
 from pandaplot.services.autosave import AutoSaveManager
 from pandaplot.services.theme import ThemeManager
 from pandaplot.utils.garbage_collection import paused_garbage_collection
+from tests.e2e.live_chart import LiveChart
 
 
 def flush_deferred_deletes() -> None:
@@ -114,3 +116,9 @@ def app_window(qtbot: QtBot, qapp: QApplication) -> Iterator[PandaMainWindow]:
             qapp.setFont(original_font)
         assert not dialog_errors
     assert_no_stray_top_level_widgets(top_level_before)
+
+
+@pytest.fixture
+def live(app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> Iterator[LiveChart]:
+    yield LiveChart(app_window, qtbot, monkeypatch)
+    assert [record.getMessage() for record in caplog.get_records("call") if record.levelno >= logging.ERROR] == []

@@ -211,20 +211,6 @@ class LegendTab(QWidget):
         finally:
             self._updating_controls = previous_guard
 
-    def apply_to(self, chart):
-        chart.config.show_legend = self.show_legend_toggle.isChecked()
-        if self.legend_position_combo.currentData():
-            chart.config.legend_position = self.legend_position_combo.currentData()
-        chart.config.legend_font_size = self.legend_font_size_spin.value()
-        chart.config.legend_columns = self.legend_columns_control.currentValue()
-        chart.config.legend_font_family = self.legend_font_family_combo.currentValue()
-        chart.config.legend_show_frame = self.legend_show_frame_toggle.isChecked()
-        chart.config.legend_bg_color = self.legend_bg_color_row.currentColor()
-        chart.config.legend_bg_alpha = self.legend_bg_opacity_slider.value()
-        chart.config.legend_custom_x = self.legend_custom_x_spin.value()
-        chart.config.legend_custom_y = self.legend_custom_y_spin.value()
-        chart.config.legend_custom_anchor = self.legend_custom_anchor_combo.currentData()
-
     def clear(self):
         self._chart = None
         previous_guard = self._updating_controls

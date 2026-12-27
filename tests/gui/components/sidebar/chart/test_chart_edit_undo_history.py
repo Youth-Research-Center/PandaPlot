@@ -1,6 +1,6 @@
 """Undo and redo of commands made before a Chart Properties edit (#332).
 
-Undoing an applied edit puts copies of the series back on the chart, so an earlier command must not
+Undoing an edit puts copies of the series back on the chart, so an earlier command must not
 rely on the objects it saw when it ran. These tests use the real panel, commands and event bus.
 """
 
@@ -55,9 +55,10 @@ class Env:
     def load(self) -> None:
         self.panel.load_chart_object(self.chart)
 
-    def apply_title(self, title: str) -> None:
+    def edit_title(self, title: str) -> None:
+        steps = len(self.executor.undo_stack)
         self.panel.chart_tab.title_edit.setText(title)
-        self.panel._on_apply()
+        assert len(self.executor.undo_stack) == steps + 1
 
     def state(self) -> dict:
         data = copy.deepcopy(self.chart.to_dict())
@@ -131,13 +132,13 @@ def test_deleted_column_references_come_back_after_a_later_edit_is_undone(qtbot,
     assert env.executor.execute_command(DeleteColumnsCommand(env.context, env.dataset.id, ["e"]))
     states.append(env.state())
     assert states[1]["data_series"] != states[0]["data_series"]
-    env.apply_title("Edited")
+    env.edit_title("Edited")
     states.append(env.state())
 
     env.assert_history_replays(states)
 
 
-def test_undoing_a_column_delete_keeps_an_unapplied_choice_of_another_error_column(qtbot):
+def test_undoing_a_column_delete_keeps_a_later_choice_of_another_error_column(qtbot):
     env = Env(qtbot)
     env.style(1).error_bars.y_error_column_id = env.column("e")
     env.load()
@@ -150,7 +151,7 @@ def test_undoing_a_column_delete_keeps_an_unapplied_choice_of_another_error_colu
     assert (error_bars.x_error_column_id, error_bars.y_error_column_id) == (env.column("d"), env.column("e"))
 
 
-def test_undoing_a_column_delete_survives_an_unapplied_series_type_change(qtbot):
+def test_undoing_a_column_delete_survives_a_later_series_type_change(qtbot):
     env = Env(qtbot)
     env.style(1).twin_y_column_id = env.column("e")
     env.load()
@@ -163,8 +164,8 @@ def test_undoing_a_column_delete_survives_an_unapplied_series_type_change(qtbot)
     assert not hasattr(env.style(1), "twin_y_column_id")
 
 
-@pytest.mark.parametrize("applied", [True, False])
-def test_redoing_convert_to_fit_reproduces_the_original_conversion(qtbot, applied):
+@pytest.mark.parametrize("recorded", [True, False])
+def test_redoing_convert_to_fit_reproduces_the_original_conversion(qtbot, recorded):
     env = Env(qtbot)
     env.load()
     states = [env.state()]
@@ -174,13 +175,13 @@ def test_redoing_convert_to_fit_reproduces_the_original_conversion(qtbot, applie
     env.style(0).color = "#123456"
     env.style(0).fit_params["a"] = 1.0
     env.chart.data_series[0].label = "Edited"
-    if applied:
+    if recorded:
         env.panel.data_tab._expand_series(0)
-        env.apply_title("Edited")
+        env.edit_title("Edited")
         states.append(env.state())
         assert states[2]["data_series"][0]["style"]["color"] == "#123456"
     else:
-        # The panel edits the chart live, so an edit that was never applied must not leak into redo either.
+        # A change of the live fit that no command recorded must not leak into redo either.
         assert env.executor.undo()
         assert env.executor.redo()
         assert env.state() == states[1]
@@ -194,31 +195,20 @@ def test_undoing_an_edit_keeps_the_name_of_a_renamed_chart(qtbot, edit_first):
     env.load()
     states = [env.state()]
     if edit_first:
-        env.panel.chart_tab.title_edit.setText("Edited")
+        env.edit_title("First")
+        states.append(env.state())
     assert env.executor.execute_command(RenameItemCommand(env.context, env.chart.id, "New name"))
-    env.panel.chart_tab.title_edit.setText("Edited")
-    env.panel._on_apply()
+    env.edit_title("Edited")
 
     for _ in range(2):
         assert env.executor.undo()
-        assert (env.chart.name, env.chart.config.title) == ("New name", states[0]["config"]["title"])
+        assert (env.chart.name, env.chart.config.title) == ("New name", states[-1]["config"]["title"])
         assert env.executor.redo()
         assert (env.chart.name, env.chart.config.title) == ("New name", "Edited")
     assert env.executor.undo()
-    assert env.executor.undo()
-    assert env.state() == states[0]
-
-
-def test_reverting_edits_keeps_the_name_of_a_renamed_chart(qtbot):
-    env = Env(qtbot)
-    env.load()
-    title = env.chart.config.title
-    assert env.executor.execute_command(RenameItemCommand(env.context, env.chart.id, "New name"))
-    env.panel.chart_tab.title_edit.setText("Edited")
-
-    env.panel._on_reset()
-
-    assert (env.chart.name, env.chart.config.title) == ("New name", title)
+    for state in reversed(states):
+        assert env.executor.undo()
+        assert env.state() == state
 
 
 def test_dataset_deletion_and_rename_replay_with_the_right_chart_name(qtbot):

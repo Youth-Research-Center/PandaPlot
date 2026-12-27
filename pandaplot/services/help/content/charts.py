@@ -187,9 +187,8 @@ def topics() -> list[HelpTopic]:
                 'Click the wastebasket button (tooltip "Remove") to delete a series. Removing and reordering are also single undo steps.',
             ),
             explanation=(
-                "Adding, removing and reordering series on the Data tab happen at once and each is its own undo step. "
-                "Other edits on the Data tab (dataset, columns, label, Y axis) also show on the chart at once, but become an undo step only when you "
-                "click Apply; see the Chart Properties panel topic for Apply and Revert.\n\n"
+                "Everything you do on the Data tab shows on the chart at once and is its own undo step: adding, removing and reordering series, "
+                "and changing a dataset, columns, label or Y axis.\n\n"
                 'Some boxes appear only when they make sense. "X Column:" is hidden for Histogram, Density, Box Plot and Pie; there "Y Column:" '
                 'becomes "Values Column:". "Y₂ Column (optional):" appears on Line and Scatter series: it plots a second set of values for '
                 'the same X on the opposite Y axis, and its colour is set in the "Twin Y Column" card on the Style tab. '
@@ -257,7 +256,7 @@ def topics() -> list[HelpTopic]:
                  "and open the Style tab."),
                 'Use the drop-down at the top to choose what to style: "Chart", "Axes", or one of your series.',
                 "Change the settings in the cards that appear. The chart updates as you go.",
-                'Click "Apply" to keep the changes as one undo step, or "Revert" to go back (see the Chart Properties panel topic).',
+                "Every change is its own undo step: choose Edit > Undo to take it back.",
             ),
             explanation=(
                 'Chart: the cards are "Font Size" (title and subtitle sizes, bold, italic, font and colours), "Padding", "Size", "DPI" and '

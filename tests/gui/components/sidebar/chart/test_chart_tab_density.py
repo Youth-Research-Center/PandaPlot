@@ -56,7 +56,7 @@ def test_fits_on_a_hist_chart_disable_density_but_never_the_charts_own_type():
     assert _type_item_enabled(tab, ChartType.DENSITY) is True
 
     chart.add_fit_series("ds", np.array([1.0]), np.array([1.0]), "Fit", FitStyle(fit_type="Linear"))
-    tab._update_chart_type_compatibility()
+    tab.update_chart_type_compatibility()
 
     assert _type_item_enabled(tab, ChartType.DENSITY) is False
     assert _type_item_enabled(tab, ChartType.HIST) is True

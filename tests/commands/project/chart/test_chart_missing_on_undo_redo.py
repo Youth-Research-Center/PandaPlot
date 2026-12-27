@@ -11,9 +11,9 @@ import pytest
 from pandaplot.commands.base_command import Command
 from pandaplot.commands.command_executor import CommandExecutor
 from pandaplot.commands.project.chart.add_series_command import AddSeriesCommand
-from pandaplot.commands.project.chart.apply_chart_properties_command import ApplyChartPropertiesCommand
 from pandaplot.commands.project.chart.apply_fit_command import ApplyFitCommand
 from pandaplot.commands.project.chart.convert_series_to_fit_command import ConvertSeriesToFitCommand
+from pandaplot.commands.project.chart.edit_chart_command import EditChartCommand
 from pandaplot.commands.project.chart.remove_series_command import RemoveSeriesCommand
 from pandaplot.models.events.event_bus import EventBus
 from pandaplot.models.project import Project
@@ -22,8 +22,10 @@ from pandaplot.models.project.items.chart import DataSeries, snapshot_chart_stat
 from pandaplot.models.state import AppContext, AppState
 
 
-def _apply_properties(context: AppContext, chart: Chart, _dataset: Dataset) -> Command:
-    return ApplyChartPropertiesCommand(context, chart.id, lambda target: setattr(target.config, "title", "Changed"))
+def _edit(context: AppContext, chart: Chart, _dataset: Dataset) -> Command:
+    before = snapshot_chart_state(chart)
+    chart.config.title = "Changed"
+    return EditChartCommand(context, chart.id, before=before, after=snapshot_chart_state(chart))
 
 
 def _add_series(context: AppContext, chart: Chart, dataset: Dataset) -> Command:
@@ -47,7 +49,7 @@ def _convert_to_fit(context: AppContext, chart: Chart, _dataset: Dataset) -> Com
     return ConvertSeriesToFitCommand(context, chart.id, 0)
 
 
-@pytest.mark.parametrize("make_command", [_apply_properties, _add_series, _remove_series, _apply_fit, _convert_to_fit])
+@pytest.mark.parametrize("make_command", [_edit, _add_series, _remove_series, _apply_fit, _convert_to_fit])
 def test_undo_and_redo_wait_for_the_chart(make_command: Callable[[AppContext, Chart, Dataset], Command]):
     project = Project("P")
     dataset = Dataset(name="D", data=pd.DataFrame({"x": [0.0, 1.0, 2.0], "y": [0.0, 1.0, 2.0]}))
@@ -64,9 +66,9 @@ def test_undo_and_redo_wait_for_the_chart(make_command: Callable[[AppContext, Ch
     context.get_app_state.return_value = context.app_state
     messages = context.get_ui_controller.return_value.show_error_message
     executor = CommandExecutor()
+    before = snapshot_chart_state(chart)
     command = make_command(context, chart, dataset)
 
-    before = snapshot_chart_state(chart)
     assert executor.execute_command(command)
     after = snapshot_chart_state(chart)
     assert after != before

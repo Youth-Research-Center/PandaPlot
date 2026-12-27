@@ -79,7 +79,9 @@ class ChartTab(PWidget):
 
         # Only respond if this is our chart
         if updated_chart_id == self.chart.id:
-            self._refresh_chart_editor()
+            # An edit in Chart Properties, which can be one keystroke of many, comes without the chart
+            # (see EditChartCommand). Undo, redo and all other commands redraw at once.
+            self._refresh_chart_editor(coalesce=event_data.get("update_type") == "config_updated" and not event_data.get("chart"))
 
     def on_dataset_changed(self, event_data: dict):
         """Refresh the chart when one of its source datasets changes."""
@@ -91,11 +93,18 @@ class ChartTab(PWidget):
         if changed_dataset_id in self.chart.get_all_datasets():
             self._refresh_chart_editor()
 
-    def _refresh_chart_editor(self):
-        """Refresh the chart editor's preview, guarding against a deleted widget."""
+    def _refresh_chart_editor(self, *, coalesce: bool = False):
+        """Refresh the chart editor's preview, guarding against a deleted widget.
+
+        Args:
+            coalesce: Let a chart that draws slowly skip this redraw if another change follows at once.
+        """
         if hasattr(self, "chart_editor") and isValid(self.chart_editor):
             try:
-                self.chart_editor.refresh_chart()
+                if coalesce:
+                    self.chart_editor.request_redraw()
+                else:
+                    self.chart_editor.refresh_chart()
                 self.logger.debug(
                     "ChartTab refreshed for chart %s", self.chart.name)
             except RuntimeError as e:

@@ -35,18 +35,6 @@ def test_selecting_vector_in_the_combo_sets_the_chart_type():
     assert chart.chart_type == "vector"
 
 
-def test_apply_to_writes_back_vector_chart_type():
-    tab = ChartTab()
-    chart = Chart(name="Vec", chart_type="line")
-    tab.load(chart)
-    tab.chart_type_control.setCurrentValue(ChartType.VECTOR)
-
-    other_chart = Chart(name="Other", chart_type="line")
-    tab.apply_to(other_chart)
-
-    assert other_chart.chart_type == "vector"
-
-
 def test_chart_type_change_retypes_the_model_before_chart_type_changed_fires():
     """Regression test: chartTypeChanged listeners (style_tab, data_tab)
     must see the chart already retyped -- not the stale pre-switch state

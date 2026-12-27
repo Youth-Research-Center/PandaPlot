@@ -6,7 +6,7 @@ from pandaplot.app import build_app_context
 from pandaplot.commands.app.change_settings_command import ChangeSettingsCommand
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.chart.add_series_command import AddSeriesCommand
-from pandaplot.commands.project.chart.apply_chart_properties_command import ApplyChartPropertiesCommand
+from pandaplot.commands.project.chart.edit_chart_command import EditChartCommand
 from pandaplot.commands.project.dataset.add_rows_columns_command import AddRowsColumnsCommand
 from pandaplot.commands.project.dataset.apply_analysis_result_command import ApplyAnalysisResultCommand
 from pandaplot.commands.project.dataset.delete_columns_command import DeleteColumnsCommand
@@ -27,7 +27,7 @@ from pandaplot.commands.project.sketch import (
     UpdateSketchElementStyleCommand,
 )
 from pandaplot.models.project.items import Chart, Dataset, Folder, Note
-from pandaplot.models.project.items.chart import DataSeries
+from pandaplot.models.project.items.chart import DataSeries, snapshot_chart_state
 from pandaplot.models.project.items.formula_column import FormulaColumnSpec
 from pandaplot.models.project.items.sketch import LineElement, RectangleElement, Sketch, SketchLayer
 from pandaplot.models.project.project import Project
@@ -232,8 +232,9 @@ class TestAddSeries:
     def test_redo_adds_the_series_without_changes_undone_after_a_delete(self, ctx, project, executor, chart):
         series = DataSeries(dataset_id="d", label="second")
         assert executor.execute_command(AddSeriesCommand(ctx, "c", series))
-        rename = ApplyChartPropertiesCommand(ctx, "c", lambda c: setattr(c.data_series[1], "label", "renamed"))
-        assert executor.execute_command(rename)
+        before = snapshot_chart_state(chart)
+        chart.data_series[1].label = "renamed"
+        assert executor.execute_command(EditChartCommand(ctx, "c", before=before, after=snapshot_chart_state(chart)))
         _delete_and_restore(ctx, "c")
 
         assert executor.undo()

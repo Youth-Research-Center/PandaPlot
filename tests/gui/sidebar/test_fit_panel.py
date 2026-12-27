@@ -2002,6 +2002,7 @@ class TestFitPanelSeriesSelectedEvent:
         panel.load_chart_object(chart)
         fit_result = _make_fake_fit_result()
         panel.fit_results = fit_result
+        panel._fitted_source = panel._series_key(chart.data_series[0])
 
         panel._on_chart_updated({"chart_id": "chart-1"})
 
@@ -2348,6 +2349,7 @@ def test_live_switch_to_a_type_that_disallows_fits_disables_the_fit_controls_and
     panel.app_context.app_state.current_project = project
     panel.load_chart_object(chart)
     panel.fit_results = _make_fake_fit_result()
+    panel._fitted_source = panel._series_key(chart.data_series[0])
     assert panel.fit_configuration_group.isEnabled()
 
     chart.set_chart_type("colormap")

@@ -19,7 +19,7 @@ from matplotlib.ticker import (
     ScalarFormatter,
 )
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QImage
+from PySide6.QtGui import QAction, QImage, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -1625,6 +1625,13 @@ def compute_axis_data_range(project, data_series, prefix: str, *, positive_only:
     return (min(r[0] for r in ranges), max(r[1] for r in ranges))
 
 
+# A chart that was last drawn at least this fast is redrawn with every change of an edit that goes on, such as typing.
+# A small chart takes 70 to 90 ms on a slow machine and must still follow the edit.
+IMMEDIATE_REDRAW_SECONDS = 0.1
+# A slower chart is redrawn once, this long after the last change.
+REDRAW_DELAY_MS = 200
+
+
 class ChartEditorWidget(PWidget):
     """
     A chart editor widget with configuration options and live preview.
@@ -1658,6 +1665,12 @@ class ChartEditorWidget(PWidget):
         # queued to re-check it (see _schedule_hover_flush).
         self._pending_hover_event = None
         self._hover_flush_scheduled: bool = False
+        # See request_redraw(). The timer is a child, so a pending redraw goes away with the widget.
+        self._last_redraw_seconds: float = 0.0
+        self._redraw_timer = QTimer(self)
+        self._redraw_timer.setSingleShot(True)
+        self._redraw_timer.setInterval(REDRAW_DELAY_MS)
+        self._redraw_timer.timeout.connect(self.refresh_chart)
         # True while the preview stack shows the empty-state page; used to detect the empty -> canvas switch.
         self._showing_empty_state: bool = False
 
@@ -1908,6 +1921,7 @@ class ChartEditorWidget(PWidget):
             nav_toolbar = self.chart_canvas.navigation_toolbar
             nav_toolbar.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             toolbar_row.addWidget(nav_toolbar)
+            nav_toolbar.aboutToReadFigure.connect(self.flush_pending_redraw)
             nav_toolbar.show()  # the canvas keeps it hidden until a layout adopts it
         toolbar_row.addStretch()
         preview_layout.addLayout(toolbar_row)
@@ -2010,12 +2024,14 @@ class ChartEditorWidget(PWidget):
         # No configuration UI to load since it's now in the side panel
 
     def update_chart(self):
-        """Update the chart preview."""
+        """Update the chart preview now, which also covers a redraw that was still pending."""
+        self._redraw_timer.stop()
         # Guard: Check if widget still exists
         if not isValid(self.chart_canvas):
             self.logger.debug("Chart canvas already deleted, skipping update")
             return
 
+        started = time.perf_counter()
         self._update_swap_axes_visibility()
         self._update_empty_state()
         self._update_dataset_label()
@@ -2041,6 +2057,7 @@ class ChartEditorWidget(PWidget):
         except Exception as e:
             self.logger.exception("Error updating chart")
             self.update_status(f"Chart error: {e!s}")
+        self._last_redraw_seconds = time.perf_counter() - started
 
     def _update_empty_state(self) -> None:
         """Show the empty-state page while the chart has no series, and the canvas page otherwise.
@@ -2309,6 +2326,28 @@ class ChartEditorWidget(PWidget):
     def get_chart(self) -> Chart:
         """Get the current chart object."""
         return self.chart
+
+    def request_redraw(self) -> None:
+        """Redraw the chart for a change that may be one of many, such as a keystroke.
+
+        A chart that draws fast is redrawn at once. For a slow one, which would
+        make each keystroke wait, the changes of a burst share one redraw a
+        moment after the last of them.
+        """
+        if self._redraw_timer.isActive() or self._last_redraw_seconds > IMMEDIATE_REDRAW_SECONDS:
+            self._redraw_timer.start()
+        else:
+            self.refresh_chart()
+
+    def flush_pending_redraw(self) -> None:
+        """Do a pending redraw now, before something shows or reads the canvas."""
+        if self._redraw_timer.isActive():
+            self.refresh_chart()
+
+    @override
+    def showEvent(self, event: QShowEvent) -> None:
+        self.flush_pending_redraw()
+        super().showEvent(event)
 
     def refresh_chart(self):
         """Refresh the chart preview when configuration changes from external sources."""

@@ -1,4 +1,4 @@
-"""The chart panel's Revert and Apply baseline follows a dataset delete, which removes series (#796)."""
+"""The start of the chart panel's next undo step follows a dataset delete, which removes series (#796)."""
 import pandas as pd
 import pytest
 
@@ -33,28 +33,26 @@ def _ids(chart: Chart) -> list[str]:
     return [series.dataset_id for series in chart.data_series]
 
 
-@pytest.mark.parametrize("bring_back", ["undo_apply", "revert"])
-def test_series_of_a_deleted_dataset_do_not_come_back(panel_and_chart, bring_back):
+def test_undoing_a_later_edit_does_not_bring_back_series_of_a_deleted_dataset(panel_and_chart):
     app_context, panel, chart = panel_and_chart
     executor = app_context.get_command_executor()
     assert executor.execute_command(DeleteItemCommand(app_context, "deleted", confirm=False))
     assert _ids(chart) == ["kept"]
 
-    if bring_back == "undo_apply":
-        panel._on_apply()
-        assert executor.undo()
-    else:
-        panel._on_reset()
+    panel.chart_tab.title_edit.setText("Edited")
+    assert len(executor.undo_stack) == 2
+    assert executor.undo()
 
     assert _ids(chart) == ["kept"]
 
 
-def test_undoing_the_delete_restores_the_series_in_chart_and_baseline(panel_and_chart):
+def test_an_edit_after_undoing_the_delete_starts_from_the_restored_series(panel_and_chart):
     app_context, panel, chart = panel_and_chart
     executor = app_context.get_command_executor()
     executor.execute_command(DeleteItemCommand(app_context, "deleted", confirm=False))
-
     assert executor.undo()
-    panel._on_reset()
+
+    panel.chart_tab.title_edit.setText("Edited")
+    assert executor.undo()
 
     assert _ids(chart) == ["kept", "deleted"]

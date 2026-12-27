@@ -99,12 +99,12 @@ class ChartTab(QWidget):
         chart_type = self.chart_type_control.currentValue()
         if self._chart is not None and chart_type:
             self._chart.set_chart_type(chart_type)
-        self._update_chart_type_compatibility()
+        self.update_chart_type_compatibility()
         self._update_hist_bins_visibility()
         self.chartTypeChanged.emit(chart_type)
         self._on_field_changed()
 
-    def _update_chart_type_compatibility(self):
+    def update_chart_type_compatibility(self):
         """Disable chart-type options that would force-retype (and visually
         alter) this chart's ACTUAL series, not just the nominal type's
         default series type -- needed for mixed-type charts, e.g. a Scatter
@@ -181,21 +181,12 @@ class ChartTab(QWidget):
             # this method is guaranteed to carry a value setCurrentValue can
             # display (no defensive except-ValueError fallback needed here).
             self.chart_type_control.setCurrentValue(chart.chart_type)
-            self._update_chart_type_compatibility()
+            self.update_chart_type_compatibility()
             self._update_hist_bins_visibility()
 
             self.hist_bins_spin.setValue(chart.config.hist_bins)
         finally:
             self._updating_controls = previous_guard
-
-    def apply_to(self, chart):
-        chart.config.title = self.title_edit.text()
-        chart.config.subtitle = self.subtitle_edit.text()
-        chart.config.hist_bins = self.hist_bins_spin.value()
-
-        chart_type = self.chart_type_control.currentValue()
-        if chart_type:
-            chart.set_chart_type(chart_type)
 
     def clear(self):
         self._chart = None
@@ -205,7 +196,7 @@ class ChartTab(QWidget):
             self.title_edit.clear()
             self.subtitle_edit.clear()
             self.chart_type_control.setCurrentValue(ChartType.SCATTER)
-            self._update_chart_type_compatibility()
+            self.update_chart_type_compatibility()
             self.hist_bins_spin.setValue(20)
             self._update_hist_bins_visibility()
         finally:

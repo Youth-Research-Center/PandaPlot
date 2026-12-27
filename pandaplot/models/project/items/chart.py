@@ -214,7 +214,7 @@ class Chart(Item):
     It's part of the hierarchical project structure.
     Supports multiple data series from different datasets.
     """
-    
+
     def __init__(self, id: str | None = None, name: str = "",
                  chart_type: "str | ChartType" = ChartType.LINE):
         # Call parent constructor with CHART item type
@@ -247,7 +247,7 @@ class Chart(Item):
         """
         self.config = ChartConfig(title=self.name)
         self.style = ChartStyle()
-    
+
     def retype_series(self, index: int, series_type: "str | SeriesType") -> None:
         """Retype a single series to `series_type`, rebuilding its `.style`
         for the new type while carrying over its base color and any
@@ -380,7 +380,7 @@ class Chart(Item):
             if series.series_type not in spec.allowed_series_types:
                 self.retype_series(index, spec.default_series_type)
         self.update_modified_time()
-    
+
     def add_data_series(self, dataset_id: str, x_column_id: str = "",
                        y_column_id: str = "", label: str = "", **kwargs) -> DataSeries:
         """Add a new data series to the chart.
@@ -409,7 +409,7 @@ class Chart(Item):
         self.data_series.append(series)
         self.update_modified_time()
         return series
-    
+
     def remove_data_series(self, index: int) -> bool:
         """Remove a data series by index, remapping every remaining series'
         `fill_to_index` so fills keep their target (a fill that pointed at
@@ -484,13 +484,13 @@ class Chart(Item):
             self.update_modified_time()
             return True
         return False
-    
+
     def get_data_series(self, index: int) -> DataSeries | None:
         """Get a data series by index."""
         if 0 <= index < len(self.data_series):
             return self.data_series[index]
         return None
-    
+
     def get_all_datasets(self) -> list[str]:
         """Get all unique dataset IDs used in this chart."""
         return list({series.dataset_id for series in self.data_series})
@@ -537,7 +537,7 @@ class Chart(Item):
     def dependency_update_event(self) -> tuple | None:
         """Event DeleteItemCommand should emit after this chart's series
         are stripped or restored. Carrying the chart marks it as a command's
-        change, so the properties panel takes a new baseline for Reset and Apply."""
+        change, so the panels reload their controls."""
         return ChartEvents.CHART_UPDATED, ChartUpdatedData(chart_id=self.id, chart=self).to_dict()
 
     def add_fit_series(self, source_dataset_id: str, x_data: np.ndarray, y_data: np.ndarray,
@@ -663,13 +663,13 @@ class Chart(Item):
         """Update chart configuration."""
         self.config.update(config_updates)
         self.update_modified_time()
-    
+
     def update_style(self, style_updates: dict[str, Any]) -> None:
         """Update chart style."""
         self.style.update(style_updates)
         self.update_modified_time()
-    
-    def set_labels(self, title: str | None = None, x_label: str | None = None, 
+
+    def set_labels(self, title: str | None = None, x_label: str | None = None,
                   y_label: str | None = None) -> None:
         """Set chart labels."""
         if title is not None:
@@ -682,7 +682,7 @@ class Chart(Item):
         if y_label is not None:
             self.config.y.label = y_label
         self.update_modified_time()
-    
+
     def get_config_summary(self) -> dict[str, Any]:
         """Get a summary of the chart configuration."""
         return {
@@ -693,7 +693,7 @@ class Chart(Item):
             "has_legend": self.config.show_legend,
             "has_grid": self.config.x.show_grid or self.config.y.show_grid
         }
-    
+
     def search_chart(self, query: str, project: Any = None) -> bool:
         """Search for a query string in the chart name or configuration.
 
@@ -728,7 +728,7 @@ class Chart(Item):
                 return True
 
         return False
-    
+
     def to_dict(self) -> dict[str, Any]:
         """Convert chart to dictionary for serialization."""
         data = super().to_dict()
@@ -771,7 +771,7 @@ class Chart(Item):
             "style": self.style.to_dict()
         })
         return data
-    
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Chart":
         """Create chart from dictionary."""
@@ -780,18 +780,18 @@ class Chart(Item):
             name=data.get("name", ""),
             chart_type=data.get("chart_type", "line")
         )
-        
+
         # Set inherited attributes
         chart.parent_id = data.get("parent_id")
         chart.created_at = data.get("created_at", datetime.now().isoformat())  # noqa: DTZ005 -- local-time display bookkeeping, never compared across timezones
         chart.modified_at = data.get("modified_at", chart.created_at)
         chart.metadata = data.get("metadata", {})
-        
+
         # Set chart-specific attributes, merging persisted values over the
         # defaults so older saved charts still get any newly added keys
         chart.config.update(data.get("config", {}))
         chart.style.update(data.get("style", {}))
-        
+
         # Load data series (FIT-type entries included -- see #304)
         series_data = data.get("data_series", [])
         for index, series_dict in enumerate(series_data):
@@ -972,7 +972,7 @@ def snapshot_chart_state(chart: "Chart") -> dict[str, Any]:
     FIT-type series are deep-copied as part of data_series like any other
     series (#304) -- a manually-converted fit's source dataset/columns and
     precomputed_x_data/precomputed_y_data are genuinely editable from the
-    Data tab (#298 follow-up), not just its style/label, so Reset/undo
+    Data tab (#298 follow-up), not just its style/label, so undo
     needs to be able to revert those too.
 
     The chart's name is left out: only a rename command changes it, so
@@ -984,6 +984,39 @@ def snapshot_chart_state(chart: "Chart") -> dict[str, Any]:
         "chart_type": chart.chart_type,
         "data_series": [copy.deepcopy(s) for s in chart.data_series],
     }
+
+
+def chart_states_equal(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    """Whether two `snapshot_chart_state()` results describe the same chart.
+
+    Unlike `==`, this also compares the stored curve and confidence band of
+    fits, which the dataclasses leave out of their equality: a fit can be read
+    again from the same columns after their data changed.
+    """
+    return first == second and all(
+        _same_array(getattr(owner_a, name), getattr(owner_b, name))
+        for a, b in zip(first["data_series"], second["data_series"], strict=True)
+        for owner_a, owner_b in ((a, b), (a.style, b.style))
+        for name in ("precomputed_x_data", "precomputed_y_data", "confidence_lower", "confidence_upper")
+        if hasattr(owner_a, name)
+    )
+
+
+def _same_array(first: np.ndarray | None, second: np.ndarray | None) -> bool:
+    if first is second:
+        return True
+    if first is None or second is None:
+        return False
+    # equal_nan is not defined for every type an array can have.
+    return np.array_equal(first, second) or (first.dtype.kind in "fc" and second.dtype.kind in "fc" and np.array_equal(first, second, equal_nan=True))
+
+
+def set_unset_size(snapshot: dict[str, Any], *, width_cm: float | None, height_cm: float | None) -> None:
+    """Put a size into a `snapshot_chart_state()` result that has none."""
+    config: ChartConfig = snapshot["config"]
+    if config.width_cm is None and config.height_cm is None:
+        config.width_cm = width_cm
+        config.height_cm = height_cm
 
 
 def restore_chart_state(chart: "Chart", snapshot: dict[str, Any]) -> None:

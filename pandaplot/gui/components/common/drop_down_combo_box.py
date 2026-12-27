@@ -1,5 +1,9 @@
 """A QComboBox whose list opens below the field, like a web-style dropdown."""
 
+from typing import override
+
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QFocusEvent, QKeyEvent, QWheelEvent
 from PySide6.QtWidgets import QComboBox, QListView, QWidget
 
 
@@ -16,13 +20,46 @@ class DropDownComboBox(QComboBox):
     repositioned), and moving the popup container after the base class has
     shown it puts the list under the field. The combo itself keeps its normal
     platform appearance -- only the popup placement changes.
+
+    `is_stepping()` tells a listener whether a change comes from the wheel or
+    the keyboard, which pass through several entries on the way to the wanted
+    one, or is a choice of its own.
     """
+
+    # The field lost the focus, also to its own list.
+    editingFinished = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         # Opts the popup out of the native menu container so it is an
         # ordinary widget whose geometry we can set.
         self.setView(QListView())
+        self._stepping = False
+
+    def is_stepping(self) -> bool:
+        """Whether the wheel or a key in the closed field is changing the current entry right now."""
+        return self._stepping
+
+    @override
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        self._stepping = True
+        try:
+            super().wheelEvent(event)
+        finally:
+            self._stepping = False
+
+    @override
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        self._stepping = True
+        try:
+            super().keyPressEvent(event)
+        finally:
+            self._stepping = False
+
+    @override
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        super().focusOutEvent(event)
+        self.editingFinished.emit()
 
     def showPopup(self):
         super().showPopup()

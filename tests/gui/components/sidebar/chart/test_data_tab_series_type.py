@@ -638,11 +638,11 @@ def test_picking_an_unresolvable_confidence_column_rolls_back_the_whole_edit():
     assert tab.confidence_lower_column_combo.currentData() == ""
 
 
-def test_touching_confidence_combos_while_a_regular_series_is_selected_does_not_mark_dirty():
+def test_touching_confidence_combos_while_a_regular_series_is_selected_changes_nothing():
     """Regression test (PR #309 review): the confidence combos are
     write-only-at-conversion-time for a regular DataSeries (no model
     field they'd persist to) -- touching them there must be a true
-    no-op, not mark the panel dirty and redraw the chart via the shared
+    no-op, not an edit of the chart via the shared
     _on_series_config_changed handler's trailing configChanged.emit()."""
     app_context, project, dataset = _app_context_with_project()
     dataset.data["label"] = ["a", "b"]
@@ -655,14 +655,13 @@ def test_touching_confidence_combos_while_a_regular_series_is_selected_does_not_
     tab.set_project(project)
     tab.load(chart)
 
-    dirty_calls = []
-    tab.dirtyOnly.connect(lambda: dirty_calls.append(True))
-    tab.configChanged.connect(lambda: dirty_calls.append(True))
+    change_calls = []
+    tab.configChanged.connect(lambda: change_calls.append(True))
 
     label_index = tab.confidence_lower_column_combo.findData(dataset.column_id("label"))
     tab.confidence_lower_column_combo.setCurrentIndex(label_index)
 
-    assert dirty_calls == []
+    assert change_calls == []
 
 
 def test_an_auto_applied_fit_stays_non_editable():
@@ -804,11 +803,11 @@ def test_confidence_column_combos_disabled_while_editing_a_fit():
     assert tab.confidence_upper_column_combo.isEnabled() is False
 
 
-def test_apply_to_does_not_recreate_a_series_after_converting_the_only_series_to_fit():
+def test_converting_the_only_series_to_fit_leaves_only_the_fit():
     """Regression test (PR #309 review): after the only series is converted
-    to a fit, the form's combos show the fit's own source columns. Apply
-    must not create a series from them alongside the fit (apply_to never
-    creates series; they are added through + Add series only)."""
+    to a fit, the form's combos show the fit's own source columns. A later
+    edit must not create a series from them alongside the fit (series are
+    added through + Add series only)."""
     app_context, project, dataset = _app_context_with_project()
     chart = Chart(name="Line Chart", chart_type="line")
     chart.add_data_series(dataset.id, x_column_id=dataset.column_id("x"), y_column_id=dataset.column_id("y"))
@@ -825,8 +824,9 @@ def test_apply_to_does_not_recreate_a_series_after_converting_the_only_series_to
     assert len(chart.data_series) == 1
     assert len([s for s in chart.data_series if s.is_fit]) == 1
 
-    tab.apply_to(chart)
+    tab.series_label_edit.setText("Edited")
 
+    assert chart.data_series[0].label == "Edited"
     assert len(chart.data_series) == 1
     assert len([s for s in chart.data_series if s.is_fit]) == 1
 
@@ -1095,7 +1095,7 @@ def test_clicking_the_y_axis_control_on_a_regular_series_writes_axis_and_refresh
     assert tab._expanded_card_y_axis_badge.text() == "Y₂"
 
 
-def test_apply_to_writes_the_selected_fits_y_axis():
+def test_choosing_the_y_axis_writes_the_selected_fits_y_axis():
     app_context, project, dataset = _app_context_with_project()
     chart = _chart_with_auto_fit(dataset)
     project.add_item(chart)
@@ -1103,9 +1103,8 @@ def test_apply_to_writes_the_selected_fits_y_axis():
     tab = DataTab(app_context=app_context)
     tab.set_project(project)
     tab.load(chart)
-    tab.series_y_axis_control.setCurrentValue(YAxis.SECONDARY)
 
-    tab.apply_to(chart)
+    tab.series_y_axis_control._buttons[1].click()
 
     assert chart.data_series[0].y_axis == YAxis.SECONDARY
 
@@ -1215,7 +1214,7 @@ def test_forcing_the_series_type_combo_on_a_selected_fit_changes_nothing():
     """The combo is disabled for a fit, but _on_series_type_changed is
     reachable programmatically. retype_series is a no-op for FIT, and the
     handler then used to reload the fit through the plain-series loader --
-    re-enabling an auto fit's locked source combos and marking dirty."""
+    re-enabling an auto fit's locked source combos and reporting an edit."""
     app_context, project, dataset = _app_context_with_project()
     chart = Chart(name="Line Chart", chart_type="line")
     chart.add_fit_series(
@@ -1228,9 +1227,8 @@ def test_forcing_the_series_type_combo_on_a_selected_fit_changes_nothing():
     tab = DataTab(app_context=app_context)
     tab.set_project(project)
     tab.load(chart)
-    dirty_calls = []
-    tab.dirtyOnly.connect(lambda: dirty_calls.append(True))
-    tab.configChanged.connect(lambda: dirty_calls.append(True))
+    change_calls = []
+    tab.configChanged.connect(lambda: change_calls.append(True))
 
     tab.series_type_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
     tab.series_type_combo.setCurrentIndex(tab.series_type_combo.findData(SeriesType.LINE))
@@ -1240,7 +1238,7 @@ def test_forcing_the_series_type_combo_on_a_selected_fit_changes_nothing():
     assert chart.data_series[0].series_type == SeriesType.FIT
     assert tab.series_type_combo.currentData() == "__convert_to_fit__"
     assert tab.dataset_combo.isEnabled() is False
-    assert dirty_calls == []
+    assert change_calls == []
 
 
 def test_fit_spec_needs_an_x_column_so_a_selected_fit_keeps_its_x_row():
