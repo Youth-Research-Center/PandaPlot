@@ -14,6 +14,7 @@ from typing import override
 from pandaplot.analysis import SignalAnalysisResult
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_types import DatasetEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.state import AppContext, AppState
@@ -32,6 +33,7 @@ class ApplySignalAnalysisResultCommand(Command):
         super().__init__()
         self.app_context = app_context
         self.app_state: AppState = app_context.get_app_state()
+        self.ui_controller: UIController = app_context.get_ui_controller()
         self.result_name = result_name
         self.folder_id = folder_id
         self.result = result
@@ -96,8 +98,10 @@ class ApplySignalAnalysisResultCommand(Command):
                 return CommandResult.FAILURE
 
             dataset = project.find_item(self.result_dataset_id)
-            if dataset:
+            if isinstance(dataset, Dataset):
                 project.remove_item(dataset)
+                # Keep the dataset the project held for redo(): undoing a delete replaces ours with a copy.
+                self._dataset = dataset
                 self.app_state.event_bus.emit(
                     DatasetEvents.DATASET_DELETED,
                     {
@@ -108,13 +112,18 @@ class ApplySignalAnalysisResultCommand(Command):
                 )
             return CommandResult.SUCCESS
 
-        except Exception:
+        except Exception as e:
             self.logger.exception("Failed to undo signal analysis")
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo adding the signal analysis result.", error=e)
             return CommandResult.FAILURE
 
     @override
     def redo(self) -> CommandResult:
-        return self.execute()
+        result = self.execute()
+        if result is CommandResult.FAILURE:
+            # execute() leaves telling the user to its caller.
+            self.ui_controller.show_error_message("Redo Error", "Couldn't redo adding the signal analysis result.")
+        return result
 
     @override
     def cleanup(self) -> None:

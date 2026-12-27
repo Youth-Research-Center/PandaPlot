@@ -105,8 +105,14 @@ class CreateImageFromBytesCommand(Command):
                 return CommandResult.FAILURE
             image = project.find_item(self.created_image_id)
             if image is None:
+                self.logger.warning("CreateImageFromBytesCommand.undo: image '%s' not found", self.created_image_id)
+                self.ui_controller.show_error_message(
+                    "Undo Error", "Couldn't undo inserting the chart image: it is no longer in the project.")
                 return CommandResult.FAILURE
             project.remove_item(image)
+            # Keep the image the project held for redo(): undoing a delete replaces ours with a copy.
+            if isinstance(image, Image):
+                self.created_image = image
             self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
                 "project": project, "item_id": self.created_image_id, "image_id": self.created_image_id,
                 "image": self.created_image,

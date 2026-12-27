@@ -156,6 +156,8 @@ class EditNoteCommand(Command):
                 self.logger.warning(
                     "EditNoteCommand.redo: note '%s' not found", self.note_id,
                 )
+                self.ui_controller.show_error_message(
+                    "Redo Error", "Couldn't redo edit note: the note is no longer in the project.")
                 return CommandResult.FAILURE
             note.update_content(self.new_content)
 

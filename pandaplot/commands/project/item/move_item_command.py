@@ -258,6 +258,8 @@ class MoveItemCommand(Command):
                         return CommandResult.SUCCESS
                     else:
                         self.logger.warning("MoveItemCommand.undo: item '%s' not found", self.item_id)
+                        self.ui_controller.show_error_message(
+                            "Undo Error", "Couldn't undo the move: the item is no longer in the project.")
                         return CommandResult.FAILURE
                 else:
                     self.logger.warning("MoveItemCommand.undo: no project or item_id available")

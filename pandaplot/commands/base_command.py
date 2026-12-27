@@ -20,8 +20,9 @@ class CommandResult(StrEnum):
     SUCCESS = "success"
     FAILURE = "failure"
     NOOP = "noop"
-    # undo()/redo() only: a precondition guard refused to make any change at
-    # all (e.g. a note edit couldn't be flushed first) -- unlike
+    # undo()/redo() only: nothing changed, because a precondition guard refused
+    # to make any change at all (e.g. a note edit couldn't be flushed first) or
+    # because a change that failed was completely rolled back -- unlike
     # FAILURE/NOOP, which still move the command to the opposite stack,
     # ABORTED puts it back exactly where CommandExecutor found it (undo_stack
     # for undo(), redo_stack for redo()), as if this call never happened.

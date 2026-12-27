@@ -12,6 +12,7 @@ from typing import override
 
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
+from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events import ChartEvents, ProjectEvents
 from pandaplot.models.events.event_data import ChartCreatedData
 from pandaplot.models.project.items import Chart
@@ -25,6 +26,7 @@ class CreateChartCommand(Command):
         super().__init__()
         self.app_context = app_context
         self.app_state: AppState = app_context.get_app_state()
+        self.ui_controller: UIController = app_context.get_ui_controller()
         self.chart = chart
         self.chart_id = chart.id
         self.parent_id = parent_id
@@ -53,20 +55,29 @@ class CreateChartCommand(Command):
             self.logger.warning("CreateChartCommand.undo: no project is currently loaded")
             return CommandResult.FAILURE
         try:
+            chart = project.find_item(self.chart_id)
             project.remove_item_by_id(self.chart_id)
+            if isinstance(chart, Chart):
+                # Keep the chart the project held for redo(): undoing a delete replaces ours with a copy.
+                self.chart = chart
             self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
                 "item_id": self.chart_id,
                 "item_type": "chart",
             })
             self.logger.info("CreateChartCommand: undid creation of chart '%s'", self.chart_id)
             return CommandResult.SUCCESS
-        except Exception as e:  # noqa: BLE001 -- Command-pattern boundary -- any failure (pandas/numpy/scipy/business-logic error) must become CommandResult.FAILURE instead of crashing the app
-            self.logger.error("CreateChartCommand Undo Error: %s", str(e))
+        except Exception as e:
+            self.logger.exception("CreateChartCommand Undo Error")
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo creating the chart.", error=e)
             return CommandResult.FAILURE
 
     @override
     def redo(self) -> CommandResult:
-        return self.execute()
+        result = self.execute()
+        if result is CommandResult.FAILURE:
+            # execute() leaves telling the user to its caller.
+            self.ui_controller.show_error_message("Redo Error", "Couldn't redo creating the chart.")
+        return result
 
     @override
     def cleanup(self) -> None:
