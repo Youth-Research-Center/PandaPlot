@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 import pytest
+import shiboken6
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QTableView
 
@@ -642,7 +643,8 @@ class TestFailureHalfway:
             assert ["Column_2" in header for header in headers] == [False, False, True]
         finally:
             model.unsubscribe_all()
-            view.deleteLater()
+            # Not deleteLater(): nothing runs deferred deletes here, so the view would outlive the test.
+            shiboken6.delete(view)
 
     @pytest.mark.parametrize(("operation", "title"), [("undo", "Undo Error"), ("redo", "Redo Error")])
     def test_a_rolled_back_undo_or_redo_tells_the_user(self, grown, mock_app_context, monkeypatch, operation, title):
