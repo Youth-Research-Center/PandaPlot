@@ -75,8 +75,8 @@ class PandasTableModel(QAbstractTableModel):
             return None
         if role == Qt.ItemDataRole.ToolTipRole:
             return LIVE_FORMULA_CELL_TOOLTIP if self._is_live_formula_column(index.column()) else None
-        value = self._dataset.data.iloc[index.row(), index.column()]
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
+            value = self._dataset.data.iloc[index.row(), index.column()]
             return "" if pd.isna(value) else str(value)
         return None
     

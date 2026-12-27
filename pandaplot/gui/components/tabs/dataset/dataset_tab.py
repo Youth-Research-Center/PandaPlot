@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from typing import override
 
 from PySide6.QtCore import QModelIndex
@@ -14,6 +15,7 @@ from pandaplot.gui.components.tabs.dataset.dataset_table_view import DatasetTabl
 from pandaplot.gui.components.tabs.dataset.pandas_table_model import PandasTableModel
 from pandaplot.gui.core.widget_extension import PWidget
 from pandaplot.models.events import DatasetOperationEvents
+from pandaplot.models.events.event_data import DatasetColumnsAddedData
 from pandaplot.models.events.event_types import DatasetEvents, ProjectEvents
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state.app_context import AppContext
@@ -153,7 +155,10 @@ class DatasetTab(PWidget):
         if dataset_id == self.dataset.id:
             self.logger.info(
                 "Column added event received for dataset %s", dataset_id)
-            self.load_dataset_data()  # Refresh the table to show new column
+            positions = DatasetColumnsAddedData.from_dict(event_data).column_positions
+            # The table model announces this whole range as inserted, so all of it needs a width.
+            # The other columns keep theirs, including widths the user set by hand.
+            self._auto_resize_columns(range(min(positions), max(positions) + 1))
         else:
             self.logger.debug(
                 "Dataset IDs don't match, ignoring DATASET_COLUMN_ADDED event for dataset %s", dataset_id)
@@ -253,29 +258,23 @@ class DatasetTab(PWidget):
         else:
             self.logger.info("Dataset '%s' has no data to display", self.dataset.name)
 
-    def _auto_resize_columns(self):
-        """Auto-resize columns to optimal width based on content and headers."""
+    def _auto_resize_columns(self, columns: Iterable[int] | None = None) -> None:
+        """Fit column widths to the header and the first rows from the top visible one, within limits.
+
+        Args:
+            columns: Positions of the columns to resize, or None for all of them.
+        """
         if not self.table_view or not self.dataset or self.dataset.data is None:
             return
-            
-        # Use ResizeToContents for optimal sizing that considers both headers and content
-        self.table_view.resizeColumnsToContents()
-        
-        # Set reasonable minimum and maximum column widths
+
+        min_width = 100  # Keeps short headers readable (especially with two-line headers)
+        max_width = 300  # Prevents extremely wide columns
+
         header = self.table_view.horizontalHeader()
-        for column in range(self.table_view.model().columnCount()):
-            current_width = header.sectionSize(column)
-            
-            # Set minimum width to ensure header text is visible (especially with two-line headers)
-            min_width = 100  # Minimum width to show header content
-            
-            # Set maximum width to prevent extremely wide columns
-            max_width = 300  # Maximum width for readability
-            
-            # Apply constraints
-            optimal_width = max(min_width, min(current_width, max_width))
-            header.resizeSection(column, optimal_width)
-        
+        for column in range(self.table_view.model().columnCount()) if columns is None else columns:
+            self.table_view.resizeColumnToContents(column)
+            header.resizeSection(column, max(min_width, min(header.sectionSize(column), max_width)))
+
         self.logger.debug("Auto-resized columns for dataset '%s'", self.dataset.name)
 
     def get_tab_title(self) -> str:

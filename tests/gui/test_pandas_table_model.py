@@ -3,7 +3,7 @@
 Regression tests for a bug where pandas/numpy NaN values were displayed
 as the literal string "nan" instead of empty cells.
 """
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pandas as pd
 import pytest
@@ -94,6 +94,24 @@ def test_other_role_returns_none(mock_app_context, sample_dataset):
     value = model.data(index, Qt.ItemDataRole.ToolTipRole)
 
     assert value is None
+
+
+def test_other_roles_do_not_read_the_cell(mock_app_context):
+    """The view asks for about eight roles per cell; only the text needs the slow pandas read (#836)."""
+    dataset = MagicMock(spec=Dataset)
+    dataset.data = MagicMock(spec=pd.DataFrame)
+    dataset.data.__len__.return_value = 1
+    dataset.data.columns = ["a"]
+    dataset.data.iloc.__getitem__.return_value = 1.5
+    model = PandasTableModel(mock_app_context, dataset)
+    index = model.index(0, 0)
+
+    for role in (Qt.ItemDataRole.FontRole, Qt.ItemDataRole.DecorationRole, Qt.ItemDataRole.SizeHintRole):
+        assert model.data(index, role) is None
+    dataset.data.iloc.__getitem__.assert_not_called()
+
+    assert model.data(index, Qt.ItemDataRole.DisplayRole) == "1.5"
+    dataset.data.iloc.__getitem__.assert_called_once_with((0, 0))
 
 
 def test_invalid_index_returns_none(mock_app_context, sample_dataset):
