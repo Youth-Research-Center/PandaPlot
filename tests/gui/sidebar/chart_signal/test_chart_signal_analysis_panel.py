@@ -967,7 +967,7 @@ class TestChartSignalAnalysisPanelQuickPlot:
         assert command.plot_result is True
         assert command.plot_target_chart_id == "chart-2"
 
-    def test_tab_changed_is_deferred_during_an_in_flight_new_chart_quick_plot(self, panel):
+    def test_tab_changed_is_deferred_during_an_in_flight_new_chart_quick_plot(self, panel, project):
         """Regression: CreateChartCommand (run when the "New chart"
         destination is used) emits CHART_CREATED synchronously, and
         TabContainer reacts to that by auto-opening and activating the new
@@ -994,8 +994,13 @@ class TestChartSignalAnalysisPanelQuickPlot:
 
         # Simulate TabContainer auto-opening the newly created chart's tab,
         # reentrantly, before on_complete runs. With the fix this is
-        # deferred rather than dropped or applied immediately -- it doesn't
-        # even need "new-chart-id" to exist in the project fixture.
+        # deferred rather than dropped or applied immediately. The chart has
+        # the plotted result as its series by the time the event is replayed.
+        new_chart = Chart(id="new-chart-id", name="FFT")
+        dataset = project.find_item("ds-1")
+        new_chart.add_data_series(dataset_id="ds-1", x_column_id=dataset.column_id("t"), y_column_id=dataset.column_id("signal"),
+                                  x_column="t", y_column="signal", label="FFT")
+        project.add_item(new_chart)
         panel._on_tab_changed({"tab_type": "chart", "tab_id": "new-chart-id"})
         assert panel.current_chart_id == "chart-1"  # not yet applied
 

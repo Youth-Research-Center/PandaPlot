@@ -21,8 +21,8 @@ class TransformController(QObject):
     Business logic for data transformations, extracted from transform_tab.py.
     Handles safe execution environment and transformation logic.
     """
-    # QObject inheritance is required for Qt signals to function properly. 
-    
+    # QObject inheritance is required for Qt signals to function properly.
+
     # Signals
     transform_completed = Signal(str, str, object)  # dataset_id, column_name, result_data
     transform_failed = Signal(str, str)  # dataset_id, error_message
@@ -45,18 +45,23 @@ class TransformController(QObject):
             Tuple of (is_valid, error_message)
         """
         return expression_engine.validate_expression(function_code)
-    
-    def create_preview(self, dataset_id: str, source_column: str, 
+
+    @staticmethod
+    def column_exists_message(column_name: str) -> str:
+        """Why a result cannot be written to the existing column `column_name`."""
+        return f"Column '{column_name}' already exists. Choose a different name or enable replace option."
+
+    def create_preview(self, dataset_id: str, source_column: str,
                       function_code: str, preview_rows: int = 5) -> dict[str, Any] | None:
         """
         Create a preview of the transformation without modifying the dataset.
-        
+
         Args:
             dataset_id: ID of the dataset
             source_column: Name of the source column
             function_code: Transformation function code
             preview_rows: Number of rows to preview
-            
+
         Returns:
             Dictionary with preview data or None if failed
         """
@@ -65,26 +70,26 @@ class TransformController(QObject):
             dataset = self._get_dataset(dataset_id)
             if not dataset or not isinstance(dataset, Dataset):
                 return None
-            
+
             if not hasattr(dataset, "data") or dataset.data is None:
                 return None
-            
+
             df = dataset.data
             if source_column not in df.columns:
                 return None
-            
+
             # Validate function code
             is_valid, error_msg = self.validate_function_code(function_code)
             if not is_valid:
                 return {"error": error_msg}
-            
+
             # Get preview data
             preview_data = df[source_column].head(preview_rows)
 
             # Apply transformation to preview data
             local_vars = {"x": preview_data}
             result = expression_engine.evaluate_expression(function_code, local_vars, self.safe_globals)
-            
+
             # Create preview result
             preview_result = {
                 "source_values": preview_data.tolist(),
@@ -93,14 +98,14 @@ class TransformController(QObject):
                 "function_code": function_code,
                 "preview_rows": preview_rows
             }
-            
+
             self.preview_ready.emit(dataset_id, preview_result)
             return preview_result
-            
+
         except Exception as e:
             self.logger.exception("Preview generation failed")
             return {"error": describe_error(e).inline_text}
-    
+
     def apply_transformation(self, dataset_id: str, source_column: str,
                            new_column_name: str, function_code: str,
                            *, replace_existing: bool = False,
@@ -128,31 +133,30 @@ class TransformController(QObject):
             if not dataset or not isinstance(dataset, Dataset):
                 self.transform_failed.emit(dataset_id, "Dataset not found")
                 return False
-            
+
             if not hasattr(dataset, "data") or dataset.data is None:
                 self.transform_failed.emit(dataset_id, "Dataset has no data")
                 return False
-            
+
             df = dataset.data
             if source_column not in df.columns:
                 self.transform_failed.emit(dataset_id, f"Column '{source_column}' not found")
                 return False
-            
+
             # Validate function code
             is_valid, error_msg = self.validate_function_code(function_code)
             if not is_valid:
                 self.transform_failed.emit(dataset_id, error_msg)
                 return False
-            
+
             # Check if new column already exists and handle accordingly
             if new_column_name in df.columns and not replace_existing:
-                self.transform_failed.emit(dataset_id, 
-                    f"Column '{new_column_name}' already exists. Choose a different name or enable replace option.")
+                self.transform_failed.emit(dataset_id, self.column_exists_message(new_column_name))
                 return False
-            
+
             # Apply transformation through command system
             from pandaplot.commands.project.dataset.transform_column_command import TransformColumnCommand
-            
+
             # Create transform configuration
             transform_config = {
                 "new_column_name": new_column_name,
@@ -163,7 +167,7 @@ class TransformController(QObject):
                 "as_formula": as_formula,
                 "live": live,
             }
-            
+
             # Create and execute command through the executor so the transform
             # is undoable and participates in the undo/redo stack.
             command = TransformColumnCommand(self.app_context, dataset_id, transform_config)
@@ -178,12 +182,12 @@ class TransformController(QObject):
                     message = command.error_message or "The transformation could not be applied."
                 self.transform_failed.emit(dataset_id, message)
                 return False
-                
+
         except Exception as e:
             self.logger.exception("Transformation failed")
             self.transform_failed.emit(dataset_id, describe_error(e).inline_text)
             return False
-    
+
     def get_transformation_templates(self) -> dict[str, list[dict[str, str]]]:
         """
         Get predefined transformation templates by category.
@@ -192,7 +196,7 @@ class TransformController(QObject):
             Dictionary of transformation templates
         """
         return expression_engine.get_transformation_templates()
-    
+
     def _get_dataset(self, dataset_id: str):
         """Get dataset from app context."""
         try:
@@ -205,4 +209,3 @@ class TransformController(QObject):
         except Exception as e:  # noqa: BLE001 -- GUI event-handler safety net -- an unexpected error here must not crash the UI
             self.logger.error(f"Error getting dataset {dataset_id}: {e}")
             return None
-    

@@ -44,6 +44,7 @@ from pandaplot.gui.components.sidebar.chart.series_result_messages import (
     format_series_result_preview,
 )
 from pandaplot.gui.components.sidebar.chart.series_source_picker import (
+    missing_source_reason,
     populate_chart_target_combo,
     populate_series_fit_sources,
     refresh_chart_target_combo_preserving_selection,
@@ -69,6 +70,7 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self._initialize()
         self._connect_signals()
         self._update_parameters_ui()
+        self._update_readiness()
 
     @override
     def _init_ui(self):
@@ -191,6 +193,37 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self.start_index.valueChanged.connect(self._update_range_labels)
         self.end_index.valueChanged.connect(self._update_range_labels)
         self.plot_result_cb.toggled.connect(self._update_plot_target_visibility)
+        self.operation_combo.currentIndexChanged.connect(self._update_readiness)
+        self.start_index.valueChanged.connect(self._update_readiness)
+        self.end_index.valueChanged.connect(self._update_readiness)
+        self.result_name.textChanged.connect(self._update_readiness)
+        self.plot_result_cb.toggled.connect(self._update_readiness)
+        self.plot_target_combo.currentIndexChanged.connect(self._update_readiness)
+
+    # -- readiness --------------------------------------------------------
+
+    def _not_ready_reason(self) -> str | None:
+        """Why the series cannot be analyzed yet, or `None` when it can.
+
+        Checks the inputs only: whether the values of the series suit the operation (dates as Y values, fewer points
+        than the smoothing window) is known only after Preview or Apply resolved them.
+        """
+        reason = missing_source_reason(self.current_chart, self.source_combo)
+        if reason is not None:
+            return reason
+        if self.end_index.maximum() == 0:
+            # No usable segment to choose: running it explains what is wrong with the values.
+            return None
+        start, end = self.start_index.value(), self.end_index.value()
+        if end < start:
+            return "End index must not be less than start index."
+        if end == start and self.operation_combo.currentData() in (AnalysisType.DERIVATIVE, AnalysisType.INTERPOLATION):
+            return "End index must be greater than start index."
+        return None
+
+    def _update_readiness(self) -> None:
+        """Enable Preview and Apply only while the inputs are valid, and show what is missing."""
+        self._show_readiness(self._not_ready_reason(), self.preview_btn, self.apply_btn)
 
     # -- dynamic parameters ----------------------------------------------
 
@@ -216,6 +249,7 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             self.method_combo.addItem("Central difference", "central")
             self.method_combo.addItem("Forward difference", "forward")
             self.method_combo.addItem("Backward difference", "backward")
+            self.method_combo.currentIndexChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Method:", self.method_combo)
 
         elif op in (AnalysisType.INTEGRAL, AnalysisType.ARC_LENGTH):
@@ -228,6 +262,7 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             self.smooth_method_combo.addItem("Rolling mean", "rolling_mean")
             self.smooth_method_combo.addItem("LOWESS", "lowess")
             self.smooth_method_combo.currentIndexChanged.connect(self._update_smoothing_params)
+            self.smooth_method_combo.currentIndexChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Method:", self.smooth_method_combo)
             self._update_smoothing_params()
 
@@ -236,10 +271,12 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             for name, value in (("Linear", "linear"), ("Cubic", "cubic"),
                                 ("Quadratic", "quadratic"), ("Nearest", "nearest")):
                 self.interp_method_combo.addItem(name, value)
+            self.interp_method_combo.currentIndexChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Method:", self.interp_method_combo)
             self.num_points_spin = IntegerInput()
             self.num_points_spin.setRange(10, 100000)
             self.num_points_spin.setValue(200)
+            self.num_points_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Points:", self.num_points_spin)
 
         self._restore_form_tab_order(self.parameters_group, self.parameters_layout)
@@ -257,15 +294,18 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             self.window_length_spin = IntegerInput()
             self.window_length_spin.setRange(3, 101)
             self.window_length_spin.setValue(11)
+            self.window_length_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Window length:", self.window_length_spin)
             self.poly_order_spin = IntegerInput()
             self.poly_order_spin.setRange(1, 10)
             self.poly_order_spin.setValue(3)
+            self.poly_order_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Polynomial order:", self.poly_order_spin)
         elif method == "rolling_mean":
             self.window_spin = IntegerInput()
             self.window_spin.setRange(2, 100)
             self.window_spin.setValue(5)
+            self.window_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Window size:", self.window_spin)
 
         self._restore_form_tab_order(self.parameters_group, self.parameters_layout)
@@ -323,11 +363,12 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         return self.preview_text
 
     def preview(self):
-        self.status_message.clear()
-        command = self._make_command()
+        reason = self._not_ready_reason()
+        command = self._make_command() if reason is None else None
         if command is None:
-            self._show_status(StatusKind.ERROR, "Select a series to analyze.")
+            self._show_error(reason or "The series is no longer available.")
             return
+        self.status_message.clear()
         try:
             df, default_name = command.run_analysis()
             header_lines = [
@@ -340,9 +381,10 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             self._show_status(StatusKind.ERROR, format_preview_error(e))
 
     def apply(self):
-        command = self._make_command()
+        reason = self._not_ready_reason()
+        command = self._make_command() if reason is None else None
         if command is None:
-            self._show_status(StatusKind.ERROR, "Select a series to analyze.")
+            self._show_error(reason or "The series is no longer available.")
             return
 
         executor = self.app_context.get_command_executor()
@@ -379,6 +421,7 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self.preview_text.clear()
         self.status_message.clear()
         self._update_range_labels()
+        self._update_readiness()
 
     # -- chart context ----------------------------------------------------
 
@@ -417,6 +460,7 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self.end_index.setValue(last)
         self._auto_name()
         self._update_range_labels()
+        self._update_readiness()
 
     def _format_point(self, point: tuple[float | pd.Timestamp | pd.Timedelta, float] | None) -> str:
         if point is None:
@@ -450,8 +494,6 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
 
     def _populate_sources(self):
         has_sources, any_series_excluded = populate_series_fit_sources(self.source_combo, self.current_chart, app_context=self.app_context)
-        self.apply_btn.setEnabled(has_sources)
-        self.preview_btn.setEnabled(has_sources)
         self.source_hint.setText(
             series_source_hint(has_sources=has_sources, any_series_excluded=any_series_excluded)
         )

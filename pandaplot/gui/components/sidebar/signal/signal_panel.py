@@ -22,7 +22,10 @@ from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.components.common.status_message import StatusKind, StatusMessage
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.signal.signal_parameter_widgets import (
+    RESULTS_ADDED_REASON,
+    RUN_FIRST_REASON,
     build_signal_parameter_widgets,
+    connect_signal_parameter_changes,
 )
 from pandaplot.models.events import DatasetEvents, DatasetOperationEvents, UIEvents
 from pandaplot.models.project.items import Dataset
@@ -52,6 +55,8 @@ class SignalPanel(SidebarPanel):
         self.last_result: SignalAnalysisResult | None = None
         self._last_run_params = None
         self._pending_command = None
+        # Why "Add to Project" has nothing to add, besides the inputs themselves; None once a result can be added.
+        self._add_blocked_reason: str | None = RUN_FIRST_REASON
 
         self._initialize()
 
@@ -150,6 +155,7 @@ class SignalPanel(SidebarPanel):
         layout.addStretch()
 
         self._set_content(content_widget, scrollable=True)
+        self.column_combo.currentIndexChanged.connect(self._update_readiness)
         self._on_analysis_changed()
 
     def _on_analysis_changed(self):
@@ -197,6 +203,8 @@ class SignalPanel(SidebarPanel):
         self.prominence_spin = widgets.get("prominence")
         self.threshold_spin = widgets.get("threshold")
 
+        connect_signal_parameter_changes(widgets, self._update_readiness)
+
     def _numeric_columns(self) -> list[str]:
         if not self.current_dataset or self.current_dataset.data is None:
             return []
@@ -217,18 +225,47 @@ class SignalPanel(SidebarPanel):
         Args:
             keep: Column to keep selected if it still exists; otherwise the first column is selected.
         """
+        self.column_combo.blockSignals(True)  # noqa: FBT003 - Qt method rejects keyword args
         self.column_combo.clear()
         self.column_combo.addItems(
             self._numeric_columns()
         )
         if keep and self.column_combo.findText(keep) >= 0:
             self.column_combo.setCurrentText(keep)
+        self.column_combo.blockSignals(False)  # noqa: FBT003 - Qt method rejects keyword args
 
-        self._update_run_enabled()
+        self._update_readiness()
 
-    def _update_run_enabled(self) -> None:
-        """Enable Run only when a column is available and no Run/Add command is in flight."""
-        self.run_btn.setEnabled(self._pending_command is None and self.column_combo.count() > 0)
+    def _not_ready_reason(self) -> str | None:
+        """Why the analysis cannot run yet, or `None` when it can."""
+        if not self.current_dataset_id or self.current_dataset is None:
+            return "No dataset selected."
+        if self.current_dataset.data is None:
+            return "Dataset data is not available."
+        if self.column_combo.count() == 0:
+            return "This dataset has no numeric columns."
+        if not self.column_combo.currentText():
+            return "Please select a signal column."
+        return None
+
+    def _update_readiness(self) -> None:
+        """Enable Run and Add to Project for the current inputs; neither can start while a Run/Add command is in flight.
+
+        The panel text shows only why Run is not ready. What Add to Project waits for is on its tooltip, and the empty
+        results area already asks for a run.
+        """
+        reason = self._not_ready_reason()
+        self._show_readiness(reason, self.run_btn)
+        add_reason = reason or self._add_blocked_reason
+        self.add_btn.setToolTip(add_reason or "")
+        self.add_btn.setEnabled(add_reason is None and self._pending_command is None)
+        if self._pending_command is not None:
+            self.run_btn.setEnabled(False)
+
+    def _set_add_blocked(self, reason: str | None) -> None:
+        """Record why there is no result to add (`None` when there is one) and update the buttons."""
+        self._add_blocked_reason = reason
+        self._update_readiness()
 
     def on_tab_changed(self, event_data):
         if event_data.get("tab_type") == "dataset":
@@ -288,6 +325,11 @@ class SignalPanel(SidebarPanel):
         if dataset_id is None or dataset_id == self.current_dataset_id:
             self.last_result = None
             self._last_run_params = None
+            if self._numeric_columns() != [self.column_combo.itemText(i) for i in range(self.column_combo.count())]:
+                # Edited cells can make a column numeric or not, and fill a dataset that had none.
+                self.on_columns_changed({"dataset_id": self.current_dataset_id})
+            else:
+                self._update_readiness()
 
     def _current_analysis_type(self):
         return self.analysis_combo.currentData()
@@ -370,15 +412,13 @@ class SignalPanel(SidebarPanel):
         # whatever the panel now shows.
         dispatch_params = self._get_dispatch_params()
 
-        self.run_btn.setEnabled(False)
-        self.add_btn.setEnabled(False)
-        self.busy_spinner.start()
         self._pending_command = command  # keep alive until on_complete fires
+        self._update_readiness()
+        self.busy_spinner.start()
 
         def _on_complete(result, error):
             self.busy_spinner.stop()
             self._pending_command = None
-            self._update_run_enabled()
 
             if self._get_dispatch_params() != dispatch_params:
                 self.logger.info(
@@ -393,7 +433,7 @@ class SignalPanel(SidebarPanel):
             if error is not None:
                 self.last_result = None
                 self._last_run_params = None
-                self.add_btn.setEnabled(False)
+                self._set_add_blocked(RUN_FIRST_REASON)
                 self._show_error(f"Analysis failed: {error}")
                 return
 
@@ -402,12 +442,12 @@ class SignalPanel(SidebarPanel):
             try:
                 self.results_text.setPlainText(self._format_result(result))
                 self.status_message.clear()
-                self.add_btn.setEnabled(True)
+                self._set_add_blocked(None)
             except Exception as e:
                 self.logger.exception("Failed to display the signal analysis result")
                 self.last_result = None
                 self._last_run_params = None
-                self.add_btn.setEnabled(False)
+                self._set_add_blocked(RUN_FIRST_REASON)
                 self._show_error(f"Analysis failed: {describe_error(e).inline_text}")
 
         try:
@@ -416,10 +456,9 @@ class SignalPanel(SidebarPanel):
             self.logger.exception("Failed to start signal analysis")
             self.busy_spinner.stop()
             self._pending_command = None
-            self._update_run_enabled()
             self.last_result = None
             self._last_run_params = None
-            self.add_btn.setEnabled(False)
+            self._set_add_blocked(RUN_FIRST_REASON)
             self._show_error(f"Analysis failed: {describe_error(e).inline_text}")
 
 
@@ -482,10 +521,8 @@ class SignalPanel(SidebarPanel):
             )
             executor = self.app_context.get_command_executor()
             if executor.execute_command(apply_command):
+                self._set_add_blocked(RESULTS_ADDED_REASON)
                 self.status_message.set_message(StatusKind.SUCCESS, "Results added to project")
-                self.add_btn.setEnabled(False)
-            else:
-                self.add_btn.setEnabled(True)
             return
 
         command = self._build_command()
@@ -498,28 +535,28 @@ class SignalPanel(SidebarPanel):
         # completes), but the *display* of that outcome belongs to whatever
         # dataset/column/method is now selected -- skip it if that's changed.
 
-        self.run_btn.setEnabled(False)
-        self.add_btn.setEnabled(False)
-        self.busy_spinner.start()
         self._pending_command = command
+        self._update_readiness()
+        self.busy_spinner.start()
 
         def _on_complete(result):
             self.busy_spinner.stop()
             self._pending_command = None
-            self._update_run_enabled()
 
             if self._get_dispatch_params() != current_params:
                 self.logger.info(
                     "Not displaying signal analysis commit result: dispatch parameters changed."
                 )
+                self._set_add_blocked(RUN_FIRST_REASON)
                 return
 
             if result is CommandResult.SUCCESS:
                 self.last_result = command.result
                 self._last_run_params = current_params
+                self._set_add_blocked(RESULTS_ADDED_REASON)
                 self.status_message.set_message(StatusKind.SUCCESS, "Results added to project")
             else:
-                self.add_btn.setEnabled(True)  # let the user retry
+                self._set_add_blocked(None)  # let the user retry
 
         command.on_complete = _on_complete
         executor = self.app_context.get_command_executor()
@@ -527,8 +564,7 @@ class SignalPanel(SidebarPanel):
             # Synchronous validation failure -- on_complete never fires.
             self.busy_spinner.stop()
             self._pending_command = None
-            self._update_run_enabled()
-            self.add_btn.setEnabled(True)
+            self._set_add_blocked(None)
 
     @override
     def _status_output(self) -> QTextEdit:
@@ -543,8 +579,7 @@ class SignalPanel(SidebarPanel):
 
         self.last_result = None
         self._last_run_params = None
-        if hasattr(self, "add_btn"):
-            self.add_btn.setEnabled(False)
+        self._set_add_blocked(RUN_FIRST_REASON)
         # Keep the spinner running while a Run/Add command is still in flight
         # (clear() also runs on every analysis-method change); its completion
         # callback stops it once _pending_command is released.

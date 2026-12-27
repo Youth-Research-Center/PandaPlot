@@ -1,5 +1,7 @@
 """Run, Compute and Add to Project of the statistics panels are disabled until they can work (#829).
 
+A report disappears once it no longer describes the inputs (#833).
+
 Like `test_panel_action_readiness.py`, the panels run on the real application services, EventBus and command executor.
 """
 
@@ -16,6 +18,8 @@ from pandaplot.analysis import StatTestType
 from pandaplot.app import build_app_context
 from pandaplot.commands.project.dataset.add_columns_command import AddColumnsCommand
 from pandaplot.commands.project.dataset.delete_columns_command import DeleteColumnsCommand
+from pandaplot.commands.project.dataset.edit_command import EditCommand
+from pandaplot.commands.project.dataset.rename_column_command import RenameColumnCommand
 from pandaplot.gui.components.common.number_input import NumberInput
 from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.components.common.status_message import StatusKind
@@ -201,8 +205,7 @@ class TestBothPanels:
         else:
             _retype(panel.digits_spin, "3", qtbot)
 
-        assert panel.status_message.message() == ""
-        _assert_can_add(panel)
+        _assert_can_run(panel)
 
     def test_context_from_a_tab_widget_leaves_the_panel_usable(self, panel, context):
         """`update_context()` used to disable the whole panel, which a later tab event did not undo."""
@@ -219,24 +222,91 @@ class TestBothPanels:
         panel.update_context(SimpleNamespace(dataset=context.app_state.current_project.find_item("ds-2")))
         _assert_can_run(panel)
 
-    def test_adding_uses_the_dataset_shown_now(self, panel, context, qtbot):
-        """Add recomputes, so a result of another dataset is never stored: the new one is computed, shown and added."""
+    def test_another_dataset_needs_its_own_run(self, panel, context, qtbot):
+        """The report of one dataset must not stay on screen, or be added, once another dataset is shown."""
         _open_tab(context, "ds-1")
         _click(panel.run_btn, qtbot)
         old_report = panel.results_text.toPlainText()
+
         _open_tab(context, "ds-2")
-        _assert_can_add(panel)
+
+        _assert_can_run(panel)
+        assert panel.last_result is None
+        assert panel.results_text.toPlainText() == ""
+
         created = []
         context.event_bus.subscribe(DatasetEvents.DATASET_CREATED, created.append)
-
-        _click(panel.add_btn, qtbot)
-
+        _click(panel.run_btn, qtbot)
         report = panel.results_text.toPlainText()
-        assert report != old_report
+        assert report not in ("", old_report)
+        _click(panel.add_btn, qtbot)
         assert len(created) == 1
         pd.testing.assert_frame_equal(created[0]["dataset_data"], panel.last_result.to_dataframe())
+
+    def test_another_dataset_after_a_tab_without_one_clears_the_report(self, panel, context, qtbot):
+        _open_tab(context, "ds-1")
         _click(panel.run_btn, qtbot)
+        _open_tab(context, None, None)
+        _open_tab(context, "ds-2")
+        _assert_can_run(panel)
+        assert panel.results_text.toPlainText() == ""
+
+    def test_editing_the_data_clears_the_report(self, panel, context, qtbot):
+        executor = context.get_command_executor()
+        edit = EditCommand(context, "ds-1", (0, 0), 1.0, 50.0)
+        for change in (lambda: executor.execute_command(edit), executor.undo, executor.redo):
+            _open_tab(context, "ds-1")
+            _click(panel.run_btn, qtbot)
+            _assert_can_add(panel)
+
+            assert change()
+
+            _assert_can_run(panel)
+            assert panel.results_text.toPlainText() == ""
+
+    def test_editing_the_data_behind_another_tab_clears_the_report(self, panel, context, qtbot):
+        _open_tab(context, "ds-1")
+        _click(panel.run_btn, qtbot)
+        _open_tab(context, None, None)
+
+        assert context.get_command_executor().execute_command(EditCommand(context, "ds-1", (0, 0), 1.0, 50.0))
+
+        _assert_blocked(panel, NO_DATASET)
+        assert panel.results_text.toPlainText() == ""
+        _open_tab(context, "ds-1")
+        _assert_can_run(panel)
+
+    def test_editing_another_dataset_keeps_the_report(self, panel, context, qtbot):
+        _open_tab(context, "ds-1")
+        _click(panel.run_btn, qtbot)
+
+        assert context.get_command_executor().execute_command(EditCommand(context, "ds-2", (0, 0), 10.0, 50.0))
+
+        _assert_can_add(panel)
+        assert panel.results_text.toPlainText()
+
+    def test_renaming_a_used_column_and_undoing_it_keeps_the_result(self, panel, context, qtbot):
+        _open_tab(context, "ds-1")
+        _click(panel.run_btn, qtbot)
+        report = panel.results_text.toPlainText()
+
+        assert context.get_command_executor().execute_command(RenameColumnCommand(context, "ds-1", 0, "zeta"))
+        _assert_can_add(panel)
+        assert context.get_command_executor().undo()
+        _assert_can_add(panel)
         assert panel.results_text.toPlainText() == report
+
+    def test_a_reloaded_dataset_with_the_same_id_clears_the_report(self, panel, context, qtbot):
+        _open_tab(context, "ds-1")
+        _click(panel.run_btn, qtbot)
+        project = Project(name="Q")
+        project.add_item(Dataset(id="ds-1", name="One", data=pd.DataFrame({"a": [9.0, 1.0, 4.0], "b": [4.0, 6.0, 9.0], "c": [2.0, 1.0, 5.0]})))
+        context.app_state.load_project(project)
+
+        _open_tab(context, "ds-1")
+
+        _assert_can_run(panel)
+        assert panel.results_text.toPlainText() == ""
 
 
 class TestStatisticsPanel:
@@ -291,6 +361,27 @@ class TestStatisticsPanel:
         statistics.column_combos[1].setCurrentText("b")
         _assert_can_run(statistics)
 
+    def test_changing_any_input_clears_the_report(self, statistics, context, qtbot):
+        _open_tab(context, "ds-1")
+        _choose_test(statistics, StatTestType.INDEPENDENT_T)
+        for edit in (
+            lambda: _retype(statistics.alpha_spin, "0.01", qtbot),
+            lambda: statistics.alternative_combo.setCurrentText("less"),
+            lambda: statistics.equal_var_check.click(),
+            lambda: statistics.column_combos[1].setCurrentText("c"),
+            lambda: _choose_test(statistics, StatTestType.ONE_SAMPLE_T),
+            lambda: _retype(statistics.popmean_spin, "3", qtbot),
+        ):
+            _click(statistics.run_btn, qtbot)
+            _assert_can_add(statistics)
+            assert statistics.results_text.toPlainText()
+
+            edit()
+
+            _assert_can_run(statistics)
+            assert statistics.last_result is None
+            assert statistics.results_text.toPlainText() == ""
+
     def test_changing_any_input_clears_the_error_of_a_failed_run(self, statistics, context, qtbot, monkeypatch):
         monkeypatch.setattr("pandaplot.commands.project.dataset.statistical_test_command.StatsEngine.run_test", _explode)
         _open_tab(context, "ds-1")
@@ -319,13 +410,41 @@ class TestDescriptivePanel:
         _click(descriptive.run_btn, qtbot)
         report = descriptive.results_text.toPlainText()
 
+        assert report
+
         _click_row(descriptive.column_list, 0, qtbot, Qt.KeyboardModifier.ControlModifier)
         _assert_blocked(descriptive, ANY_COLUMN)
-        assert descriptive.results_text.toPlainText() == report
+        assert descriptive.results_text.toPlainText() == ""
 
         _click(descriptive.select_all_btn, qtbot)
+        _assert_can_run(descriptive)
+
+    def test_changing_an_input_of_the_statistics_clears_the_report(self, descriptive, context, qtbot):
+        _open_tab(context, "ds-1")
+        for edit in (
+            lambda: _retype(descriptive.digits_spin, "3", qtbot),
+            lambda: _click_row(descriptive.column_list, 1, qtbot),
+        ):
+            _click(descriptive.run_btn, qtbot)
+            _assert_can_add(descriptive)
+
+            edit()
+
+            _assert_can_run(descriptive)
+            assert descriptive.results_text.toPlainText() == ""
+
+    def test_the_note_option_and_the_order_of_selection_keep_the_report(self, descriptive, context, qtbot):
+        _open_tab(context, "ds-1")
+        _click_row(descriptive.column_list, 2, qtbot)
+        _click_row(descriptive.column_list, 0, qtbot, Qt.KeyboardModifier.ControlModifier)
+        _click(descriptive.run_btn, qtbot)
+        report = descriptive.results_text.toPlainText()
+
+        descriptive.report_check.click()
+        assert context.get_command_executor().execute_command(AddColumnsCommand(context, "ds-1", ["d"], [0]))
+
         _assert_can_add(descriptive)
-        assert descriptive.status_message.message() == ""
+        assert descriptive.results_text.toPlainText() == report
 
     def test_changing_any_input_clears_the_error_of_a_failed_computation(self, descriptive, context, qtbot, monkeypatch):
         monkeypatch.setattr("pandaplot.commands.project.dataset.descriptive_stats_command.DescriptiveStatsEngine.describe", _explode)

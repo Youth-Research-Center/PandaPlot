@@ -42,11 +42,11 @@ def transform_panel(app_context):
 
 
 def test_transform_panel_constructs_with_expected_buttons(transform_panel):
-    # Apply needs a dataset and a column, so it starts disabled; Preview stays clickable and reports that no data is available.
+    # Apply and Preview need a dataset, a column and a function, so they start disabled.
     expected = [
         (transform_panel.apply_btn, "Apply", "primary", False),
         (transform_panel.clear_btn, "Clear", "secondary", True),
-        (transform_panel.preview_btn, "Preview", "secondary", True),
+        (transform_panel.preview_btn, "Preview", "secondary", False),
     ]
     for button, text, role, enabled in expected:
         assert isinstance(button, PButton)
@@ -57,11 +57,25 @@ def test_transform_panel_constructs_with_expected_buttons(transform_panel):
 
 
 def test_preview_button_click_invokes_update_preview(transform_panel):
-    transform_panel.preview_text.setPlainText("stale")
+    transform_panel.current_dataset = Mock(id="dataset-1", data=Mock(columns=["a"]))
+    transform_panel._populate_column_list(["a"])
+    transform_panel.source_column_list.item(0).setSelected(True)
+    transform_panel.function_text.setPlainText("x * 2")
+    transform_panel.transform_controller.create_preview = Mock(return_value={"source_values": [1.0], "transformed_values": [2.0]})
 
     transform_panel.preview_btn.click()
 
-    assert transform_panel.preview_text.toPlainText() == "No data available for preview"
+    assert transform_panel.preview_text.toPlainText() == "Source (a):\n  1: 1.0\n\nFunction: x * 2\nTransformed:\n  1: 2.0\n"
+
+
+def test_update_preview_without_a_dataset_reports_the_reason(transform_panel):
+    transform_panel.preview_text.setPlainText("stale")
+
+    transform_panel.update_preview()
+
+    assert transform_panel.status_message.kind() is StatusKind.ERROR
+    assert transform_panel.status_message.message() == "No dataset selected."
+    assert transform_panel.preview_text.toPlainText() == ""
 
 
 def test_controller_transform_failed_surfaces_message_in_preview(transform_panel):
@@ -175,7 +189,7 @@ class TestApplyValidationFeedback:
 
         transform_panel.apply_transform()
 
-        assert transform_panel.status_message.message() == "Select a source column before applying."
+        assert transform_panel.status_message.message() == "Please select a source column."
 
         assert transform_panel.status_message.kind() is StatusKind.ERROR
 
@@ -192,7 +206,7 @@ class TestApplyValidationFeedback:
 
         transform_panel.apply_transform()
 
-        assert transform_panel.status_message.message() == "Enter a name for the new column before applying."
+        assert transform_panel.status_message.message() == "Please enter a name for the new column."
 
         assert transform_panel.status_message.kind() is StatusKind.ERROR
 
@@ -207,7 +221,7 @@ class TestApplyValidationFeedback:
 
         transform_panel.apply_transform()
 
-        assert transform_panel.status_message.message() == "Enter a function before applying."
+        assert transform_panel.status_message.message() == "Please enter a function."
 
         assert transform_panel.status_message.kind() is StatusKind.ERROR
 
@@ -241,7 +255,7 @@ class TestApplyValidationFeedback:
         assert transform_panel.status_message.kind() is StatusKind.ERROR
 
         assert transform_panel.preview_text.toPlainText() == ""
-        assert transform_panel._preview_has_error is True
+        assert transform_panel.status_message.kind() is StatusKind.ERROR
 
 
 class TestPreviewErrorStyling:
@@ -256,7 +270,7 @@ class TestPreviewErrorStyling:
 
         transform_panel.apply_transform()
 
-        assert transform_panel._preview_has_error is True
+        assert transform_panel.status_message.kind() is StatusKind.ERROR
 
     def test_error_styling_keeps_the_base_theme_qss(self, transform_panel):
         """Regression: setting an error color used to replace preview_text's
@@ -275,11 +289,11 @@ class TestPreviewErrorStyling:
         transform_panel.current_dataset = Mock(id="dataset-1", data=Mock(columns=["a"]))
         transform_panel._populate_column_list(["a"])
         transform_panel.apply_transform()  # No column selected -- leaves an error style behind.
-        assert transform_panel._preview_has_error is True
+        assert transform_panel.status_message.kind() is StatusKind.ERROR
 
         transform_panel.source_column_list.item(0).setSelected(True)
 
-        assert transform_panel._preview_has_error is False
+        assert transform_panel.status_message.kind() is not StatusKind.ERROR
         # Regression: only the red styling used to clear, leaving the stale
         # (and now wrong) "select a source column" text still displayed
         # after a column had actually just been selected.
@@ -292,11 +306,11 @@ class TestPreviewErrorStyling:
         transform_panel.new_column_name.setText("b")
         # function_text left empty -- triggers the "enter a function" error.
         transform_panel.apply_transform()
-        assert transform_panel._preview_has_error is True
+        assert transform_panel.status_message.kind() is StatusKind.ERROR
 
         transform_panel.function_text.setPlainText("x * 2")
 
-        assert transform_panel._preview_has_error is False
+        assert transform_panel.status_message.kind() is not StatusKind.ERROR
         assert transform_panel.preview_text.toPlainText() == ""
 
     def test_toggling_replace_after_an_error_clears_the_error_styling(self, transform_panel):
@@ -307,13 +321,13 @@ class TestPreviewErrorStyling:
         suggested fix."""
         transform_panel.current_dataset = Mock(id="dataset-1", data=Mock(columns=["a"]))
         transform_panel._set_preview_message("Column 'a_x2' already exists.", is_error=True)
-        assert transform_panel._preview_has_error is True
+        assert transform_panel.status_message.kind() is StatusKind.ERROR
 
         transform_panel.replace_column_check.setChecked(True)
 
-        assert transform_panel._preview_has_error is False
+        assert transform_panel.status_message.kind() is not StatusKind.ERROR
         assert transform_panel.preview_text.toPlainText() == ""
-        assert transform_panel.status_message.message() == ""
+        assert "already exists" not in transform_panel.status_message.message()
 
 
 class TestPreviewStatusMessage:
@@ -341,7 +355,7 @@ class TestPreviewStatusMessage:
         assert transform_panel.status_message.message() == ""
         assert transform_panel.status_message.kind() is None
         assert transform_panel.preview_text.toPlainText() == "Enter a function to preview"
-        assert transform_panel._preview_has_error is False
+        assert transform_panel.status_message.kind() is not StatusKind.ERROR
 
     def test_error_text_is_not_recoloured(self, transform_panel):
         transform_panel._set_preview_message("Something broke", is_error=True)
@@ -354,7 +368,8 @@ class TestPreviewStatusMessage:
 
         transform_panel.clear_panel()
 
-        assert transform_panel.status_message.message() == ""
+        assert transform_panel.status_message.kind() is StatusKind.INFO
+        assert transform_panel.status_message.message() == "No dataset selected."
 
     def test_theme_change_retints_the_status_icon(self, transform_panel, app_context):
         transform_panel._set_preview_message("Something broke", is_error=True)

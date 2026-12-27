@@ -39,6 +39,7 @@ from pandaplot.gui.components.sidebar.chart.series_result_messages import (
     format_series_result_preview,
 )
 from pandaplot.gui.components.sidebar.chart.series_source_picker import (
+    missing_source_reason,
     populate_series_fit_sources,
     series_source_hint,
 )
@@ -77,6 +78,7 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
         self._initialize()
         self._connect_signals()
         self._update_target_hint()
+        self._update_readiness()
 
     @override
     def _init_ui(self):
@@ -230,6 +232,31 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
         self.source_combo.currentIndexChanged.connect(self._auto_name)
         self.target_combo.currentIndexChanged.connect(self._auto_name)
         self.target_combo.currentIndexChanged.connect(self._update_target_hint)
+        self.source_combo.currentIndexChanged.connect(self._update_readiness)
+        self.target_combo.currentIndexChanged.connect(self._update_readiness)
+        self.expression_text.textChanged.connect(self._update_readiness)
+        self.result_name.textChanged.connect(self._update_readiness)
+
+    # -- readiness ----------------------------------------------------
+
+    def _not_ready_reason(self) -> str | None:
+        """Why the series cannot be transformed yet, or `None` when it can.
+
+        The expression is only parsed and checked against the allowed syntax. Whether it works on the values of the
+        series is known only after Preview or Apply ran it.
+        """
+        reason = missing_source_reason(self.current_chart, self.source_combo)
+        if reason is not None:
+            return reason
+        expression = self.expression_text.toPlainText().strip()
+        if not expression:
+            return "Please enter an expression."
+        is_valid, message = expression_engine.validate_expression(expression)
+        return None if is_valid else message
+
+    def _update_readiness(self) -> None:
+        """Enable Preview and Apply only while the inputs are valid, and show what is missing."""
+        self._show_readiness(self._not_ready_reason(), self.preview_btn, self.apply_btn)
 
     # -- config -------------------------------------------------------
 
@@ -240,9 +267,6 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
         index = self._selected_source()
         if index is None or self.current_chart_id is None:
             return None
-        expression = self.expression_text.toPlainText().strip()
-        if not expression:
-            return None
         name = self.result_name.text().strip() or None
         folder_id = self.current_chart.parent_id if self.current_chart else None
         return TransformChartSeriesCommand(
@@ -250,7 +274,7 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
             chart_id=self.current_chart_id,
             source_index=index,
             target=self.target_combo.currentData(),
-            expression=expression,
+            expression=self.expression_text.toPlainText().strip(),
             result_name=name,
             folder_id=folder_id,
         )
@@ -263,11 +287,12 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
         return self.preview_text
 
     def preview(self):
-        self.status_message.clear()
-        command = self._make_command()
+        reason = self._not_ready_reason()
+        command = self._make_command() if reason is None else None
         if command is None:
-            self._show_status(StatusKind.ERROR, "Select a series and enter an expression to transform.")
+            self._show_error(reason or "The series is no longer available.")
             return
+        self.status_message.clear()
         try:
             df, default_name = command.run_transform()
             header_lines = [
@@ -280,9 +305,10 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
             self._show_status(StatusKind.ERROR, format_preview_error(e))
 
     def apply(self):
-        command = self._make_command()
+        reason = self._not_ready_reason()
+        command = self._make_command() if reason is None else None
         if command is None:
-            self._show_status(StatusKind.ERROR, "Select a series and enter an expression to transform.")
+            self._show_error(reason or "The series is no longer available.")
             return
         if self.app_context.get_command_executor().execute_command(command):
             self._show_status(StatusKind.SUCCESS, "Created a new dataset and added it to the chart as a series.")
@@ -295,6 +321,7 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
         self.target_combo.setCurrentIndex(0)
         self.preview_text.clear()
         self.status_message.clear()
+        self._update_readiness()
 
     # -- chart context ---------------------------------------------------
 
@@ -306,12 +333,11 @@ class ChartTransformPanel(SidebarPanel, ChartSeriesContextMixin):
 
     def _populate_sources(self):
         has_sources, any_series_excluded = populate_series_fit_sources(self.source_combo, self.current_chart, app_context=self.app_context)
-        self.apply_btn.setEnabled(has_sources)
-        self.preview_btn.setEnabled(has_sources)
         self.source_hint.setText(
             series_source_hint(has_sources=has_sources, any_series_excluded=any_series_excluded)
         )
         self._auto_name()
+        self._update_readiness()
 
     @override
     def setup_event_subscriptions(self):

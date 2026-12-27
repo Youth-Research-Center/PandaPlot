@@ -39,6 +39,8 @@ from pandaplot.services.help.help_types import PANEL_TOPIC_TRANSFORM
 from pandaplot.services.theme.theme_manager import ThemeManager
 from pandaplot.utils.error_messages import describe_error
 
+NO_DATASET_REASON = "No dataset selected."
+
 
 class TransformPanel(SidebarPanel):
     """
@@ -49,9 +51,6 @@ class TransformPanel(SidebarPanel):
     ICON_NAME = "wrench"
 
     def __init__(self, app_context: AppContext, parent: QWidget | None=None):
-        # Set before self._initialize() below, whose _init_ui() can reach
-        # _update_apply_enabled(), which reads it.
-        self._preview_has_error = False
         super().__init__(app_context=app_context, parent=parent)
         # Must exist before _initialize() builds the toolbar, which binds its icon.
         self._icons = ActionIcons(app_context)
@@ -74,7 +73,7 @@ class TransformPanel(SidebarPanel):
 
         self._initialize()
         self.setup_connections()
-        self._update_apply_enabled()
+        self._update_readiness()
 
     @override
     def _init_ui(self):
@@ -114,7 +113,7 @@ class TransformPanel(SidebarPanel):
 
         # Set content widget in scroll area
         self._set_content(content_widget, scrollable=True)
-    
+
     @override
     def _apply_theme(self):
         """Apply current theme to transform panel components."""
@@ -152,10 +151,10 @@ class TransformPanel(SidebarPanel):
                 background-color: {card_bg};
             }}
         """)
-        
+
         # Style panel title
         self._apply_title_theme(base_fg, card_border)
-        
+
         # Style dataset labels in header
         self.dataset_label.setStyleSheet(f"""
             QLabel {{
@@ -164,7 +163,7 @@ class TransformPanel(SidebarPanel):
                 background-color: transparent;
             }}
         """)
-        
+
         self.row_count_label.setStyleSheet(f"""
             QLabel {{
                 color: {secondary_fg};
@@ -172,7 +171,7 @@ class TransformPanel(SidebarPanel):
                 background-color: transparent;
             }}
         """)
-        
+
         self._style_preview_text()
         self.status_message.retint()
 
@@ -180,39 +179,39 @@ class TransformPanel(SidebarPanel):
         """Create header section showing current dataset info."""
         header_group = QGroupBox("Active Dataset")
         header_layout = QVBoxLayout(header_group)
-        
+
         self.dataset_label = QLabel("No dataset selected")
         self.dataset_label.setWordWrap(True)
         # Remove hardcoded styling - will be applied in _apply_theme
-        
+
         self.row_count_label = QLabel("")
         # Remove hardcoded styling - will be applied in _apply_theme
-        
+
         header_layout.addWidget(self.dataset_label)
         header_layout.addWidget(self.row_count_label)
-        
+
         layout.addWidget(header_group)
-    
+
     def create_transform_type_section(self, layout):
         """Create transform type selection section."""
         type_group = QGroupBox("Transform Type")
         type_layout = QFormLayout(type_group)
-        
+
         self.transform_type_combo = DropDownComboBox()
         self.transform_type_combo.addItems(self.transform_types)
         self.transform_type_combo.setCurrentText("Custom Function")
-        
+
         type_layout.addRow("Type:", self.transform_type_combo)
         layout.addWidget(type_group)
-    
+
     def create_column_selection_section(self, layout):
         """Create column selection section."""
         column_group = QGroupBox("Column Selection")
         column_layout = QVBoxLayout(column_group)
-        
+
         # Source columns
         form_layout = QFormLayout()
-        
+
         # Use QListWidget for multiple selection instead of QComboBox
         self.source_column_list = QListWidget()
         self.source_column_list.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
@@ -223,7 +222,7 @@ class TransformPanel(SidebarPanel):
         self.new_column_name = QLineEdit()
         self.new_column_name.setPlaceholderText("new_column")
         form_layout.addRow("New Column:", self.new_column_name)
-        
+
         # Option to replace existing column
         self.replace_column_check = QCheckBox("Replace existing column")
 
@@ -255,7 +254,7 @@ class TransformPanel(SidebarPanel):
         self.live_recompute_check.setVisible(checked)
         if not checked:
             self.live_recompute_check.setChecked(False)
-    
+
     def create_function_section(self, layout):
         """Create function definition section."""
         function_group = QGroupBox("Transform Function")
@@ -333,40 +332,40 @@ class TransformPanel(SidebarPanel):
         """Create compact preview section."""
         preview_group = QGroupBox("Preview")
         preview_layout = QVBoxLayout(preview_group)
-        
+
         # Preview text area (compact)
         self.preview_text = QTextEdit()
         self.preview_text.setMaximumHeight(80)
         self.preview_text.setReadOnly(True)
         # Remove hardcoded styling - will be applied in _apply_theme
-        
+
         # Preview controls
         preview_controls = QHBoxLayout()
         self.preview_btn = PButton("Preview", role="secondary", on_click=self.update_preview)
         self.preview_btn.setMaximumWidth(70)
-        
+
         self.preview_rows_combo = DropDownComboBox()
         self.preview_rows_combo.addItems(["5", "10", "20"])
         self.preview_rows_combo.setCurrentText("5")
         self.preview_rows_combo.setMaximumWidth(50)
-        
+
         preview_controls.addWidget(self.preview_btn)
         preview_controls.addWidget(QLabel("rows:"))
         preview_controls.addWidget(self.preview_rows_combo)
         preview_controls.addStretch()
-        
+
         self.status_message = StatusMessage(self.app_context)
 
         preview_layout.addLayout(preview_controls)
         preview_layout.addWidget(self.status_message)
         preview_layout.addWidget(self.preview_text)
-        
+
         layout.addWidget(preview_group)
-    
+
     def create_action_buttons(self, layout):
         """Create action buttons section."""
         button_layout = QHBoxLayout()
-        
+
         self.apply_btn = PButton("Apply", role="primary", on_click=self.apply_transform)
         # Remove hardcoded styling - will be applied in _apply_theme
 
@@ -377,28 +376,29 @@ class TransformPanel(SidebarPanel):
         button_layout.addWidget(self.clear_btn)
 
         layout.addLayout(button_layout)
-    
+
     def setup_connections(self):
         """Set up signal connections."""
         self.transform_type_combo.currentTextChanged.connect(self.on_transform_type_changed)
         self.source_column_list.itemSelectionChanged.connect(self.on_source_column_changed)
-        self.new_column_name.textChanged.connect(self._update_apply_enabled)
-        self.function_text.textChanged.connect(self._update_apply_enabled)
-        # Doesn't affect Apply's ready-state, but a duplicate-column failure
-        # tells the user to enable Replace, so toggling it needs to clear
-        # that error message too (see _update_apply_enabled).
-        self.replace_column_check.toggled.connect(self._update_apply_enabled)
+        self.new_column_name.textChanged.connect(self._update_readiness)
+        self.function_text.textChanged.connect(self._update_readiness)
+        self.replace_column_check.toggled.connect(self._update_readiness)
+        # These do not decide whether the inputs are ready, but an error of the previous attempt no longer applies.
+        self.formula_column_check.toggled.connect(self._update_readiness)
+        self.live_recompute_check.toggled.connect(self._update_readiness)
+        self.preview_rows_combo.currentTextChanged.connect(self._update_readiness)
         # Connect transform controller signals
         self.transform_controller.transform_completed.connect(self.on_controller_transform_completed)
         self.transform_controller.transform_failed.connect(self.on_controller_transform_failed)
         self.transform_controller.preview_ready.connect(self.on_controller_preview_ready)
-    
+
     def on_controller_transform_completed(self, dataset_id: str, column_name: str, result_data):
         """Handle successful transformation from controller."""
         self.logger.info(
             "TransformPanel controller transform completed for dataset %s, column %s", dataset_id, column_name
         )
-    
+
     def on_controller_transform_failed(self, dataset_id: str, error_message: str):
         """Handle failed transformation from controller."""
         self.logger.error(
@@ -406,11 +406,11 @@ class TransformPanel(SidebarPanel):
         )
         self._last_transform_error = error_message
         self._set_preview_message(f"Transform failed: {error_message}", is_error=True)
-    
+
     def on_controller_preview_ready(self, dataset_id: str, preview_data):
         """Handle preview data from controller."""
         self.logger.debug("TransformPanel preview ready for dataset %s", dataset_id)
-    
+
     def set_active_dataset(self, dataset):
         """Update panel context when dataset tab becomes active."""
         if dataset is not None:
@@ -422,13 +422,13 @@ class TransformPanel(SidebarPanel):
             self.current_dataset = None
             self.clear_dataset_info()
             self.enable_controls(enabled=False)
-    
+
     def update_dataset_info(self):
         """Update the dataset information display."""
         if self.current_dataset:
             dataset_name = getattr(self.current_dataset, "name", "Unknown Dataset")
             self.dataset_label.setText(dataset_name)
-            
+
             # Get row count if available
             if hasattr(self.current_dataset, "data") and self.current_dataset.data is not None:
                 try:
@@ -440,7 +440,7 @@ class TransformPanel(SidebarPanel):
                     self.row_count_label.setText("Data info unavailable")
             else:
                 self.row_count_label.setText("")
-    
+
     def clear_dataset_info(self):
         """Clear dataset information display."""
         self.dataset_label.setText("No dataset selected")
@@ -487,48 +487,54 @@ class TransformPanel(SidebarPanel):
         self.new_column_name.setEnabled(enabled)
         self.replace_column_check.setEnabled(enabled)
         self.function_text.setEnabled(enabled)
-        self.preview_btn.setEnabled(enabled)
 
         # Enable function toolbar
         self.insert_function_btn.setEnabled(enabled)
         self.reference_btn.setEnabled(enabled)
 
-        # Apply has its own, stricter condition (see _update_apply_enabled) --
-        # a dataset being active doesn't by itself mean Apply has anything
-        # valid to do yet.
-        self._update_apply_enabled()
+        self._update_readiness()
 
-    def _update_apply_enabled(self):
-        """Keep Apply clickable only once every field apply_transform()
-        requires is actually filled in (#227): a source column, a new
-        column name, and a function. Previously it stayed enabled
-        regardless, and clicking it with something missing failed
-        silently (a logger.warning() with no visible feedback) -- this
-        lets the user see at a glance that they're not done yet, instead
-        of only finding out after the click does nothing.
+    def _preview_not_ready_reason(self) -> str | None:
+        """Why the function cannot be previewed yet, or `None` when it can.
 
-        Reads source_column_list's own enabled state (set by enable_controls)
-        rather than tracking a separate "dataset available" flag, so there's
-        only one piece of state to keep in sync instead of two. Also checks
-        current_dataset's id directly -- a dataset can be active (controls
-        enabled) with an id that's still unavailable, which apply_transform()
-        would otherwise reject after the fact."""
-        ready = (
-            self.source_column_list.isEnabled()
-            and bool(getattr(self.current_dataset, "id", None))
-            and bool(self.get_selected_columns())
-            and bool(self.new_column_name.text().strip())
-            and bool(self.function_text.toPlainText().strip())
-        )
-        self.apply_btn.setEnabled(ready)
-        # A prior validation/transform error should not linger, still
-        # displayed and now potentially inaccurate (e.g. "select a
-        # source column" after one has just been selected), once the user
-        # has actually changed one of the fields it complained about. Guard
-        # on _preview_has_error so an unrelated keystroke doesn't clear
-        # a preview that was never an error to begin with.
-        if self._preview_has_error:
-            self._clear_preview_message()
+        The function is only parsed and checked against the allowed syntax. Whether it works on the data (an unknown
+        column in `cols['name']`, text in a numeric function) is known only after Preview or Apply ran it.
+        """
+        if self.current_dataset is None or not self.source_column_list.isEnabled():
+            return NO_DATASET_REASON
+        if not getattr(self.current_dataset, "id", None):
+            return "Selected dataset is unavailable. Try reselecting it."
+        if getattr(self.current_dataset, "data", None) is None:
+            return "Dataset data is not available."
+        if self.source_column_list.count() == 0:
+            return "This dataset has no columns."
+        if not self.get_selected_columns():
+            return "Please select a source column."
+        function_code = self.function_text.toPlainText().strip()
+        if not function_code:
+            return "Please enter a function."
+        is_valid, message = self.transform_controller.validate_function_code(function_code)
+        return None if is_valid else message
+
+    def _apply_not_ready_reason(self) -> str | None:
+        """Why the function cannot be applied yet, or `None` when it can: Apply also needs a usable column name."""
+        reason = self._preview_not_ready_reason()
+        if reason is not None:
+            return reason
+        name = self.new_column_name.text().strip()
+        if not name:
+            return "Please enter a name for the new column."
+        if name in self.available_columns and not self.replace_column_check.isChecked():
+            return self.transform_controller.column_exists_message(name)
+        return None
+
+    def _update_readiness(self) -> None:
+        """Enable Preview and Apply only while their inputs are valid, and show what is missing (#227, #833).
+
+        An error of the previous attempt is cleared, because it does not describe the changed inputs.
+        """
+        self._show_readiness(self._preview_not_ready_reason(), self.preview_btn)
+        self._show_readiness(self._apply_not_ready_reason(), self.apply_btn)
 
     @override
     def _status_output(self) -> QTextEdit:
@@ -536,8 +542,7 @@ class TransformPanel(SidebarPanel):
         return self.preview_text
 
     def _clear_preview_message(self):
-        """Empty the preview text and the status message above it, and forget any error."""
-        self._preview_has_error = False
+        """Empty the preview text and the status message above it."""
         self.preview_text.clear()
         self.status_message.clear()
 
@@ -570,7 +575,6 @@ class TransformPanel(SidebarPanel):
             message: The text to show.
             is_error: Whether the message reports a validation failure or a failed preview or transform.
         """
-        self._preview_has_error = is_error
         if is_error:
             self._show_status(StatusKind.ERROR, message)
         else:
@@ -587,10 +591,10 @@ class TransformPanel(SidebarPanel):
             "Date/Time Operations": "Enter date operation:\ne.g., pd.to_datetime(x), x.strftime('%Y-%m-%d')",
             "Statistical Operations": "Enter statistical function:\ne.g., (x - x.mean()) / x.std(), x.rank()"
         }
-        
+
         placeholder = placeholders.get(transform_type, "Enter transformation function")
         self.function_text.setPlaceholderText(placeholder)
-    
+
     def on_source_column_changed(self):
         """Handle source column selection change."""
         selected_columns = self.get_selected_columns()
@@ -628,7 +632,7 @@ class TransformPanel(SidebarPanel):
                 item.setText(str(name))
                 font.setBold(False)
             item.setFont(font)
-        self._update_apply_enabled()
+        self._update_readiness()
 
     def insert_function_code(self, function_text: str):
         """Insert a ready-made function at the cursor, replacing any selection."""
@@ -643,111 +647,72 @@ class TransformPanel(SidebarPanel):
     def toggle_function_reference(self):
         """Show or hide the variables/functions reference."""
         self.function_reference.setVisible(not self.function_reference.isVisible())
-    
+
     def update_preview(self):
         """Update the preview with sample transformation results."""
-        selected_columns = self.get_selected_columns()
-        if not self.current_dataset or not selected_columns:
-            self._set_preview_message("No data available for preview")
+        dataset = self.current_dataset
+        reason = self._preview_not_ready_reason()
+        if dataset is None or reason is not None:
+            self._show_error(reason or NO_DATASET_REASON)
             return
-        
-        source_column = selected_columns[0]  # Use first selected column for preview
+
+        source_column = self.get_selected_columns()[0]  # Use first selected column for preview
         function_code = self.function_text.toPlainText().strip()
-        
-        if not function_code:
-            self._set_preview_message("Enter a function to preview")
-            return
-        
+
         try:
-            # Get dataset ID and preview rows
-            dataset_id = getattr(self.current_dataset, "id", None)
-            preview_rows = int(self.preview_rows_combo.currentText())
-            
-            if dataset_id:
-                # Use controller to create preview
-                preview_result = self.transform_controller.create_preview(
-                    dataset_id=dataset_id,
-                    source_column=source_column,
-                    function_code=function_code,
-                    preview_rows=preview_rows
-                )
-                
-                if preview_result and "error" not in preview_result:
-                    # Format preview display
-                    preview_text = f"Source ({source_column}):\n"
-                    for i, value in enumerate(preview_result["source_values"]):
-                        preview_text += f"  {i+1}: {value}\n"
-                    
-                    preview_text += f"\nFunction: {function_code}\n"
-                    preview_text += "Transformed:\n"
-                    for i, value in enumerate(preview_result["transformed_values"]):
-                        preview_text += f"  {i+1}: {value}\n"
-                    
-                    self._set_preview_message(preview_text)
-                else:
-                    error_msg = preview_result.get("error", "Preview generation failed") if preview_result else "Preview unavailable"
-                    self._set_preview_message(f"Preview error: {error_msg}", is_error=True)
+            preview_result = self.transform_controller.create_preview(
+                dataset_id=dataset.id,
+                source_column=source_column,
+                function_code=function_code,
+                preview_rows=int(self.preview_rows_combo.currentText()),
+            )
+
+            if preview_result and "error" not in preview_result:
+                # Format preview display
+                preview_text = f"Source ({source_column}):\n"
+                for i, value in enumerate(preview_result["source_values"]):
+                    preview_text += f"  {i+1}: {value}\n"
+
+                preview_text += f"\nFunction: {function_code}\n"
+                preview_text += "Transformed:\n"
+                for i, value in enumerate(preview_result["transformed_values"]):
+                    preview_text += f"  {i+1}: {value}\n"
+
+                self._set_preview_message(preview_text)
+                self._update_readiness()  # Apply can still need a column name
             else:
-                self._set_preview_message("Selected dataset is unavailable. Try reselecting it.", is_error=True)
+                error_msg = preview_result.get("error", "Preview generation failed") if preview_result else "Preview unavailable"
+                self._set_preview_message(f"Preview error: {error_msg}", is_error=True)
 
             # Preview updated - could publish preview event if needed
 
         except Exception as e:
             self.logger.exception("TransformPanel: preview failed")
             self._set_preview_message(f"Preview error: {describe_error(e).inline_text}", is_error=True)
-    
+
     def apply_transform(self):
         """Apply the transformation to the dataset.
 
-        Each early-return validation branch also shows a clear message through
-        status_message (#227), mirroring update_preview()'s existing pattern --
-        previously these only logged a warning, so clicking Apply without
-        first clicking Preview (e.g. an empty function box) silently did
-        nothing visible at all. With the Apply button now disabled until
-        these fields are filled in (see _update_apply_enabled), the
-        dataset-id branch is the only one still normally reachable through
-        the UI, but all are covered in case apply_transform() is invoked
-        directly (e.g. a keyboard shortcut, or a test)."""
-        if not self.current_dataset:
-            self.logger.warning("TransformPanel: no dataset selected for transform")
-            self._set_preview_message("No dataset selected.", is_error=True)
+        Apply is disabled until the inputs are ready, so the check below only matters when this is called directly.
+        """
+        dataset = self.current_dataset
+        reason = self._apply_not_ready_reason()
+        if dataset is None or reason is not None:
+            self._show_error(reason or NO_DATASET_REASON)
             return
 
-        selected_columns = self.get_selected_columns()
-        if not selected_columns:
-            self.logger.warning("TransformPanel: no source column selected for transform")
-            self._set_preview_message("Select a source column before applying.", is_error=True)
-            return
-
-        source_column = selected_columns[0]  # Use first selected column for transformation
+        source_column = self.get_selected_columns()[0]  # Use first selected column for transformation
         new_column_name = self.new_column_name.text().strip()
         function_code = self.function_text.toPlainText().strip()
         replace_existing = self.replace_column_check.isChecked()
         as_formula = self.formula_column_check.isChecked()
         live = as_formula and self.live_recompute_check.isChecked()
 
-        if not new_column_name:
-            self.logger.warning("TransformPanel: no new column name provided")
-            self._set_preview_message("Enter a name for the new column before applying.", is_error=True)
-            return
-
-        if not function_code:
-            self.logger.warning("TransformPanel: no transformation function provided")
-            self._set_preview_message("Enter a function before applying.", is_error=True)
-            return
-
         try:
-            # Get dataset ID
-            dataset_id = getattr(self.current_dataset, "id", None)
-            if not dataset_id:
-                self.logger.warning("TransformPanel: dataset id not available; aborting transform")
-                self._set_preview_message("Selected dataset is unavailable. Try reselecting it.", is_error=True)
-                return
-
             # Apply transformation through controller
             self._last_transform_error = None
             success = self.transform_controller.apply_transformation(
-                dataset_id=dataset_id,
+                dataset_id=dataset.id,
                 source_column=source_column,
                 new_column_name=new_column_name,
                 function_code=function_code,
@@ -773,7 +738,7 @@ class TransformPanel(SidebarPanel):
         except Exception as e:
             self.logger.exception("TransformPanel: transform failed")
             self._set_preview_message(f"Transform failed: {describe_error(e).inline_text}", is_error=True)
-    
+
     def clear_panel(self):
         """Reset panel to initial state."""
         self.function_text.clear()
@@ -790,11 +755,11 @@ class TransformPanel(SidebarPanel):
         # Reset to default transform type
         self.transform_type_combo.setCurrentText("Custom Function")
         self._update_source_column_markers()
-    
+
     def get_available_columns(self) -> list:
         """Get column names from current active dataset."""
         return self.available_columns.copy()
-    
+
     def setup_event_subscriptions(self):
         """Setup event subscriptions for this component."""
         self.subscribe_to_multiple_events([
@@ -802,7 +767,7 @@ class TransformPanel(SidebarPanel):
             (DatasetOperationEvents.DATASET_COLUMN_ADDED, self.on_columns_changed),
             (DatasetOperationEvents.DATASET_COLUMN_REMOVED, self.on_columns_changed),
             (DatasetOperationEvents.DATASET_COLUMN_RENAMED, self.on_columns_changed),
-            
+
             # UI events
             (UIEvents.TAB_CHANGED, self.on_tab_changed),
 
@@ -810,7 +775,7 @@ class TransformPanel(SidebarPanel):
             # across a rename (no tab change fires in that case).
             (ProjectEvents.PROJECT_ITEM_RENAMED, self.on_dataset_renamed),
         ])
-    
+
     def on_columns_changed(self, event_data: dict) -> None:
         """Refresh the source list after a column of the active dataset is added, removed or renamed.
 
@@ -825,8 +790,8 @@ class TransformPanel(SidebarPanel):
         if self._column_selection_changed(kept[:1], self.get_selected_columns()[:1]):
             # The `x` column is gone. Deselect rather than let a "(not used)" column
             # silently become `x`, and drop the preview, which described the old source.
+            self.preview_text.clear()
             self.source_column_list.clearSelection()
-            self._clear_preview_message()
 
     def on_dataset_renamed(self, event_data):
         """Refresh the dataset name label when the active dataset is renamed."""
@@ -844,15 +809,17 @@ class TransformPanel(SidebarPanel):
                 self.set_active_dataset(dataset)
             else:
                 self.set_active_dataset(None)
-        
+
             self.refresh_ui_state()
-    
+        else:
+            self.set_active_dataset(None)
+
     def refresh_ui_state(self):
         """Refresh the UI state when dataset changes."""
         self.logger.debug("Refreshing UI state")
         self.refresh_column_list()
         self.clear_panel()
-    
+
     def refresh_column_list(self, *, keep: list | None = None) -> None:
         """Refresh the column list from current dataset.
 

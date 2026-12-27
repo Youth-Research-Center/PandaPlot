@@ -1,8 +1,14 @@
-from PySide6.QtWidgets import QFormLayout, QWidget
+from collections.abc import Callable
+
+from PySide6.QtWidgets import QComboBox, QFormLayout, QWidget
 
 from pandaplot.analysis.signal.signal_types import SignalAnalysisInfo
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.number_input import DecimalInput, IntegerInput
+
+# Why "Add to Project" of the signal panels is disabled while Run is not.
+RUN_FIRST_REASON = "Run the analysis first."
+RESULTS_ADDED_REASON = "These results were already added. Run the analysis again to add new results."
 
 
 def build_signal_parameter_widgets(
@@ -139,3 +145,12 @@ def build_signal_parameter_widgets(
         widgets["threshold"] = threshold_spin
 
     return widgets
+
+
+def connect_signal_parameter_changes(widgets: dict[str, QWidget], on_change: Callable[[], None]) -> None:
+    """Call `on_change` whenever a parameter built by :func:`build_signal_parameter_widgets` changes."""
+    for widget in widgets.values():
+        if isinstance(widget, QComboBox):
+            widget.currentIndexChanged.connect(on_change)
+        elif isinstance(widget, (DecimalInput, IntegerInput)):
+            widget.valueChanged.connect(on_change)

@@ -143,7 +143,7 @@ class TestChartTransformPanelApply:
     def test_apply_with_no_expression_shows_error(self, panel):
         panel.apply()
         assert panel.status_message.kind() is StatusKind.ERROR
-        assert panel.status_message.message() == "Select a series and enter an expression to transform."
+        assert panel.status_message.message() == "Please enter an expression."
         assert panel.preview_text.toPlainText() == ""
 
     def test_preview_shows_the_result(self, panel):
@@ -184,7 +184,9 @@ class TestChartTransformPanelApply:
         panel.expression_text.setPlainText("__import__('os')")
         panel.preview()
         assert panel.status_message.kind() is StatusKind.ERROR
-        assert panel.status_message.message().startswith("Preview error: ")
+        assert panel.status_message.message() == (
+            "This formula uses an operation that is not allowed, such as importing modules or accessing files."
+        )
         assert panel.preview_text.toPlainText() == ""
 
     def test_apply_creates_a_new_dataset_and_adds_it_as_a_series(self, panel, project):
@@ -231,13 +233,14 @@ class TestChartTransformPanelStatusMessage:
         layout = panel.preview_text.parentWidget().layout()
 
         assert layout.indexOf(panel.status_message) == layout.indexOf(panel.preview_text) - 1
+        panel.expression_text.setPlainText("y * 2")
         assert panel.status_message.isHidden()
 
     def test_preview_without_an_expression_is_an_error_status(self, panel):
         panel.preview()
 
         assert panel.status_message.kind() is StatusKind.ERROR
-        assert panel.status_message.message() == "Select a series and enter an expression to transform."
+        assert panel.status_message.message() == "Please enter an expression."
 
     def test_a_successful_preview_clears_an_earlier_status(self, panel):
         panel.preview()
@@ -265,8 +268,8 @@ class TestChartTransformPanelStatusMessage:
 
         panel.clear_inputs()
 
-        assert panel.status_message.message() == ""
-        assert panel.status_message.kind() is None
+        assert panel.status_message.message() == "Please enter an expression."
+        assert panel.status_message.kind() is StatusKind.INFO
 
     def test_theme_change_retints_the_status_icon(self, panel, app_context):
         panel.preview()

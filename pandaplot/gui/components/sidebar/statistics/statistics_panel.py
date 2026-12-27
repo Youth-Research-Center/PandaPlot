@@ -3,7 +3,8 @@ Statistics panel: a guided side panel for running the most common statistical
 hypothesis tests on dataset columns and adding the results to the project as data.
 """
 
-from typing import override
+import weakref
+from typing import Any, override
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -30,7 +31,7 @@ from pandaplot.gui.components.common.status_message import StatusKind, StatusMes
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.statistics.test_info_dialog import InfoDialogHelper
 from pandaplot.gui.resources.themed_icons import ActionIcons, IconRole
-from pandaplot.models.events import DatasetOperationEvents, UIEvents
+from pandaplot.models.events import DatasetEvents, DatasetOperationEvents, UIEvents
 from pandaplot.models.project.items import Dataset
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.help.help_types import PANEL_TOPIC_STATISTICS
@@ -48,6 +49,8 @@ class StatisticsPanel(SidebarPanel):
         self.current_dataset: Dataset | None = None
         self.current_dataset_id: str | None = None
         self.last_result: StatTestResult | None = None
+        # What `last_result` was calculated from (see _current_inputs), to notice when it is out of date.
+        self._result_inputs: dict[str, Any] | None = None
         self._icons = ActionIcons(app_context)
 
         self._initialize()
@@ -191,7 +194,7 @@ class StatisticsPanel(SidebarPanel):
         self._build_parameter_widgets(info)
 
         # Selecting a new test invalidates the previous result.
-        self.last_result = None
+        self._drop_result()
         self._watch_input_widgets()
         self._update_readiness()
 
@@ -304,8 +307,37 @@ class StatisticsPanel(SidebarPanel):
             return "Please select a column."
         return None
 
+    def _comparable_columns(self, columns: list[str]) -> list[str]:
+        """`columns` in the order that matters for the selected test: groups have none, columns A and B do."""
+        return sorted(columns) if self.group_list is not None else list(columns)
+
+    def _current_inputs(self) -> dict[str, Any]:
+        """Everything the test result depends on, for comparison with the inputs of the last run.
+
+        The dataset object is part of it, because a reloaded project or an undone delete brings back the same ID.
+        """
+        return {
+            "dataset_id": self.current_dataset_id,
+            "dataset": weakref.ref(self.current_dataset) if self.current_dataset is not None else None,
+            "test_type": self._current_test_type(),
+            "columns": self._comparable_columns(self._selected_columns()),
+            "alpha": self.alpha_spin.value(),
+            "popmean": self.popmean_spin.value() if self.popmean_spin else None,
+            "alternative": self.alternative_combo.currentText() if self.alternative_combo else None,
+            "equal_var": self.equal_var_check.isChecked() if self.equal_var_check else None,
+        }
+
+    def _drop_result(self) -> None:
+        """Forget the last result and remove its report, which no longer describes the inputs."""
+        self.last_result = None
+        self._result_inputs = None
+        self.results_text.clear()
+
     def _update_readiness(self) -> None:
         """Enable Run for valid inputs, and Add to Project once a test has also been run."""
+        # Without a dataset (another kind of tab is active) nothing replaced the inputs, so the result waits for the way back.
+        if self.last_result is not None and self.current_dataset_id is not None and self._current_inputs() != self._result_inputs:
+            self._drop_result()
         reason = self._not_ready_reason()
         self._show_readiness(reason, self.run_btn, self.add_btn)
         if reason is None and self.last_result is None:
@@ -345,12 +377,13 @@ class StatisticsPanel(SidebarPanel):
             result = command.run_test()
         except Exception as e:
             self.logger.exception("Statistical test failed")
-            self.last_result = None
+            self._drop_result()
             self._update_readiness()
             self._show_status(StatusKind.ERROR, f"Test failed: {describe_error(e).inline_text}")
             return
 
         self.last_result = result
+        self._result_inputs = self._current_inputs()
         self.status_message.clear()
         self._update_readiness()
         self.results_text.setPlainText(self._format_result(result))
@@ -363,6 +396,7 @@ class StatisticsPanel(SidebarPanel):
         executed = self.app_context.get_command_executor().execute_command(command)
         if executed and command.result_dataset_id:
             self.last_result = command.result
+            self._result_inputs = self._current_inputs()
             name = command.result.result_name() if command.result else "results"
             self.results_text.setPlainText(self._format_result(command.result) if command.result else "")
             self.status_message.set_message(StatusKind.SUCCESS, f"Results added to project as dataset: '{name}'")
@@ -370,9 +404,8 @@ class StatisticsPanel(SidebarPanel):
             self._show_status(StatusKind.ERROR, "Failed to add results. Please check your selection.")
 
     def clear(self):
-        self.results_text.clear()
+        self._drop_result()
         self.status_message.clear()
-        self.last_result = None
         self._update_readiness()
 
     @staticmethod
@@ -440,6 +473,9 @@ class StatisticsPanel(SidebarPanel):
             (DatasetOperationEvents.DATASET_COLUMN_ADDED, self.on_columns_changed),
             (DatasetOperationEvents.DATASET_COLUMN_REMOVED, self.on_columns_changed),
             (DatasetOperationEvents.DATASET_COLUMN_RENAMED, self.on_columns_changed),
+            (DatasetEvents.DATASET_DATA_CHANGED, self.on_dataset_data_changed),
+            (DatasetOperationEvents.DATASET_ROW_ADDED, self.on_dataset_data_changed),
+            (DatasetOperationEvents.DATASET_ROW_REMOVED, self.on_dataset_data_changed),
         ])
 
     def on_tab_changed(self, event_data):
@@ -463,11 +499,21 @@ class StatisticsPanel(SidebarPanel):
         """Rebuild the pickers after a column is added, removed or renamed, keeping the user's columns."""
         if event_data.get("dataset_id") != self.current_dataset_id:
             return
+        if self._result_inputs is not None:
+            self._result_inputs["columns"] = self._comparable_columns(
+                self._follow_column_rename(self._result_inputs["columns"], event_data)
+            )
         kept = self._follow_column_rename(self._selected_columns(), event_data)
         self._refresh_inputs(keep=kept)
         if self._column_selection_changed(kept, self._selected_columns()):
             # A tested column is gone, so the shown result no longer matches the pickers.
             self.clear()
+
+    def on_dataset_data_changed(self, event_data: dict) -> None:
+        """Remove a result that was calculated from values that have changed since."""
+        if self._result_inputs is not None and event_data.get("dataset_id") == self._result_inputs["dataset_id"]:
+            self._drop_result()
+            self._update_readiness()
 
     # ------------------------------------------------------------------
     # Helpers / theming
