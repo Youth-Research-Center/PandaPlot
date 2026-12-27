@@ -73,7 +73,8 @@ class ApplyChartPropertiesCommand(Command):
                 "ApplyChartPropertiesCommand.undo: cannot undo for chart '%s' (chart found=%s, old_snapshot set=%s)",
                 self.chart_id, chart is not None, self.old_snapshot is not None,
             )
-            return CommandResult.FAILURE
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo the chart changes: the chart is no longer in the project.")
+            return CommandResult.ABORTED
         restore_chart_state(chart, self.old_snapshot)
         self._emit_update(chart)
         return CommandResult.SUCCESS
@@ -86,7 +87,8 @@ class ApplyChartPropertiesCommand(Command):
                 "ApplyChartPropertiesCommand.redo: cannot redo for chart '%s' (chart found=%s, new_snapshot set=%s)",
                 self.chart_id, chart is not None, self.new_snapshot is not None,
             )
-            return CommandResult.FAILURE
+            self.ui_controller.show_error_message("Redo Error", "Couldn't redo the chart changes: the chart is no longer in the project.")
+            return CommandResult.ABORTED
         restore_chart_state(chart, self.new_snapshot)
         self._emit_update(chart)
         return CommandResult.SUCCESS

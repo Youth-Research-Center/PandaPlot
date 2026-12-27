@@ -133,13 +133,13 @@ class AddAnalysisSeriesCommand(Command):
     def undo(self) -> CommandResult:
         if self._delegate:
             return self._delegate.undo()
-        return CommandResult.FAILURE
+        return CommandResult.ABORTED
 
     @override
     def redo(self) -> CommandResult:
         if self._delegate:
             return self._delegate.redo()
-        return CommandResult.FAILURE
+        return CommandResult.ABORTED
 
     @override
     def cleanup(self) -> None:
