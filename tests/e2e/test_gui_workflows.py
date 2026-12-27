@@ -5,14 +5,15 @@ from pathlib import Path
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDialog, QLineEdit, QMessageBox, QTabBar, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDialog, QLineEdit, QMenu, QMessageBox, QTabBar, QWidget, QWizard
 from pytestqt.qtbot import QtBot
 
 from pandaplot.commands.project.dataset.create_empty_dataset_command import CreateEmptyDatasetCommand
 from pandaplot.gui.components.sidebar.project.project_view_panel import ProjectViewPanel
 from pandaplot.gui.components.tabs.dataset.dataset_tab import DatasetTab
+from pandaplot.gui.components.tabs.floating_tab_window import FloatingTabWindow
 from pandaplot.gui.components.tabs.note.note_tab import NoteTab
 from pandaplot.gui.components.tabs.sketch.sketch_tab import SketchTab
 from pandaplot.gui.components.tabs.sketch.tools.tool_manager import ToolMode
@@ -264,6 +265,162 @@ def test_dialogs_still_open_after_cancelling_measurement_analysis_and_closing_it
     timer.stop()
     assert not errors
     assert wizard_parents == [tab]
+
+    close_tab_and_delete_it(qtbot, app_window, tab)
+    assert_new_project_dialog_works(qtbot, app_window)
+
+
+def pop_out_tab(qtbot: QtBot, window: PandaMainWindow, tab: DatasetTab) -> FloatingTabWindow:
+    """Choose Open in New Window in the tab's context menu."""
+    tabs = window.app_context.get_manager(TabContainer)
+    pane = next(pane for pane in tabs.panes if pane.indexOf(tab) >= 0)
+    bar = pane.tabBar()
+    errors: list[Exception] = []
+
+    def choose_new_window() -> None:
+        menu = QApplication.activePopupWidget()
+        try:
+            assert isinstance(menu, QMenu)
+            action = next(action for action in menu.actions() if action.text() == "Open in New Window")
+            qtbot.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
+        except Exception as error:  # noqa: BLE001 - return Qt callback failures to pytest
+            errors.append(error)
+            if menu is not None:
+                menu.close()
+
+    QTimer.singleShot(50, choose_new_window)
+    bar.customContextMenuRequested.emit(bar.tabRect(pane.indexOf(tab)).center())
+    assert not errors
+    floating = tab.window()
+    assert isinstance(floating, FloatingTabWindow)
+    qtbot.waitUntil(tab.isVisible)
+    return floating
+
+
+def visible_chart_wizards() -> list[ChartWizard]:
+    return [widget for widget in QApplication.topLevelWidgets() if isinstance(widget, ChartWizard) and widget.isVisible()]
+
+
+def open_chart_wizard_from_tab(qtbot: QtBot, tab: DatasetTab) -> ChartWizard:
+    """Select both columns by their headers, then click Create Chart."""
+    header = tab.table_view.horizontalHeader()
+    for column, modifier in ((0, Qt.KeyboardModifier.NoModifier), (1, Qt.KeyboardModifier.ControlModifier)):
+        position = QPoint(header.sectionViewportPosition(column) + header.sectionSize(column) // 2, header.height() // 2)
+        qtbot.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, modifier, position)
+    qtbot.mouseClick(tab.create_chart_btn, Qt.MouseButton.LeftButton)
+    wizards = visible_chart_wizards()
+    assert len(wizards) == 1
+    return wizards[0]
+
+
+def cancel_measurement_analysis(qtbot: QtBot, tab: DatasetTab) -> QWidget | None:
+    """Click Analyze Measurements, cancel the wizard, and return the wizard's parent."""
+    parents: list[QWidget | None] = []
+
+    def cancel(wizard: QDialog) -> None:
+        parents.append(wizard.parentWidget())
+        qtbot.keyClick(wizard, Qt.Key.Key_Escape)
+
+    timer, errors = drive_modal(qtbot, MeasurementAnalysisWizard, cancel)
+    qtbot.mouseClick(tab.analyze_measurements_btn, Qt.MouseButton.LeftButton)
+    timer.stop()
+    assert not errors
+    assert len(parents) == 1, "the measurement analysis wizard did not open"
+    return parents[0]
+
+
+def project_items(window: PandaMainWindow, item_type: type) -> list:
+    project = window.app_context.app_state.current_project
+    assert project is not None
+    return [item for item in project.get_all_items() if isinstance(item, item_type)]
+
+
+def test_create_chart_from_a_popped_out_dataset_tab(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    new_project(qtbot, app_window)
+    dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
+    tab = open_dataset_tab(qtbot, app_window, dataset)
+    floating = pop_out_tab(qtbot, app_window, tab)
+    tabs = app_window.app_context.get_manager(TabContainer)
+
+    qtbot.keyClick(open_chart_wizard_from_tab(qtbot, tab), Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: not visible_chart_wizards())
+    assert project_items(app_window, Chart) == []
+
+    wizard = open_chart_wizard_from_tab(qtbot, tab)
+    qtbot.mouseClick(wizard.type_page.footer.next_button, Qt.MouseButton.LeftButton)
+    card = wizard.data_page.cards[0]
+    assert card.dataset_combo.currentData() == dataset.id
+    assert card._role_combos["x"].currentData() == dataset.column_id("x")
+    assert card._role_combos["y"].currentData() == dataset.column_id("y")
+    qtbot.mouseClick(wizard.data_page.footer.next_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(wizard.labels_page.footer.finish_button, Qt.MouseButton.LeftButton)
+
+    qtbot.waitUntil(lambda: len(project_items(app_window, Chart)) == 1)
+    chart = project_items(app_window, Chart)[0]
+    assert [(series.dataset_id, series.x_column_id, series.y_column_id) for series in chart.data_series] == [
+        (dataset.id, dataset.column_id("x"), dataset.column_id("y"))
+    ]
+    qtbot.waitUntil(lambda: tabs.get_tab_widget(chart.id) is not None)
+    chart_tab = tabs.get_tab_widget(chart.id)
+    assert chart_tab is not None
+    assert chart_tab.window() is app_window
+    assert tab.window() is floating
+
+    floating.close()
+    assert tab.window() is app_window
+
+
+def test_analyze_measurements_from_a_popped_out_dataset_tab(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    new_project(qtbot, app_window)
+    dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
+    tab = open_dataset_tab(qtbot, app_window, dataset)
+    floating = pop_out_tab(qtbot, app_window, tab)
+
+    assert cancel_measurement_analysis(qtbot, tab) is tab
+    assert project_items(app_window, Dataset) == [dataset]
+
+    def finish(wizard: QDialog) -> None:
+        assert isinstance(wizard, MeasurementAnalysisWizard)
+        qtbot.mouseClick(wizard.button(QWizard.WizardButton.NextButton), Qt.MouseButton.LeftButton)
+        finish_button = wizard.button(QWizard.WizardButton.FinishButton)
+        assert finish_button.isEnabled()
+        qtbot.mouseClick(finish_button, Qt.MouseButton.LeftButton)
+
+    timer, errors = drive_modal(qtbot, MeasurementAnalysisWizard, finish)
+    qtbot.mouseClick(tab.analyze_measurements_btn, Qt.MouseButton.LeftButton)
+    timer.stop()
+    assert not errors
+    assert len(project_items(app_window, Dataset)) == 2
+    assert tab.window() is floating
+
+    floating.close()
+    assert tab.window() is app_window
+
+
+def test_dataset_buttons_work_after_redocking_and_after_closing_the_popped_out_window(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    new_project(qtbot, app_window)
+    dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
+    tab = open_dataset_tab(qtbot, app_window, dataset)
+    tabs = app_window.app_context.get_manager(TabContainer)
+
+    for _ in range(2):  # the second round pops out a tab that was docked again
+        floating = pop_out_tab(qtbot, app_window, tab)
+        qtbot.keyClick(open_chart_wizard_from_tab(qtbot, tab), Qt.Key.Key_Escape)
+        assert cancel_measurement_analysis(qtbot, tab) is tab
+
+        floating.close()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not shiboken6.isValid(floating)
+        assert tab.window() is app_window
+        assert tabs.floating_windows == {}
+        qtbot.keyClick(open_chart_wizard_from_tab(qtbot, tab), Qt.Key.Key_Escape)
+        assert cancel_measurement_analysis(qtbot, tab) is tab
 
     close_tab_and_delete_it(qtbot, app_window, tab)
     assert_new_project_dialog_works(qtbot, app_window)

@@ -3,6 +3,7 @@ from typing import override
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QWidget
 
+from pandaplot.gui.components.tabs.tab_container_command_manager import TabContainerCommandManager
 from pandaplot.gui.core.widget_extension import PMainWindow
 from pandaplot.gui.resources.themed_icons import themed_icon
 from pandaplot.models.state.app_context import AppContext
@@ -36,6 +37,7 @@ class FloatingTabWindow(PMainWindow):
         self._icon_name = icon_name
         self._content = content
         self._redock_on_close = True
+        self._command_manager = TabContainerCommandManager(app_context)
 
         # Do not keep the application alive on our own, and clean ourselves up
         # once closed so redocked/closed windows don't leak.
@@ -78,6 +80,16 @@ class FloatingTabWindow(PMainWindow):
         """
         if widget is self._content:
             self.setWindowTitle(new_title)
+
+    def create_chart_from_dataset(self, dataset_id: str, preselected_column_ids: list[str] | None = None) -> None:
+        """Mirror TabContainer's API so a popped-out dataset tab can open the chart wizard."""
+        self._command_manager.create_chart_from_dataset(dataset_id, preselected_column_ids)
+
+    def analyze_measurements_for_dataset(self, dataset_id: str, *, parent_widget: QWidget | None = None) -> None:
+        """Mirror TabContainer's API so a popped-out dataset tab can open measurement analysis."""
+        self._command_manager.analyze_measurements_for_dataset(
+            dataset_id, parent_widget=parent_widget if parent_widget is not None else self
+        )
 
     def take_content(self) -> QWidget | None:
         """Release the hosted widget without deleting it (used when re-docking)."""
