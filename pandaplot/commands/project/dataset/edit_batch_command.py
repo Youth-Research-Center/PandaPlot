@@ -1,7 +1,9 @@
 from collections import OrderedDict
-from typing import Any, override
+from typing import Any, NamedTuple, override
 
-from pandaplot.commands.base_command import Command, CommandResult
+import pandas as pd
+
+from pandaplot.commands.base_command import Command, CommandResult, CommandStateCorruptedError
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.dataset.add_columns_command import AddColumnsCommand
 from pandaplot.commands.project.dataset.add_rows_command import AddRowsCommand
@@ -10,8 +12,20 @@ from pandaplot.commands.project.dataset.live_dataset import rebind_live_dataset
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_data import DatasetDataChangedData
 from pandaplot.models.events.event_types import DatasetEvents
+from pandaplot.models.project.items.column_role import ColumnRole
 from pandaplot.models.project.items.dataset import Dataset
+from pandaplot.models.project.items.formula_column import FormulaColumnSpec
 from pandaplot.models.state.app_context import AppContext
+
+
+class _DatasetState(NamedTuple):
+    """What undo() and redo() can change in a dataset, copied so that a failure can put it back."""
+    data: pd.DataFrame
+    column_ids: OrderedDict[str, str]
+    formula_columns: dict[str, FormulaColumnSpec]
+    column_roles: OrderedDict[str, ColumnRole]
+    column_measurement_groups: OrderedDict[str, str]
+    modified_at: str
 
 
 class EditBatchCommand(Command):
@@ -27,7 +41,8 @@ class EditBatchCommand(Command):
         self.end_row = start_row + len(new_data) - 1
         self.end_column = start_column + len(new_data[0]) - 1 if new_data else start_column
         self.old_data = None  # Will store the original data for undo
-        self.executed_commands = []  # Track commands executed for expansion (for undo)
+        # Commands executed for expansion (for undo)
+        self.executed_commands: list[AddRowsCommand | AddColumnsCommand] = []
         self.project = None
         self.dataset = None
 
@@ -212,11 +227,11 @@ class EditBatchCommand(Command):
                         "EditBatchCommand.execute: failed to add %d columns to dataset '%s'",
                         cols_to_add, self.dataset_id,
                     )
+                    self._roll_back_execute()
                     self.ui_controller.show_error_message(
                         "Batch Edit",
                         f"Failed to add {cols_to_add} columns to accommodate new data."
                     )
-                    self._roll_back_expansion()
                     self.dataset = None
                     self.project = None
                     return CommandResult.FAILURE
@@ -235,13 +250,7 @@ class EditBatchCommand(Command):
             ].copy()
 
             # Apply the batch edit
-            for i, row_data in enumerate(self.new_data):
-                for j, value in enumerate(row_data):
-                    row_idx = self.start_row + i
-                    col_idx = self.start_column + j
-                    self.dataset.data.iloc[row_idx, col_idx] = value
-
-            self.dataset.set_data(self.dataset.data)
+            self._write_new_cells(self.dataset)
 
             # Emit event for batch data change
             self.app_context.event_bus.emit(
@@ -254,118 +263,180 @@ class EditBatchCommand(Command):
 
             return CommandResult.SUCCESS
 
+        except CommandStateCorruptedError:
+            raise
         except Exception as e:
             self.logger.exception("Failed to perform batch edit at starting position (%s, %s)", self.start_row, self.start_column)
-            self._roll_back_cells()
-            self._roll_back_expansion()
+            self._roll_back_execute()
             self.ui_controller.show_error_message("Batch Edit Error", "Couldn't apply the pasted or edited cells.", error=e)
             self.dataset = None
             self.project = None
             return CommandResult.FAILURE
 
-    def _roll_back_cells(self) -> None:
-        """Put back the cells a failed execute() had already overwritten."""
-        if self.old_data is None or self.dataset is None or self.dataset.data is None:
-            return
-        try:
-            self.dataset.data.iloc[
-                self.start_row:self.end_row + 1,
-                self.start_column:self.end_column + 1
-            ] = self.old_data
-        except Exception:
-            self.logger.exception("Failed to restore cells after a failed batch edit")
-        self.old_data = None
+    def _roll_back_execute(self) -> None:
+        """Put back the cells, rows and columns a failed execute() had already changed.
 
-    def _roll_back_expansion(self) -> None:
-        """Remove the rows and columns a failed execute() had already added.
+        execute() reports FAILURE in that case, so the command never reaches the undo stack and nothing else could
+        take them back. Every step is tried even if one fails: undoing the first expansion restores the whole table
+        from before the paste, so it makes up for any step before it.
 
-        execute() reports FAILURE in that case, so the command never reaches
-        the undo stack and nothing else could remove them.
+        Raises:
+            CommandStateCorruptedError: If the dataset is not back to what it was.
         """
+        error: Exception | None = None
+        if self.old_data is not None and self.dataset is not None:
+            try:
+                self._write_old_cells(self.dataset)
+            except Exception as e:
+                self.logger.exception("Failed to restore cells after a failed batch edit")
+                error = e
+            self.old_data = None
+
+        not_undone = []
         for command in reversed(self.executed_commands):
             try:
-                if command.undo() is not CommandResult.SUCCESS:
-                    self.logger.error("Could not roll back %s after a failed batch edit", command.__class__.__name__)
-            except Exception:
+                self._require_success(command, command.undo())
+                error = None
+            except CommandStateCorruptedError:
+                raise
+            except Exception as e:
                 self.logger.exception("Failed to roll back %s after a failed batch edit", command.__class__.__name__)
+                error = e
+                not_undone.append(command)
+        if error is not None:
+            raise CommandStateCorruptedError(f"A failed batch edit of dataset '{self.dataset_id}' could not be reversed") from error
+        # Undoing the first expansion took these out too, but only announced its own part.
+        for command in not_undone:
+            command.emit_removed()
         self.executed_commands = []
 
+    @staticmethod
+    def _require_success(command: Command, result: CommandResult) -> None:
+        """Raise if an expansion command did not do its part, so that it is handled like one that raised."""
+        if result is not CommandResult.SUCCESS:
+            raise RuntimeError(f"{command.__class__.__name__} reported {result!r}")
+
+    def _write_old_cells(self, dataset: Dataset) -> None:
+        """Write back the cells the batch edit overwrote."""
+        dataset.data.iloc[
+            self.start_row:self.end_row + 1,
+            self.start_column:self.end_column + 1
+        ] = self.old_data
+
+    def _write_new_cells(self, dataset: Dataset) -> None:
+        """Write the pasted or edited cells and update the dataset."""
+        for i, row_data in enumerate(self.new_data):
+            for j, value in enumerate(row_data):
+                dataset.data.iloc[self.start_row + i, self.start_column + j] = value
+        dataset.set_data(dataset.data)
+
+    @staticmethod
+    def _capture_state(dataset: Dataset) -> _DatasetState:
+        return _DatasetState(
+            data=dataset.data.copy(),
+            column_ids=OrderedDict(dataset.column_ids),
+            formula_columns=dict(dataset.formula_columns),
+            column_roles=OrderedDict(dataset.column_roles),
+            column_measurement_groups=OrderedDict(dataset.column_measurement_groups),
+            modified_at=dataset.modified_at,
+        )
+
+    @staticmethod
+    def _restore_state(dataset: Dataset, state: _DatasetState) -> None:
+        """Put back a captured state after a failed undo() or redo().
+
+        Assigns the attributes directly, because set_data() would drop metadata and mark the dataset as edited.
+
+        Raises:
+            CommandStateCorruptedError: If that fails too.
+        """
+        try:
+            for name, value in state._asdict().items():
+                setattr(dataset, name, value)
+        except Exception as e:
+            raise CommandStateCorruptedError(f"Dataset '{dataset.id}' could not be restored after a failed undo or redo") from e
+
+    @override
     def undo(self) -> CommandResult:
-        """Restore the original data and undo any expansion commands"""
+        """Restore the original data and undo any expansion commands.
+
+        Returns ABORTED, with the dataset as it was before the call, if any step fails, so that it can be retried.
+        """
         if not rebind_live_dataset(self, "EditBatchCommand.undo"):
             return CommandResult.ABORTED
-        if self.old_data is not None and self.dataset and self.dataset.data is not None:
-            self.dataset.data.iloc[
-                self.start_row:self.end_row + 1,
-                self.start_column:self.end_column + 1
-            ] = self.old_data
+        if self.old_data is None or self.dataset is None or self.dataset.data is None:
+            self.logger.warning(
+                "EditBatchCommand.undo: cannot undo for dataset '%s' (old_data set=%s, dataset found=%s)",
+                self.dataset_id, self.old_data is not None, self.dataset is not None,
+            )
+            return CommandResult.FAILURE
 
+        before = self._capture_state(self.dataset)
+        undone = []
+        try:
+            self._write_old_cells(self.dataset)
             for command in reversed(self.executed_commands):
-                try:
-                    command.undo()
-                except Exception:
-                    self.logger.exception("Failed to undo expansion command")
-
+                self._require_success(command, command.undo())
+                undone.append(command)
             self.dataset.set_data(self.dataset.data)
+        except CommandStateCorruptedError:
+            raise
+        except Exception as e:
+            self.logger.exception("EditBatchCommand.undo: failed for dataset '%s'; rolling back", self.dataset_id)
+            self._restore_state(self.dataset, before)
+            # These already announced that their rows and columns were gone.
+            for command in reversed(undone):
+                command.emit_added()
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo the pasted or edited cells.", error=e)
+            return CommandResult.ABORTED
 
-            self.app_context.event_bus.emit(DatasetEvents.DATASET_DATA_CHANGED, {
-                "dataset_id": self.dataset_id,
-                "start_index": (self.start_row, self.start_column),
-                "end_index": (self.end_row, self.end_column),
-                "new_data": self.old_data.values.tolist(),
-                "old_data": self.new_data
-            })
-            return CommandResult.SUCCESS
+        self.app_context.event_bus.emit(DatasetEvents.DATASET_DATA_CHANGED, {
+            "dataset_id": self.dataset_id,
+            "start_index": (self.start_row, self.start_column),
+            "end_index": (self.end_row, self.end_column),
+            "new_data": self.old_data.values.tolist(),
+            "old_data": self.new_data
+        })
+        return CommandResult.SUCCESS
 
-        self.logger.warning(
-            "EditBatchCommand.undo: cannot undo for dataset '%s' (old_data set=%s, dataset found=%s)",
-            self.dataset_id, self.old_data is not None, getattr(self, "dataset", None) is not None,
-        )
-        return CommandResult.FAILURE
-
+    @override
     def redo(self) -> CommandResult:
-        """Reapply the batch edit"""
+        """Reapply the batch edit.
+
+        Returns ABORTED, with the dataset as it was before the call, if any step fails, so that it can be retried.
+        """
         if not rebind_live_dataset(self, "EditBatchCommand.redo"):
             return CommandResult.ABORTED
         # Confirm this command actually executed successfully before
         # replaying anything -- otherwise a stray redo() on a command whose
-        # execute() failed (possibly after partially expanding the dataset)
-        # would re-run the recorded expansion sub-commands a second time.
-        if not self.dataset or self.dataset.data is None:
+        # execute() failed would run without a paste to replay.
+        if self.dataset is None or self.dataset.data is None:
             self.logger.warning(
                 "EditBatchCommand.redo: cannot redo for dataset '%s' (dataset found=%s)",
-                self.dataset_id, getattr(self, "dataset", None) is not None,
+                self.dataset_id, self.dataset is not None,
             )
             return CommandResult.FAILURE
 
-        # Replay the expansion commands first; they keep the ids of the columns they added (#667).
-        # Undoing a replayed expansion restores the frame captured by the original execute(), which would drop
-        # anything added since, so a failed replay restores the state captured here instead.
-        pre_redo_data = self.dataset.data.copy()
-        pre_redo_column_ids = OrderedDict(self.dataset.column_ids)
-        for command in self.executed_commands:
-            try:
-                result = command.redo()
-            except Exception:
-                self.logger.exception("Failed to redo expansion command")
-                result = CommandResult.FAILURE
-            if result is not CommandResult.SUCCESS:
-                self.logger.warning(
-                    "EditBatchCommand.redo: %s could not be replayed for dataset '%s'; rolling back",
-                    command.__class__.__name__, self.dataset_id,
-                )
-                self.dataset.set_data(pre_redo_data)
-                self.dataset.column_ids = pre_redo_column_ids
-                return CommandResult.ABORTED
-
-        # Then reapply the cell changes
-        for i, row_data in enumerate(self.new_data):
-            for j, value in enumerate(row_data):
-                row_idx = self.start_row + i
-                col_idx = self.start_column + j
-                self.dataset.data.iloc[row_idx, col_idx] = value
-
-        self.dataset.set_data(self.dataset.data)
+        # Undoing a replayed expansion would restore the frame captured by the original execute() and drop anything
+        # added since, so a failed replay restores the state captured here instead.
+        before = self._capture_state(self.dataset)
+        replayed = []
+        try:
+            # The expansion commands keep the ids of the columns they added (#667).
+            for command in self.executed_commands:
+                self._require_success(command, command.redo())
+                replayed.append(command)
+            self._write_new_cells(self.dataset)
+        except CommandStateCorruptedError:
+            raise
+        except Exception as e:
+            self.logger.exception("EditBatchCommand.redo: failed for dataset '%s'; rolling back", self.dataset_id)
+            self._restore_state(self.dataset, before)
+            # These already announced their rows and columns.
+            for command in reversed(replayed):
+                command.emit_removed()
+            self.ui_controller.show_error_message("Redo Error", "Couldn't redo the pasted or edited cells.", error=e)
+            return CommandResult.ABORTED
 
         self.app_context.event_bus.emit(DatasetEvents.DATASET_DATA_CHANGED, {
             "dataset_id": self.dataset_id,
