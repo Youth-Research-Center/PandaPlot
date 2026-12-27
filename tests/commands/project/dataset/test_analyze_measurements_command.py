@@ -57,8 +57,8 @@ def test_execute_persists_roles_and_adds_result_dataset():
             "item_id": result.id,
             "item_type": "dataset",
             "item_name": result.name,
+            "parent_id": project.root.id,
             "item": result,
-            "folder_id": None,
         },
     )
 
@@ -116,6 +116,8 @@ def test_undo_redo_restores_roles_dataset_identity_and_order():
             "item_id": result_id,
             "item_type": "dataset",
             "item_name": result.name,
+            "parent_id": project.root.id,
+            "item_data": None,
         },
     )
 

@@ -273,7 +273,10 @@ class Dataset(Item):
         self.column_roles = restored
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert dataset to dictionary for serialization."""
+        """Convert dataset to dictionary for serialization.
+
+        The DataFrame is not included; DatasetDataManager stores it.
+        """
         data = super().to_dict()
         data.update({
             "source_file": self.source_file,
@@ -284,14 +287,14 @@ class Dataset(Item):
             "column_measurement_groups": dict(self.column_measurement_groups),
         })
 
-        # TODO(#219): serialization of dataframe
-        # Note: We don't serialize the actual DataFrame data here
-        # Data should be stored separately or reconstructed from source
         return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Dataset":
-        """Create dataset from dictionary."""
+        """Create dataset from dictionary.
+
+        The DataFrame is not included; DatasetDataManager loads it.
+        """
         dataset = cls(
             id=data.get("id"),
             name=data.get("name", ""),

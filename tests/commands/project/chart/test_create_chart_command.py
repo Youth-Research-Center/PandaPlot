@@ -20,13 +20,13 @@ def app_context_with_project():
         item.parent_id = parent_id
         inserted_items[item.id] = item
 
-    def _remove_item_by_id(item_id):
-        item = inserted_items.pop(item_id, None)
-        if item is not None:
-            item.parent_id = None
+    def _remove_item(item):
+        inserted_items.pop(item.id, None)
+        item.parent_id = None
 
     project.add_item.side_effect = _add_item
-    project.remove_item_by_id.side_effect = _remove_item_by_id
+    project.find_item.side_effect = inserted_items.get
+    project.remove_item.side_effect = _remove_item
 
     app_state = Mock()
     app_state.has_project = True
@@ -73,7 +73,7 @@ def test_undo_removes_the_chart(app_context_with_project):
 
     command.undo()
 
-    project.remove_item_by_id.assert_called_once_with(chart.id)
+    project.remove_item.assert_called_once_with(chart)
 
 
 def test_redo_readds_the_same_chart_instance(app_context_with_project):

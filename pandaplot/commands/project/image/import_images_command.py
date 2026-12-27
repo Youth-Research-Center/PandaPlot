@@ -16,6 +16,7 @@ from PySide6.QtGui import QImageReader
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Image, ImageGallery
 from pandaplot.models.state import AppContext, AppState
@@ -90,13 +91,7 @@ class ImportImagesCommand(Command):
                 self.project.add_item(image, parent_id=self.gallery_id)
                 self.created_image_ids.append(image.id)
 
-                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                    "project": self.project,
-                    "image_id": image.id,
-                    "image_name": image.name,
-                    "parent_id": self.gallery_id,
-                    "image": image
-                })
+                self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(self.project, image).to_dict())
 
             self.logger.info(
                 "ImportImagesCommand: Imported %d image(s) into gallery %s", len(new_images), self.gallery_id
@@ -232,14 +227,11 @@ class ImportImagesCommand(Command):
 
                 for image_id in self.created_image_ids:
                     image = project.find_item(image_id)
-                    if image is not None:
-                        project.remove_item(image)
-
-                    self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
-                        "project": project,
-                        "item_id": image_id,
-                        "image_id": image_id,
-                    })
+                    if image is None:
+                        continue
+                    removed = ProjectItemRemovedData.for_item(project, image)
+                    project.remove_item(image)
+                    self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
 
                 self.logger.info("Undone import of %d image(s)", len(self.created_image_ids))
                 return CommandResult.SUCCESS

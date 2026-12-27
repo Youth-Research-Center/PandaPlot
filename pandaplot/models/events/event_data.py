@@ -1,6 +1,7 @@
 """
 Event data classes for used event types in PandaPlot.
 Only event types that are actually used (subscribed/emitted) have data classes.
+Payloads carry no project id because one project is open at a time (#210).
 """
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ from typing import TYPE_CHECKING, Any, Self, override
 
 if TYPE_CHECKING:
     from pandaplot.models.project.items.chart import Chart
+    from pandaplot.models.project.items.item import Item
+    from pandaplot.models.project.project import Project
 
 @dataclass(frozen=True)
 class EventData:
@@ -31,7 +34,6 @@ class EventData:
 
 @dataclass(frozen=True)
 class NoteContentChangedData(EventData):
-    # TODO(#219): we need project id ideally
     note_id: str
     old_content: str
     new_content: str
@@ -40,10 +42,82 @@ class NoteContentChangedData(EventData):
 class SketchChangedData(EventData):
     sketch_id: str
 
-@dataclass(frozen=True)
-class ChartCreatedData(EventData):
-    # TODO(#219): we need project id ideally
-    chart_id: str
+@dataclass(frozen=True, kw_only=True)
+class ProjectItemData(EventData):
+    """What every "item added" and "item removed" event carries.
+
+    ``parent_id`` is the collection holding the item (the root's id for a top-level item),
+    and ``item_type`` is the lower-cased item class name, for example "imagegallery".
+    """
+
+    project: Project
+    item_id: str
+    item_type: str
+    item_name: str
+    parent_id: str | None
+
+    @staticmethod
+    def _fields_of(project: Project, item: Item) -> dict[str, Any]:
+        return {
+            "project": project,
+            "item_id": item.id,
+            "item_type": type(item).__name__.lower(),
+            "item_name": item.name,
+            "parent_id": item.parent_id,
+        }
+
+    @override
+    def to_dict(self) -> dict[str, Any]:
+        """Keep the live project and item objects.
+
+        EventData's asdict() would deep-copy them, separating subscribers from
+        the models that actually changed.
+        """
+        return {f.name: getattr(self, f.name) for f in fields(self)}
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProjectItemAddedData(ProjectItemData):
+    item: Item
+
+    @classmethod
+    def for_item(cls, project: Project, item: Item) -> Self:
+        """Describe `item`, which has already been added to `project`."""
+        return cls(**cls._fields_of(project, item), item=item)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProjectItemRemovedData(ProjectItemData):
+    item_data: dict[str, Any] | None = None  # Serialized snapshot, sent by DeleteItemCommand.
+
+    @classmethod
+    def for_item(cls, project: Project, item: Item, *, item_data: dict[str, Any] | None = None) -> Self:
+        """Describe `item`, which is about to be removed from `project`.
+
+        Call this before the removal (which clears ``item.parent_id``) and emit after it.
+        """
+        return cls(**cls._fields_of(project, item), item_data=item_data)
+
+
+@dataclass(frozen=True, kw_only=True)
+class DatasetCreatedData(ProjectItemAddedData):
+    @override
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "dataset_id": self.item_id}
+
+
+@dataclass(frozen=True, kw_only=True)
+class DatasetDeletedData(ProjectItemRemovedData):
+    @override
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "dataset_id": self.item_id}
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChartCreatedData(ProjectItemAddedData):
+    @override
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "chart_id": self.item_id}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -93,7 +167,6 @@ class SeriesSelectedData(EventData):
 
 @dataclass(frozen=True)
 class TabOpenRequestedData(EventData):
-    # TODO(#219): we need project id ideally
     item_id: str
     item_name: str
 

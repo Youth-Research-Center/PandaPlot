@@ -4,6 +4,7 @@ from typing import Any, override
 from pandaplot.commands.base_command import Command, CommandResult
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.gui.controllers.ui_controller import UIController
+from pandaplot.models.events.event_data import ProjectItemAddedData, ProjectItemRemovedData
 from pandaplot.models.events.event_types import ProjectEvents
 from pandaplot.models.project.items import Item, ItemCollection
 from pandaplot.models.state import AppContext, AppState
@@ -106,29 +107,24 @@ class DeleteItemCommand(Command):
             self._snapshots = {}
             raise
 
-    def _descendant_removal_payloads(self, item: Item) -> list[dict[str, Any]]:
-        """PROJECT_ITEM_REMOVED payloads (without `project`) for every item
-        nested under `item`, deepest first. project.remove_item() drops the
-        whole subtree, so subscribers keyed on item_id (e.g. the tab closer)
-        must hear about each descendant, not only the collection."""
-        payloads: list[dict[str, Any]] = []
+    def _descendant_removal_payloads(self, project, item: Item) -> list[ProjectItemRemovedData]:
+        """PROJECT_ITEM_REMOVED payloads for every item nested under `item`,
+        deepest first. project.remove_item() drops the whole subtree, so
+        subscribers keyed on item_id (e.g. the tab closer) must hear about
+        each descendant, not only the collection. Build them before the
+        removal, which clears each item's parent_id."""
+        payloads: list[ProjectItemRemovedData] = []
         if isinstance(item, ItemCollection):
             for child in item.get_items():
-                payloads.extend(self._descendant_removal_payloads(child))
-                payloads.append({
-                    "item_id": child.id,
-                    "item_type": type(child).__name__.lower(),
-                    "item_name": getattr(child, "name", child.id),
-                    "item_data": child.to_dict(),
-                })
+                payloads.extend(self._descendant_removal_payloads(project, child))
+                payloads.append(ProjectItemRemovedData.for_item(project, child, item_data=child.to_dict()))
         return payloads
 
-    def _emit_removed_events(self, project, descendants: list[dict[str, Any]], payload: dict[str, Any]) -> None:
+    def _emit_removed_events(self, descendants: list[ProjectItemRemovedData], removed: ProjectItemRemovedData) -> None:
         """Emit PROJECT_ITEM_REMOVED for each removed descendant, then for the
         deleted item itself."""
-        for descendant in descendants:
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {"project": project, **descendant})
-        self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {"project": project, **payload})
+        for payload in [*descendants, removed]:
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, payload.to_dict())
 
     def _emit_dependency_update_event(self, item: Item) -> None:
         event = item.dependency_update_event()
@@ -192,7 +188,8 @@ class DeleteItemCommand(Command):
             item_data = item.to_dict()
             item_snapshot = deepcopy(item)
             sibling_index = self._sibling_index(project, item)
-            descendants = self._descendant_removal_payloads(item)
+            descendants = self._descendant_removal_payloads(project, item)
+            removed = ProjectItemRemovedData.for_item(project, item, item_data=item_data)
             self._apply_dependency_cleanup(project, self._collect_ids_under(item))
 
             # Remove the item from the project
@@ -205,12 +202,7 @@ class DeleteItemCommand(Command):
             self.parent_item = parent_item
 
             # Emit event
-            self._emit_removed_events(project, descendants, {
-                "item_id": self.item_id,
-                "item_type": item_type,
-                "item_name": item_name,
-                "item_data": self.deleted_item_data,
-            })
+            self._emit_removed_events(descendants, removed)
             self.logger.info(
                 "DeleteItemCommand: Deleted %s '%s' (id=%s)",
                 item_type,
@@ -268,13 +260,7 @@ class DeleteItemCommand(Command):
             item_type = self.deleted_item_class.__name__.lower()
 
             # Emit event
-            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, {
-                "project": project,
-                "item_id": self.item_id,
-                "item_type": item_type,
-                "item_name": item_name,
-                "item": restored_item
-            })
+            self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_ADDED, ProjectItemAddedData.for_item(project, restored_item).to_dict())
             self.logger.info(
                 "DeleteItemCommand: Restored %s '%s' (id=%s)",
                 item_type,
@@ -317,7 +303,8 @@ class DeleteItemCommand(Command):
             item_data = item.to_dict()
             item_snapshot = deepcopy(item)
             sibling_index = self._sibling_index(project, item)
-            descendants = self._descendant_removal_payloads(item)
+            descendants = self._descendant_removal_payloads(project, item)
+            removed = ProjectItemRemovedData.for_item(project, item, item_data=item_data)
 
             # Re-run the dependency cascade -- undo() put those references
             # back, so this recomputes fresh rather than assuming last
@@ -346,12 +333,7 @@ class DeleteItemCommand(Command):
             item_type = self.deleted_item_class.__name__.lower()
 
             # Emit event
-            self._emit_removed_events(project, descendants, {
-                "item_id": self.item_id,
-                "item_type": item_type,
-                "item_name": item_name,
-                "item_data": self.deleted_item_data,
-            })
+            self._emit_removed_events(descendants, removed)
             self.logger.info(
                 "DeleteItemCommand: Redone deletion of %s '%s' (id=%s)",
                 item_type,

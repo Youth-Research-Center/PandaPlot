@@ -269,7 +269,10 @@ class Project:
         
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Project":
-        """Create project from dictionary."""
+        """Create a project from dictionary, without its items.
+
+        Restores the project's own fields only; ProjectDataManager rebuilds the item tree.
+        """
         project = cls(
             name=data.get("name", "Untitled Project"),
             description=data.get("description", "")
@@ -280,7 +283,6 @@ class Project:
         project.schema_version = data.get("schema_version", 0)
         project.project_file_path = data.get("path", None)
 
-        # TODO(#219): Parse root hierarchy when item types are fully implemented
         return project
         
     def __str__(self):
