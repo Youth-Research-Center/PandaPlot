@@ -109,7 +109,8 @@ def topics() -> list[HelpTopic]:
                 "Otherwise new columns are added, named after the source column and the method (for example price_zscore). "
                 "The line under the checkbox shows the names that will be used."),
                 "Click Preview to see the result without changing the dataset.",
-                "Click Apply to write the result into the dataset.",
+                ("Click Apply to write the result into the dataset. Preview and Apply stay greyed out until at least one column is selected "
+                "and the output range is valid; the panel says what is missing."),
             ),
             explanation=(
                 "Clear deselects the columns, switches the method back to the first one and empties the preview. "
@@ -136,7 +137,8 @@ def topics() -> list[HelpTopic]:
                 'Tick "Replace if exists" to overwrite a column with the same name. For Interpolation this is the Result Dataset name '
                 "and there is nothing to replace."),
                 "Click Preview to see the number of result points and summary statistics.",
-                "Click Apply. The calculation runs in the background and the new column is added to the dataset. For Interpolation a new dataset is added instead.",
+                ("Click Apply. The calculation runs in the background and the new column is added to the dataset. For Interpolation a new dataset is added instead. "
+                "Preview and Apply stay greyed out until both columns and a result name are filled in; the panel says what is missing."),
             ),
             explanation=(
                 "For Derivative, Integral, Arc Length and Smoothing, rows outside the Data Range are left empty in the new column.\n\n"

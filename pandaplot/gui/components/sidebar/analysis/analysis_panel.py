@@ -47,6 +47,7 @@ class AnalysisPanel(SidebarPanel):
 
         self._initialize()
         self.setup_connections()
+        self._update_readiness()
 
     @override
     def _init_ui(self):
@@ -323,6 +324,13 @@ class AnalysisPanel(SidebarPanel):
         self.y_column_combo.currentTextChanged.connect(self.auto_generate_result_name)
         self.analysis_type_combo.currentTextChanged.connect(self.auto_generate_result_name)
 
+        for combo in (self.analysis_type_combo, self.x_column_combo, self.y_column_combo):
+            combo.currentIndexChanged.connect(self._update_readiness)
+        for number in (self.start_index, self.end_index):
+            number.valueChanged.connect(self._update_readiness)
+        self.result_column_name.textChanged.connect(self._update_readiness)
+        self.replace_existing.toggled.connect(self._update_readiness)
+
     def update_context(self, tab_widget):
         """Update the panel context based on the current tab."""
         if not tab_widget:
@@ -344,11 +352,9 @@ class AnalysisPanel(SidebarPanel):
 
     def update_column_choices(self):
         """Update column choices based on current dataset."""
-        if self.current_dataset is None:
-            return
-
-        df = self.current_dataset.data
+        df = None if self.current_dataset is None else self.current_dataset.data
         if df is None:
+            self._update_readiness()
             return
 
         # Clear existing items
@@ -379,6 +385,7 @@ class AnalysisPanel(SidebarPanel):
         self.end_index.setMaximum(row_count)
         self.end_index.setValue(row_count)
         self._update_range_labels()
+        self._update_readiness()
 
     def on_analysis_type_changed(self):
         """Handle analysis type change."""
@@ -397,6 +404,7 @@ class AnalysisPanel(SidebarPanel):
         if analysis_type == "Derivative":
             self.method_combo = DropDownComboBox()
             self.method_combo.addItems(["Central Difference", "Forward Difference", "Backward Difference"])
+            self.method_combo.currentIndexChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Method:", self.method_combo)
 
         elif analysis_type == "Integral":
@@ -413,6 +421,7 @@ class AnalysisPanel(SidebarPanel):
             self.smooth_method_combo = DropDownComboBox()
             self.smooth_method_combo.addItems(["Savitzky-Golay", "Rolling Mean", "LOWESS"])
             self.smooth_method_combo.currentTextChanged.connect(self.update_smoothing_params)
+            self.smooth_method_combo.currentIndexChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Method:", self.smooth_method_combo)
 
             # Additional parameters will be added by update_smoothing_params
@@ -421,11 +430,13 @@ class AnalysisPanel(SidebarPanel):
         elif analysis_type == "Interpolation":
             self.interp_method_combo = DropDownComboBox()
             self.interp_method_combo.addItems(["Linear", "Cubic", "Quadratic", "Nearest"])
+            self.interp_method_combo.currentIndexChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Method:", self.interp_method_combo)
 
             self.num_points_spin = IntegerInput()
             self.num_points_spin.setRange(10, 10000)
             self.num_points_spin.setValue(100)
+            self.num_points_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Points:", self.num_points_spin)
 
             info_label = QLabel("The result is added as a new dataset with the new X values and the interpolated Y values.")
@@ -447,17 +458,20 @@ class AnalysisPanel(SidebarPanel):
             self.window_length_spin = IntegerInput()
             self.window_length_spin.setRange(3, 101)
             self.window_length_spin.setValue(11)
+            self.window_length_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Window Length:", self.window_length_spin)
 
             self.poly_order_spin = IntegerInput()
             self.poly_order_spin.setRange(1, 10)
             self.poly_order_spin.setValue(3)
+            self.poly_order_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Polynomial Order:", self.poly_order_spin)
 
         elif method == "Rolling Mean":
             self.window_spin = IntegerInput()
             self.window_spin.setRange(2, 50)
             self.window_spin.setValue(5)
+            self.window_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Window Size:", self.window_spin)
 
         # LOWESS doesn't need additional parameters in the UI
@@ -566,8 +580,8 @@ class AnalysisPanel(SidebarPanel):
 
             def _on_complete(result):
                 self.busy_spinner.stop()
-                self.apply_btn.setEnabled(True)
                 self._pending_analysis_command = None
+                self._update_readiness()
 
                 try:
                     if result is CommandResult.SUCCESS:
@@ -597,42 +611,47 @@ class AnalysisPanel(SidebarPanel):
             # signals fire.
             self._pending_analysis_command = command
 
-            self.apply_btn.setEnabled(False)
+            self._update_readiness()
             self.busy_spinner.start()
 
             if not self.app_context.get_command_executor().execute_command(command):
                 # Synchronous validation failure -- on_complete was never
                 # wired to fire, so reset the busy state here.
                 self.busy_spinner.stop()
-                self.apply_btn.setEnabled(True)
                 self._pending_analysis_command = None
+                self._update_readiness()
                 self._show_status(StatusKind.ERROR, "Command execution failed. Please check your inputs.")
 
         except Exception as e:  # noqa: BLE001 -- GUI event-handler safety net -- an unexpected error here must not crash the UI
             self.busy_spinner.stop()
-            self.apply_btn.setEnabled(True)
             self._pending_analysis_command = None
+            self._update_readiness()
             self._show_status(StatusKind.ERROR, f"Error applying analysis: {e!s}")
 
-    def validate_inputs(self) -> bool:
-        """Validate all inputs."""
+    def _not_ready_reason(self) -> str | None:
+        """Why Preview and Apply cannot run with the current inputs, or `None` when they can."""
         if self.current_dataset is None:
-            self._show_status(StatusKind.ERROR, "No dataset selected.")
-            return False
-
+            return "No dataset selected."
         if self.current_dataset.data is None:
-            self._show_status(StatusKind.ERROR, "Dataset data is not available.")
-            return False
-
+            return "Dataset data is not available."
         if not self.x_column_combo.currentText() or not self.y_column_combo.currentText():
-            self._show_status(StatusKind.ERROR, "Please select both X and Y columns.")
-            return False
-
+            return "Please select both X and Y columns."
         if not self.result_column_name.text().strip():
-            self._show_status(StatusKind.ERROR, "Please enter a result column name.")
-            return False
+            return "Please enter a result column name."
+        return None
 
-        return True
+    def _update_readiness(self) -> None:
+        """Enable Preview and Apply for the current inputs; Apply also waits for a pending analysis."""
+        self._show_readiness(self._not_ready_reason(), self.preview_btn, self.apply_btn)
+        if self._pending_analysis_command is not None:
+            self.apply_btn.setEnabled(False)
+
+    def validate_inputs(self) -> bool:
+        """Whether the inputs are ready; shows the reason as an error if not (the buttons are normally disabled then)."""
+        reason = self._not_ready_reason()
+        if reason is not None:
+            self._show_error(reason)
+        return reason is None
 
     def get_analysis_config(self) -> dict[str, Any]:
         """Get current analysis configuration."""
@@ -708,6 +727,7 @@ class AnalysisPanel(SidebarPanel):
 
         # Reset to defaults
         self.analysis_type_combo.setCurrentIndex(0)
+        self._update_readiness()
 
     @override
     def setup_event_subscriptions(self):

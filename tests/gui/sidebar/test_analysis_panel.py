@@ -347,15 +347,15 @@ class TestAnalysisPanelStatusMessage:
         assert panel.status_message.message() == "Preview error: bad window"
         assert panel.preview_text.toPlainText() == ""
 
-    def test_clear_inputs_clears_the_status_message(self, panel):
+    def test_clear_inputs_replaces_an_error_with_what_is_missing(self, panel):
         panel.result_column_name.clear()
         panel.apply_analysis()
         assert panel.status_message.kind() is StatusKind.ERROR
 
         panel.clear_inputs()
 
-        assert panel.status_message.message() == ""
-        assert panel.status_message.kind() is None
+        assert panel.status_message.kind() is StatusKind.INFO
+        assert panel.status_message.message() == "Please enter a result column name."
 
     def test_theme_change_retints_the_status_icon(self, panel, app_context):
         panel.result_column_name.clear()

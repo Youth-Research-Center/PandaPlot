@@ -190,6 +190,11 @@ class PreprocessingPanel(SidebarPanel):
         self.replace_check.toggled.connect(self.update_naming_hint)
         self.column_list.itemSelectionChanged.connect(self.update_naming_hint)
 
+        self.replace_check.toggled.connect(self._update_readiness)
+        self.column_list.itemSelectionChanged.connect(self._update_readiness)
+        for number in (self.range_min_spin, self.range_max_spin):
+            number.valueChanged.connect(self._update_readiness)
+
     # -- state helpers ----------------------------------------------------
 
     def selected_method(self) -> PreprocessingMethod:
@@ -217,6 +222,7 @@ class PreprocessingPanel(SidebarPanel):
             self.range_max_spin.setValue(info.default_range_max)
 
         self.update_naming_hint()
+        self._update_readiness()
 
     def update_naming_hint(self):
         """Show the user what result columns will be produced."""
@@ -250,19 +256,27 @@ class PreprocessingPanel(SidebarPanel):
             "replace_existing": self.replace_check.isChecked(),
         }
 
-    def validate_inputs(self) -> bool:
-        """Validate that inputs are ready to apply/preview."""
+    def _not_ready_reason(self) -> str | None:
+        """Why Preview and Apply cannot run with the current inputs, or `None` when they can."""
         if self.current_dataset is None or self.current_dataset.data is None:
-            self._show_status(StatusKind.ERROR, "No dataset selected.")
-            return False
+            return "No dataset selected."
         if not self.selected_columns():
-            self._show_status(StatusKind.ERROR, "Please select at least one column.")
-            return False
+            return "Please select at least one column."
         info = PREPROCESSING_METHODS[self.selected_method()]
         if info.uses_feature_range and self.range_max_spin.value() <= self.range_min_spin.value():
-            self._show_status(StatusKind.ERROR, "Output max must be greater than output min.")
-            return False
-        return True
+            return "Output max must be greater than output min."
+        return None
+
+    def _update_readiness(self) -> None:
+        """Enable Preview and Apply only while the current inputs are valid."""
+        self._show_readiness(self._not_ready_reason(), self.preview_btn, self.apply_btn)
+
+    def validate_inputs(self) -> bool:
+        """Whether the inputs are ready; shows the reason as an error if not (the buttons are normally disabled then)."""
+        reason = self._not_ready_reason()
+        if reason is not None:
+            self._show_error(reason)
+        return reason is None
 
     # -- actions ----------------------------------------------------------
 
@@ -355,10 +369,10 @@ class PreprocessingPanel(SidebarPanel):
     def update_column_choices(self):
         """Repopulate the column list from the current dataset."""
         self.column_list.clear()
-        if self.current_dataset is None or self.current_dataset.data is None:
-            return
-        self.column_list.addItems(list(self.current_dataset.data.columns))
+        if self.current_dataset is not None and self.current_dataset.data is not None:
+            self.column_list.addItems(list(self.current_dataset.data.columns))
         self.update_naming_hint()
+        self._update_readiness()
 
     @override
     def setup_event_subscriptions(self):

@@ -14,7 +14,8 @@ group | "Result" |
 checkable | "Replace source columns in place" | checked=false
 label | "No columns selected." |
 group | "Preview" |
-button | "Preview" |
+button | "Preview" | disabled
+label | "Please select at least one column." |
 text | "" | value="" placeholder="Preview results will appear here..." read-only
-button | "Apply" |
+button | "Apply" | disabled
 button | "Clear" |

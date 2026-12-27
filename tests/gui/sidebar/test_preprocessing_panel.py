@@ -47,6 +47,7 @@ def test_status_message_sits_directly_above_the_preview_text(panel):
     layout = panel.preview_text.parentWidget().layout()
 
     assert layout.indexOf(panel.status_message) == layout.indexOf(panel.preview_text) - 1
+    _select_first_column(panel)  # until then it says that a column is missing
     assert panel.status_message.isHidden()
 
 
@@ -146,14 +147,14 @@ def test_apply_without_a_dataset_id_is_an_error_status(panel):
     assert panel.status_message.message() == "No dataset selected."
 
 
-def test_clear_inputs_clears_the_status_message(panel):
+def test_clear_inputs_replaces_an_error_with_what_is_missing(panel):
     panel.preview()
     assert panel.status_message.kind() is StatusKind.ERROR
 
     panel.clear_inputs()
 
-    assert panel.status_message.message() == ""
-    assert panel.status_message.kind() is None
+    assert panel.status_message.kind() is StatusKind.INFO
+    assert panel.status_message.message() == "Please select at least one column."
 
 
 def test_theme_change_retints_the_status_icon(panel, app_context):
