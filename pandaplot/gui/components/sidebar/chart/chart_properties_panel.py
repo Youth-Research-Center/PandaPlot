@@ -460,8 +460,8 @@ class ChartPropertiesPanel(SidebarPanel):
 
     def _on_dirty_only(self):
         """Mark dirty and refresh the footer without publishing
-        CHART_UPDATED -- used for edits that pre-refactor never published
-        for (see `DataTab.dirtyOnly`)."""
+        CHART_UPDATED -- used while a series label is being typed (see
+        `DataTab.dirtyOnly`)."""
         if not self.current_chart:
             return
         self._has_unsaved_changes = True
@@ -604,7 +604,7 @@ class ChartPropertiesPanel(SidebarPanel):
                     getattr(getattr(series.style, "marker", None), "marker_color", None),
                 )
 
-        # Data-tab-owned fields: re-asserts the selected series' y_axis.
+        # Data-tab-owned fields: the selected series' y_axis and a label still being typed.
         self.data_tab.apply_to(chart)
 
         chart.update_modified_time()

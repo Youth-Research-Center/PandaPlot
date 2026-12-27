@@ -106,9 +106,10 @@ def test_rename_persists_after_apply_reload_for_non_first_series():
     assert chart.data_series[0].label == "Series A"
 
 
-def test_label_commit_emits_dirty_only_when_label_actually_changes():
+def test_label_commit_emits_config_changed_only_when_label_actually_changes():
     """Regression: a label-only edit must mark the panel dirty (so the
-    footer's Apply button enables) exactly when the label actually changed.
+    footer's Apply button enables) and redraw the chart exactly when the
+    label actually changed.
 
     Before this fix, `_on_label_committed` never emitted any signal, so
     Apply stayed disabled after a label-only edit -- the label had already
@@ -125,14 +126,14 @@ def test_label_commit_emits_dirty_only_when_label_actually_changes():
     data_tab.load(chart)
 
     seen = []
-    data_tab.dirtyOnly.connect(lambda: seen.append(True))
+    data_tab.configChanged.connect(lambda: seen.append(True))
 
-    # Re-committing the same label (no-op edit) must not mark dirty.
+    # Re-committing the same label (no-op edit) must not emit.
     data_tab._pending_label = chart.data_series[0].label
     data_tab._on_label_committed()
     assert seen == []
 
-    # An actual label change must mark dirty.
+    # An actual label change must.
     data_tab._pending_label = "Renamed"
     data_tab._on_label_committed()
     assert seen == [True]
@@ -159,7 +160,10 @@ def test_typing_a_label_marks_dirty_immediately():
 
     seen = []
     data_tab.dirtyOnly.connect(lambda: seen.append(True))
+    redraws = []
+    data_tab.configChanged.connect(lambda: redraws.append(True))
 
     data_tab.series_label_edit.setText("Renamed While Typing")
 
     assert seen == [True]
+    assert redraws == []
