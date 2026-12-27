@@ -448,7 +448,7 @@ class ProjectDetailsDialog(PDialog):
             self._cover_image = prepare_cover_image_from_file(path)
         except (UserFacingError, OSError) as e:
             self.logger.exception("Failed to use %s as a cover image", path)
-            self.app_context.get_ui_controller().show_error_message("Cover Image", "Couldn't use this image.", error=e)
+            self.app_context.get_ui_controller().show_error_message("Cover Image", "Couldn't use this image.", error=e, parent=self)
             return
         self._refresh_cover()
 

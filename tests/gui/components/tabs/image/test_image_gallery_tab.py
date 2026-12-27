@@ -6,7 +6,7 @@ import pytest
 import shiboken6
 from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QMimeData, Qt
 from PySide6.QtGui import QAction, QColor, QImage, QPixmap
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu
 
 from pandaplot.commands.composite_command import CompositeCommand
 from pandaplot.gui.components.common.p_button import PButton
@@ -908,8 +908,9 @@ class TestImageGalleryTabBulkDelete:
         tab.grid.item(0).setSelected(True)
         tab.grid.itemSelectionChanged.emit()
 
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-            tab._on_delete_clicked()
+        show_question = app_context.get_ui_controller.return_value.show_question
+        show_question.return_value = True
+        tab._on_delete_clicked()
 
         executor = tab.app_context.get_command_executor.return_value
         assert executor.execute_command.call_count == 1
@@ -932,8 +933,9 @@ class TestImageGalleryTabBulkDelete:
         tab.grid.item(1).setSelected(True)
         tab.grid.itemSelectionChanged.emit()
 
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-            tab._on_delete_clicked()
+        show_question = app_context.get_ui_controller.return_value.show_question
+        show_question.return_value = True
+        tab._on_delete_clicked()
 
         executor = tab.app_context.get_command_executor.return_value
         assert executor.execute_command.call_count == 1
@@ -951,9 +953,11 @@ class TestImageGalleryTabBulkDelete:
         tab.grid.item(0).setSelected(True)
         tab.grid.itemSelectionChanged.emit()
 
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
-            tab._on_delete_clicked()
+        show_question = app_context.get_ui_controller.return_value.show_question
+        show_question.return_value = False
+        tab._on_delete_clicked()
 
+        show_question.assert_called_once_with("Delete", "Delete 1 item(s)? (Beach)", parent=tab)
         executor = tab.app_context.get_command_executor.return_value
         assert not executor.execute_command.called
 
@@ -1480,10 +1484,9 @@ class TestImageGalleryTabEditImage:
 
         monkeypatch.setattr(tab, "_load_external_bytes", _raise)
 
-        with patch.object(QMessageBox, "warning") as mock_warning:
-            tab._on_edit_image_clicked()
+        tab._on_edit_image_clicked()
 
-        mock_warning.assert_not_called()
+        app_context.get_ui_controller.return_value.show_warning_message.assert_not_called()
         show_error = tab.app_context.get_ui_controller.return_value.show_error_message
         show_error.assert_called_once()
         title, message = show_error.call_args.args
@@ -1521,7 +1524,7 @@ class TestImageGalleryTabEditImage:
         tab._edit_image(image)
 
         show_error = tab.app_context.get_ui_controller.return_value.show_error_message
-        show_error.assert_called_once_with("Edit Image Error", "Couldn't save the edited image for 'Beach'.", error=failure)
+        show_error.assert_called_once_with("Edit Image Error", "Couldn't save the edited image for 'Beach'.", error=failure, parent=tab)
         assert tab.app_context.get_command_executor.return_value.execute_command.call_count == 0
 
     def test_edit_image_warns_instead_of_opening_dialog_on_undecodable_data(
@@ -1546,11 +1549,10 @@ class TestImageGalleryTabEditImage:
             lambda *a, **kw: dialog_constructed.append(True),
         )
 
-        with patch.object(QMessageBox, "warning") as mock_warning:
-            tab._on_edit_image_clicked()
+        tab._on_edit_image_clicked()
 
-        mock_warning.assert_called_once()
-        assert "Beach" in mock_warning.call_args.args[2]
+        show_warning = app_context.get_ui_controller.return_value.show_warning_message
+        show_warning.assert_called_once_with("Edit Image Error", "'Beach' could not be decoded as an image.", parent=tab)
         assert dialog_constructed == []
 
         executor = tab.app_context.get_command_executor.return_value

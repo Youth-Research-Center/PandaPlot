@@ -45,6 +45,10 @@ class UIController:
     
     def __init__(self, parent_widget: QWidget | None = None) -> None:
         self.parent_widget = parent_widget
+
+    def _parent_or_default(self, parent: QWidget | None) -> QWidget | None:
+        """`parent` if the caller gave one, else the main window."""
+        return parent if parent is not None else self.parent_widget
     
     def show_open_project_dialog(self) -> str | None:
         """
@@ -120,7 +124,9 @@ class UIController:
 
         return file_path if file_path else None
 
-    def show_error_message(self, title: str, message: str, *, error: BaseException | ErrorDescription | None = None) -> None:
+    def show_error_message(
+        self, title: str, message: str, *, error: BaseException | ErrorDescription | None = None, parent: QWidget | None = None,
+    ) -> None:
         """
         Show an error message dialog.
 
@@ -134,27 +140,30 @@ class UIController:
             message (str): Error message
             error: The cause. The dialog then adds a plain-language reason and next step, and
                 the technical text under Show Details.
+            parent: Widget to show the box over, such as the open dialog that reports the error.
+                Defaults to the main window.
         """
         if error is None:
-            QMessageBox.critical(self.parent_widget, title, message)
+            QMessageBox.critical(self._parent_or_default(parent), title, message)
             return
         description = error if isinstance(error, ErrorDescription) else describe_error(error)
-        box = build_error_box(self.parent_widget, title, message, description)
+        box = build_error_box(self._parent_or_default(parent), title, message, description)
         try:
             box.exec()
         finally:
             # exec() only closes the box; it stays a child of the parent window until deleted.
             box.deleteLater()
 
-    def show_warning_message(self, title: str, message: str) -> None:
+    def show_warning_message(self, title: str, message: str, *, parent: QWidget | None = None) -> None:
         """
         Show a warning message dialog.
         
         Args:
             title (str): Dialog title
             message (str): Warning message
+            parent: Widget to show the box over, such as an open dialog. Defaults to the main window.
         """
-        QMessageBox.warning(self.parent_widget, title, message)
+        QMessageBox.warning(self._parent_or_default(parent), title, message)
     
     def show_info_message(self, title: str, message: str) -> None:
         """
@@ -166,19 +175,20 @@ class UIController:
         """
         QMessageBox.information(self.parent_widget, title, message)
     
-    def show_question(self, title: str, message: str) -> bool:
+    def show_question(self, title: str, message: str, *, parent: QWidget | None = None) -> bool:
         """
-        Show a yes/no question dialog.
+        Show a yes/no question dialog. No is the default button, so Enter and Esc never confirm.
         
         Args:
             title (str): Dialog title
             message (str): Question message
+            parent: Widget to show the box over, such as an open dialog. Defaults to the main window.
             
         Returns:
             bool: True if user clicked Yes, False if No
         """
         reply = QMessageBox.question(
-            self.parent_widget,
+            self._parent_or_default(parent),
             title,
             message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,

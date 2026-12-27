@@ -640,6 +640,9 @@ def test_note_artefacts_dialog_delete_flushes_pending_edits_before_removing_a_sn
 
     assert project.find_item(image.id) is image
     assert dialog._rows == []  # no longer offered as unused
+    show_warning = app_context.get_ui_controller().show_warning_message
+    show_warning.assert_called_once_with(
+        "Delete Artefact", "Another note now uses this snapshot, so it was not deleted.", parent=dialog)
 
 
 def test_note_artefacts_dialog_delete_refuses_a_snapshot_when_pending_edits_cannot_be_flushed(qapp):
@@ -651,6 +654,7 @@ def test_note_artefacts_dialog_delete_refuses_a_snapshot_when_pending_edits_cann
 
     assert project.find_item(image.id) is image
     app_context.get_ui_controller().show_warning_message.assert_called_once()
+    assert app_context.get_ui_controller().show_warning_message.call_args.kwargs == {"parent": dialog}
 
 
 def test_dataset_to_markdown_table_keeps_a_backslash_before_a_pipe_in_the_same_cell():
@@ -802,8 +806,6 @@ def test_snapshot_dpi_dialog_returns_the_chosen_dpi(qapp):
 def test_note_artefacts_dialog_delete_is_refused_when_the_note_changes_during_confirmation(qapp):
     """A chart insertion can land while the confirmation is open and shift the
     offsets, so the confirmed row must not be applied to the changed text."""
-    from PySide6.QtWidgets import QMessageBox
-
     project = Project(name="Test Project")
     app_context = _create_mock_app_context_with_executor(project)
     text_edit = QTextEdit()
@@ -813,13 +815,11 @@ def test_note_artefacts_dialog_delete_is_refused_when_the_note_changes_during_co
 
     def _answer_yes_after_the_note_changes(*_args, **_kwargs):
         text_edit.setPlainText("inserted above\n" + text_edit.toPlainText())
-        return QMessageBox.StandardButton.Yes
+        return True
 
-    with patch(
-        "pandaplot.gui.dialogs.note.note_artefacts_dialog.QMessageBox.question",
-        side_effect=_answer_yes_after_the_note_changes,
-    ):
-        dialog._confirm_and_delete_row(row)
+    show_question = app_context.get_ui_controller().show_question
+    show_question.side_effect = _answer_yes_after_the_note_changes
+    dialog._confirm_and_delete_row(row)
 
     assert text_edit.toPlainText() == "inserted above\n![Gone](missing-id =500x)"
     app_context.get_ui_controller().show_warning_message.assert_called_once()

@@ -159,16 +159,16 @@ path = ui_controller.show_save_project_dialog()
 path = ui_controller.show_import_csv_dialog()
 
 # Message dialogs
-ui_controller.show_error("Something went wrong", detail)
-ui_controller.show_warning("Are you sure?")
-confirmed = ui_controller.show_question("Save before closing?")
+ui_controller.show_error_message("Save Failed", "Couldn't save the project.", error=error)
+ui_controller.show_warning_message("Delete Artefact", "The note changed.", parent=open_dialog)
+confirmed = ui_controller.show_question("Delete", "Delete 2 items?", parent=open_dialog)  # No is the default button
 
 # Input dialogs
 name = ui_controller.show_text_input("Enter column name")
 value = ui_controller.show_number_input("Enter threshold", default=0.0)
 ```
 
-The `UIController` stores the `parent_widget` reference so all dialogs are properly modal.
+The `UIController` keeps the main window as `parent_widget`, the default parent of every dialog. Code that shows an error, a warning or a question while another dialog is open passes that dialog as `parent`, so the message appears over it. Never make a tab or dialog the shared parent: it can be deleted while the controller still refers to it.
 
 ## Theme System (`services/theme/`)
 
