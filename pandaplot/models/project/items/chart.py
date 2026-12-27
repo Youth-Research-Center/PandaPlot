@@ -230,8 +230,8 @@ class Chart(Item):
         self._init_default_config()
 
     def _init_default_config(self) -> None:
-        """Apply default chart-level config/style -- called once from
-        __init__. from_dict() always constructs via __init__ first (so this
+        """Apply default chart-level config/style -- called from __init__ and
+        reset_settings(). from_dict() always constructs via __init__ first (so this
         always runs) and then overlays any persisted config/style on top via
         `chart.config.update(...)`/`chart.style.update(...)`, which -- for a
         saved chart carrying no config/style at all -- is a no-op, leaving
@@ -247,6 +247,15 @@ class Chart(Item):
         """
         self.config = ChartConfig(title=self.name)
         self.style = ChartStyle()
+
+    def has_default_settings(self) -> bool:
+        """Whether `reset_settings()` would leave every known config and style value as it is."""
+        return self.config == ChartConfig(title=self.name) and self.style == ChartStyle()
+
+    def reset_settings(self) -> None:
+        """Put the chart-level config and style back to their defaults; the series and the chart type are kept."""
+        self._init_default_config()
+        self.update_modified_time()
     
     def retype_series(self, index: int, series_type: "str | SeriesType") -> None:
         """Retype a single series to `series_type`, rebuilding its `.style`
@@ -965,6 +974,21 @@ def assign_series_column_ids(series: "DataSeries", dataset: Any) -> None:
             series.style.z_column_id = cid
 
 
+def snapshot_chart_settings(chart: "Chart") -> dict[str, Any]:
+    """Capture a chart's own config and style, without its series, chart type or name."""
+    return {
+        "config": copy.deepcopy(chart.config),
+        "style": copy.deepcopy(chart.style),
+    }
+
+
+def restore_chart_settings(chart: "Chart", snapshot: dict[str, Any]) -> None:
+    """Restore the config and style captured by snapshot_chart_settings."""
+    chart.config = copy.deepcopy(snapshot["config"])
+    chart.style = copy.deepcopy(snapshot["style"])
+    chart.update_modified_time()
+
+
 def snapshot_chart_state(chart: "Chart") -> dict[str, Any]:
     """Capture the mutable chart state that the properties panel can change.
 
@@ -975,8 +999,7 @@ def snapshot_chart_state(chart: "Chart") -> dict[str, Any]:
     needs to be able to revert those too.
     """
     return {
-        "config": copy.deepcopy(chart.config),
-        "style": copy.deepcopy(chart.style),
+        **snapshot_chart_settings(chart),
         "chart_type": chart.chart_type,
         "name": chart.name,
         "data_series": [copy.deepcopy(s) for s in chart.data_series],
@@ -985,10 +1008,8 @@ def snapshot_chart_state(chart: "Chart") -> dict[str, Any]:
 
 def restore_chart_state(chart: "Chart", snapshot: dict[str, Any]) -> None:
     """Restore chart state captured by snapshot_chart_state."""
-    chart.config = copy.deepcopy(snapshot["config"])
-    chart.style = copy.deepcopy(snapshot["style"])
     chart.chart_type = snapshot["chart_type"]
     chart.name = snapshot["name"]
     chart.data_series = [copy.deepcopy(s) for s in snapshot["data_series"]]
-    chart.update_modified_time()
+    restore_chart_settings(chart, snapshot)
 

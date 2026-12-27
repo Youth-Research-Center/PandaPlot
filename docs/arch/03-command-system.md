@@ -85,6 +85,7 @@ Every `execute()`, `undo()`, and `redo()` is expected to emit the appropriate `E
 | `AddSeriesCommand` | Adds a DataSeries to a Chart |
 | `RemoveSeriesCommand` | Removes a DataSeries from a Chart |
 | `ApplyChartPropertiesCommand` | Updates ChartConfiguration (title, labels, grid…) |
+| `ResetChartSettingsCommand` | Puts the chart's config and style back to their defaults; series, chart type and name are kept; `NOOP` if they already are the defaults |
 
 ### Sketch Commands (`commands/project/sketch/`)
 

@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from pandaplot.commands.project.chart import AddSeriesFromDialogCommand
+from pandaplot.commands.project.chart import AddSeriesFromDialogCommand, ResetChartSettingsCommand
 from pandaplot.commands.project.chart.swap_chart_axes_command import SwapChartAxesCommand
 from pandaplot.commands.project.dataset.import_data_command import ImportDataCommand
 from pandaplot.gui.components.common.empty_state_panel import EmptyStatePanel
@@ -1625,6 +1625,12 @@ def compute_axis_data_range(project, data_series, prefix: str, *, positive_only:
     return (min(r[0] for r in ranges), max(r[1] for r in ranges))
 
 
+_RESET_DESCRIPTION = (
+    "Put the chart settings (title, axes, legend, size, fonts and colors) back to their defaults. "
+    "The series and their styles are kept. You can undo this."
+)
+
+
 class ChartEditorWidget(PWidget):
     """
     A chart editor widget with configuration options and live preview.
@@ -1986,8 +1992,12 @@ class ChartEditorWidget(PWidget):
         # Reset action
         reset_action = QAction("Reset", self)
         self._toolbar_icons.bind(reset_action, "arrow-counter-clockwise")
+        reset_action.setToolTip(_RESET_DESCRIPTION)
         reset_action.triggered.connect(self.reset_chart)
         toolbar.addAction(reset_action)
+        reset_button = toolbar.widgetForAction(reset_action)
+        reset_button.setAccessibleName("Reset chart settings")
+        reset_button.setAccessibleDescription(_RESET_DESCRIPTION)
 
         # Reset zoom button (the nav toolbar's own Home/Back/Forward are
         # removed since they rely on a view stack that goes stale whenever
@@ -2201,10 +2211,16 @@ class ChartEditorWidget(PWidget):
             self.chart_canvas.setCursor(Qt.CursorShape.ArrowCursor)
 
     def reset_chart(self):
-        """Reset chart to default configuration."""
-        self.chart._init_default_config()
-        self.update_chart()
-        self.update_status("Reset to defaults", success=True)
+        """Reset the chart's settings to their defaults as an undoable command (#583).
+
+        The command announces the change with CHART_UPDATED, which makes the chart tab redraw this editor.
+        """
+        if self.chart.has_default_settings():
+            self.update_status("Already at the default settings")
+        elif self.app_context.command_executor.execute_command(ResetChartSettingsCommand(self.app_context, chart_id=self.chart.id)):
+            self.update_status("Reset to defaults", success=True)
+        else:
+            self.update_status("Couldn't reset the chart settings")
 
         # Reset status after 2 seconds
         QTimer.singleShot(2000, lambda: self.update_status("Ready"))

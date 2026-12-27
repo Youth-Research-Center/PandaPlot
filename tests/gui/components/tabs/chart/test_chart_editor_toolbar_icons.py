@@ -33,10 +33,12 @@ EXPECTED_ICONS = {
     "Swap X/Y": "arrows-left-right",
 }
 
-# QAction falls back to its text when no tooltip is set.
 EXPECTED_TOOLTIPS = {
     "Refresh": "Reload data from the datasets and redraw the chart",
-    "Reset": "Reset",
+    "Reset": (
+        "Put the chart settings (title, axes, legend, size, fonts and colors) back to their defaults. "
+        "The series and their styles are kept. You can undo this."
+    ),
     "Reset Zoom": "Reset chart zoom to fit all data",
     "Swap X/Y": "Swap the X and Y axes, including their titles, scales and ranges",
 }
@@ -90,7 +92,7 @@ def test_toolbar_action_uses_the_intended_icon(editor, label, icon_name):
 
 
 @pytest.mark.parametrize(("label", "tooltip"), list(EXPECTED_TOOLTIPS.items()), ids=list(EXPECTED_TOOLTIPS))
-def test_tooltips_are_unchanged(editor, label, tooltip):
+def test_tooltips(editor, label, tooltip):
     assert _toolbar_actions(editor)[label].toolTip() == tooltip
 
 

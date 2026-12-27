@@ -55,11 +55,12 @@ def test_procedure_topics_have_steps(catalog: HelpCatalog, topic_id: str) -> Non
     assert all(step.strip() for step in topic.steps)
 
 
-def test_view_topic_warns_reset_cannot_be_undone(catalog: HelpCatalog) -> None:
-    text = _all_text(catalog.get(CHART_TOPIC_VIEW)).lower()
+def test_view_topic_says_reset_can_be_undone(catalog: HelpCatalog) -> None:
+    text = _all_text(catalog.get(CHART_TOPIC_VIEW))
 
-    assert "cannot be undone" in text or "can't be undone" in text
-    assert '"Reset" puts all chart-level settings back to their defaults' in _all_text(catalog.get(CHART_TOPIC_VIEW))
+    assert '"Reset" puts all chart-level settings back to their defaults' in text
+    assert "you can undo a reset with Edit > Undo" in text
+    assert "cannot be undone" not in text
 
 
 def test_save_image_topic_names_save_dpi_and_size_without_export_command(catalog: HelpCatalog) -> None:
