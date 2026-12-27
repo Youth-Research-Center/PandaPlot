@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 from pandaplot.models.state.config import Theme
 from pandaplot.services.theme.theme_manager import ThemeContext, ThemeManager
 from pandaplot.utils.garbage_collection import paused_garbage_collection
+from tests.gui.app_style import restored_app_style
 
 
 class RecordingApplication:
@@ -43,13 +44,8 @@ class RecordingApplication:
 
 @pytest.fixture
 def restored_application(qapp: QApplication):
-    palette, font, stylesheet = qapp.palette(), qapp.font(), qapp.styleSheet()
-    try:
+    with restored_app_style(qapp):
         yield qapp
-    finally:
-        qapp.setStyleSheet(stylesheet)
-        qapp.setPalette(palette)
-        qapp.setFont(font)
 
 
 def _manager_for(application, theme: Theme) -> ThemeManager:

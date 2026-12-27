@@ -13,7 +13,8 @@ from pandaplot.app import build_app_context
 from pandaplot.gui.main_window import PandaMainWindow
 from pandaplot.services.autosave import AutoSaveManager
 from pandaplot.services.theme import ThemeManager
-from pandaplot.utils.garbage_collection import paused_garbage_collection
+from tests.gui.app_style import restored_app_style
+from tests.widget_sweep import top_level_widget_addresses
 
 
 def flush_deferred_deletes() -> None:
@@ -29,11 +30,6 @@ def discard_widget(widget: QWidget) -> None:
         flush_deferred_deletes()
         gc.collect()
     flush_deferred_deletes()
-
-
-def top_level_widget_addresses() -> set[int]:
-    """Identify the live top-level widgets by C++ address, without keeping their Python wrappers alive."""
-    return {shiboken6.getCppPointer(widget)[0] for widget in QApplication.topLevelWidgets()}
 
 
 def assert_no_stray_top_level_widgets(existing: set[int]) -> None:
@@ -52,13 +48,17 @@ def assert_no_stray_top_level_widgets(existing: set[int]) -> None:
 
 
 @pytest.fixture
-def app_window(qtbot: QtBot, qapp: QApplication) -> Iterator[PandaMainWindow]:
+def original_app_style(qapp: QApplication) -> Iterator[None]:
+    """Restore the application style after ``app_window`` has applied a theme and destroyed its window."""
+    with restored_app_style(qapp):
+        yield
+
+
+@pytest.fixture
+def app_window(qtbot: QtBot, qapp: QApplication, original_app_style: None) -> Iterator[PandaMainWindow]:
     # Config, recent projects, and session files stay out of the user's home through
     # the autouse isolated_home fixture in tests/conftest.py.
     top_level_before = top_level_widget_addresses()
-    original_palette = qapp.palette()
-    original_font = qapp.font()
-    original_stylesheet = qapp.styleSheet()
     context = build_app_context()
     theme = context.get_manager(ThemeManager)
     theme.set_qt_app(qapp)
@@ -108,9 +108,5 @@ def app_window(qtbot: QtBot, qapp: QApplication) -> Iterator[PandaMainWindow]:
         # Destroy the window now, so the next test's stylesheet change never re-polishes a closed window that is
         # still waiting for its deferred delete (issue #648).
         discard_widget(window)
-        with paused_garbage_collection():
-            qapp.setStyleSheet(original_stylesheet)
-            qapp.setPalette(original_palette)
-            qapp.setFont(original_font)
         assert not dialog_errors
     assert_no_stray_top_level_widgets(top_level_before)
