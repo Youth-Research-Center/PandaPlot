@@ -22,19 +22,17 @@ class SwapChartAxesCommand(Command):
         self.chart_id = chart_id
         self._chart_finder = ChartFinder(app_context)
 
-    def _swap(self, *, report_errors: bool) -> CommandResult:
+    def _swap(self) -> CommandResult:
         chart = self._chart_finder.find(self.chart_id)
         if not chart:
             self.logger.warning("SwapChartAxesCommand: chart '%s' not found", self.chart_id)
-            if report_errors:
-                self.ui_controller.show_error_message("Swap Axes Error", f"Chart '{self.chart_id}' not found.")
+            self.ui_controller.show_error_message("Swap Axes Error", "Couldn't swap the axes: the chart is no longer in the project.")
             return CommandResult.FAILURE
 
         blocker = chart.swap_axes_blocker()
         if blocker is not None:
             self.logger.warning("SwapChartAxesCommand: cannot swap chart '%s': %s", self.chart_id, blocker)
-            if report_errors:
-                self.ui_controller.show_error_message("Swap Axes Error", blocker)
+            self.ui_controller.show_error_message("Swap Axes Error", blocker)
             return CommandResult.FAILURE
 
         chart.swap_axes()
@@ -47,14 +45,14 @@ class SwapChartAxesCommand(Command):
 
     @override
     def execute(self) -> CommandResult:
-        return self._swap(report_errors=True)
+        return self._swap()
 
     @override
     def undo(self) -> CommandResult:
-        result = self._swap(report_errors=False)
+        result = self._swap()
         return CommandResult.ABORTED if result is CommandResult.FAILURE else result
 
     @override
     def redo(self) -> CommandResult:
-        result = self._swap(report_errors=False)
+        result = self._swap()
         return CommandResult.ABORTED if result is CommandResult.FAILURE else result

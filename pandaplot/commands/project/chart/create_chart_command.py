@@ -51,15 +51,19 @@ class CreateChartCommand(Command):
         project = get_current_project(self.app_context)
         if project is None:
             self.logger.warning("CreateChartCommand.undo: no project is currently loaded")
-            return CommandResult.FAILURE
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo creating the chart: no project is open.")
+            return CommandResult.ABORTED
         try:
             chart = project.find_item(self.chart_id)
-            if isinstance(chart, Chart):
-                # Keep the chart the project held for redo(): undoing a delete replaces ours with a copy.
-                self.chart = chart
-                removed = ProjectItemRemovedData.for_item(project, chart)
-                project.remove_item(chart)
-                self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
+            if not isinstance(chart, Chart):
+                self.logger.warning("CreateChartCommand.undo: chart '%s' not found", self.chart_id)
+                self.ui_controller.show_error_message("Undo Error", "Couldn't undo creating the chart: it is no longer in the project.")
+                return CommandResult.ABORTED
+            # Keep the chart the project held for redo(): undoing a delete replaces ours with a copy.
+            self.chart = chart
+            removed = ProjectItemRemovedData.for_item(project, chart)
+            project.remove_item(chart)
+            self.app_context.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, removed.to_dict())
             self.logger.info("CreateChartCommand: undid creation of chart '%s'", self.chart_id)
             return CommandResult.SUCCESS
         except Exception as e:
@@ -71,8 +75,9 @@ class CreateChartCommand(Command):
     def redo(self) -> CommandResult:
         result = self.execute()
         if result is CommandResult.FAILURE:
-            # execute() leaves telling the user to its caller.
+            # A failed execute() changes nothing, and leaves telling the user to its caller.
             self.ui_controller.show_error_message("Redo Error", "Couldn't redo creating the chart.")
+            return CommandResult.ABORTED
         return result
 
     @override
