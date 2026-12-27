@@ -13,6 +13,7 @@ into the GitHub Release notes automatically (see `RELEASING.md`).
 ## [Unreleased]
 
 ### Fixed
+- **Create Chart** and **Analyze Measurements** now work in a dataset tab opened in its own window. Before, clicking them did nothing.
 - Dialogs open again after you export data or open **Analyze Measurements** from a dataset tab and then close that tab. Before, actions such as **File → New** could then do nothing, and error messages were not shown.
 - PandaPlot no longer crashes now and then while starting: the background loading of Matplotlib could block the main window's own loading of it.
 - Pressing **Tab** in the Statistical Tests, Signal Analysis, Chart Signal Analysis, Chart Analysis and Analysis Operations side panels now moves top to bottom through the input and parameter fields before reaching **Run**, **Preview**, **Apply** or **Clear**, including after switching the test or analysis method (#757).
