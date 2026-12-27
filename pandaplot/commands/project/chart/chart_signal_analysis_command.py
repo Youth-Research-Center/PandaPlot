@@ -26,6 +26,7 @@ from pandaplot.analysis import (
     SignalAnalysisType,
     SignalEngine,
 )
+from pandaplot.analysis.date_axis import is_date_axis
 from pandaplot.commands.background_task_command import BackgroundTaskCommand
 from pandaplot.commands.base_command import CommandResult
 from pandaplot.commands.composite_command import CompositeCommand
@@ -33,13 +34,13 @@ from pandaplot.commands.project.chart.chart_finder import ChartFinder
 from pandaplot.commands.project.chart.create_chart_with_analysis_series_command import (
     build_quick_plot_command,
 )
-from pandaplot.commands.project.chart.series_xy import resolve_series_xy
+from pandaplot.commands.project.chart.series_xy import quick_plot_y_axis, resolve_series_xy
 from pandaplot.commands.project.current_project import get_current_project
 from pandaplot.commands.project.dataset.apply_signal_analysis_result_command import (
     ApplySignalAnalysisResultCommand,
 )
 from pandaplot.gui.controllers.ui_controller import UIController
-from pandaplot.models.project.items.chart import Chart
+from pandaplot.models.project.items.chart import Chart, YAxis
 from pandaplot.models.state import AppContext, AppState
 from pandaplot.utils.error_messages import describe_error, describe_failure
 
@@ -83,6 +84,7 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
         self.folder_id = folder_id
         self.plot_result = plot_result
         self.plot_target_chart_id = plot_target_chart_id
+        self._plot_y_axis = YAxis.PRIMARY
 
         self.result_dataset_id: str | None = None
         self.result: SignalAnalysisResult | None = None
@@ -130,7 +132,7 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
         except (ValueError, AttributeError):
             return 0
 
-    def resolve_point(self, index: int) -> tuple[float, float] | None:
+    def resolve_point(self, index: int) -> tuple[float | pd.Timestamp | pd.Timedelta, float] | None:
         """Return the resolved (x, y) at a source-series index, or None.
 
         Used by the UI to show the actual data point a segment start/end
@@ -143,7 +145,8 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
             x, y, _x_label, _y_label = self._resolve_xy_cached(chart)
             if not (0 <= index < len(x)):
                 return None
-            return float(x.iloc[index]), float(y.iloc[index])
+            x_value = x.iloc[index]
+            return x_value if is_date_axis(x) else float(x_value), float(y.iloc[index])
         except (ValueError, AttributeError):
             return None
 
@@ -171,18 +174,20 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
 
     # -- analysis -----------------------------------------------------------
 
-    def _resolve_segment(self, chart: Chart) -> pd.Series:
-        """Resolve the chart series' y values and slice them to the
+    def _resolve_segment(self, chart: Chart) -> tuple[pd.Series, pd.Series]:
+        """Resolve the chart series' (x, y) values and slice them to the
         configured segment (start_index/end_index), with .name set to the
-        resolved y-label so SignalAnalysisResult.source_columns reads
+        resolved labels so SignalAnalysisResult.source_columns reads
         correctly -- a chart series may have a custom label distinct from
         the underlying dataset column name."""
-        _x, y, _x_label, y_label = self._resolve_xy(chart)
+        x, y, x_label, y_label = self._resolve_xy(chart)
         start = self.parameters.get("start_index", 0)
         end = self.parameters.get("end_index")
         y_segment = y.iloc[start:end].reset_index(drop=True)
         y_segment.name = y_label
-        return y_segment
+        x_segment = x.iloc[start:end].reset_index(drop=True)
+        x_segment.name = x_label
+        return x_segment, y_segment
 
     def _extra_kwargs(self) -> dict[str, Any]:
         """Signal-specific kwargs for SignalEngine.run_analysis: everything
@@ -190,16 +195,33 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
         rather than passed through (SignalEngine has no such parameters)."""
         return {k: v for k, v in self.parameters.items() if k not in ("start_index", "end_index")}
 
-    def _compute_signal_task(self, progress_callback, column: pd.Series) -> dict:
+    def _compute_signal_task(self, progress_callback, x: pd.Series, column: pd.Series) -> dict:
         """Runs on a background thread. Never raises for an expected
         computation failure; returns a plain dict instead."""
-        return self._run_task_safely(
-            SignalEngine.run_analysis,
+        return self._run_task_safely(self._run_engine, x, column)
+
+    def _run_engine(self, x: pd.Series, column: pd.Series) -> SignalAnalysisResult:
+        result = SignalEngine.run_analysis(
             analysis_type=self.analysis_type,
             column=column,
             sampling_rate=self.sampling_rate,
             **self._extra_kwargs(),
         )
+        if self.analysis_type is SignalAnalysisType.PEAKS:
+            result.data = self._with_peak_x(result.data, x)
+        return result
+
+    @staticmethod
+    def _with_peak_x(peaks: pd.DataFrame, x: pd.Series) -> pd.DataFrame:
+        """Return `peaks` led by the X and height of each peak, the pair a
+        plot of the result uses, followed by its index in the segment."""
+        x_label = str(x.name)
+        while x_label in peaks.columns:
+            x_label = f"{x_label} (X)"
+        others = [name for name in peaks.columns if name not in ("Index", "Value")]
+        data = peaks[["Value", "Index", *others]]
+        data.insert(0, x_label, x.iloc[peaks["Index"].to_numpy()].reset_index(drop=True))
+        return data
 
     def run_analysis_async(self, on_complete: Callable[[SignalAnalysisResult | None, str | None], None]) -> None:
         """Non-undoable preview path: computes a SignalAnalysisResult on a
@@ -210,7 +232,7 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
             if chart is None:
                 on_complete(None, "Chart is not available.")
                 return
-            y_segment = self._resolve_segment(chart)
+            x_segment, y_segment = self._resolve_segment(chart)
         except ValueError as e:
             self.logger.exception("Chart signal analysis preview could not resolve the series")
             on_complete(None, describe_error(e).inline_text)
@@ -231,7 +253,7 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
 
         self.task_scheduler.run_task(
             task=self._compute_signal_task,
-            task_arguments={"column": y_segment},
+            task_arguments={"x": x_segment, "column": y_segment},
             on_result=_on_result,
             on_error=_on_error,
         )
@@ -262,7 +284,7 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
                 return CommandResult.FAILURE
 
             try:
-                y_segment = self._resolve_segment(chart)
+                x_segment, y_segment = self._resolve_segment(chart)
             except ValueError as e:
                 self.logger.exception("Chart signal analysis could not resolve the series")
                 self.ui_controller.show_error_message(
@@ -270,11 +292,12 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
                 )
                 return CommandResult.FAILURE
 
+            self._plot_y_axis = quick_plot_y_axis(chart, self.source_index, self.plot_target_chart_id, self.analysis_type)
             self._capture_dispatch_project(self.app_context)
             self._dispatch_task(
                 self.task_scheduler,
                 task=self._compute_signal_task,
-                task_arguments={"column": y_segment},
+                task_arguments={"x": x_segment, "column": y_segment},
                 on_result=self._on_commit_computed,
                 on_error=self._on_commit_error,
             )
@@ -316,6 +339,7 @@ class ChartSignalAnalysisCommand(BackgroundTaskCommand):
                 apply_command,
                 target_chart_id=self.plot_target_chart_id,
                 folder_id=self.folder_id,
+                y_axis=self._plot_y_axis,
             )
             composite = CompositeCommand([apply_command, plot_command], display_name="Analyze chart signal")
             success = executor.execute_command(composite)

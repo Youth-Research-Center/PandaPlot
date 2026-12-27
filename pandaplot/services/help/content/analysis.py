@@ -269,7 +269,8 @@ def topics() -> list[HelpTopic]:
                 "that contains both the new X values and the interpolated Y values. This is the same on the chart tab and in the Analysis Operations panel. "
                 "In the Analysis Operations panel the new dataset is named after the Result Dataset field and is added next to your dataset, "
                 "and only the rows in the Data Range are used.\n\n"
-                "Points can be larger than the number of rows. That is how you add detail between your measured points."
+                "Points can be larger than the number of rows. That is how you add detail between your measured points.\n\n"
+                "The rows do not have to be sorted by X. Rows with an empty or infinite value are left out."
             ),
             parameters=(
                 ("Method", 'How the curve between points is drawn. See "Interpolation methods".'),
@@ -288,7 +289,8 @@ def topics() -> list[HelpTopic]:
                 "Cubic fits a smooth curve (a cubic spline) through all the points. It looks smooth but can overshoot between points. "
                 "With fewer than four points PandaPlot uses linear instead.\n\n"
                 "Quadratic fits smooth piecewise parabolas through the points.\n\n"
-                "Nearest gives each new position the Y value of the closest measured point, so the result is a staircase."
+                "Nearest gives each new position the Y value of the closest measured point, so the result is a staircase.\n\n"
+                "Cubic and quadratic need a single Y value for each X. If an X value repeats, use Linear or remove the repeats."
             ),
             parameters=(
                 ("Linear", "Straight lines between neighbouring points."),
