@@ -77,6 +77,7 @@ from pandaplot.models.state.config import (
 )
 from pandaplot.services.config.config_manager import ConfigManager
 from pandaplot.services.theme.theme_manager import ThemeManager
+from pandaplot.utils.matplotlib_lock import MATPLOTLIB_LOCK
 
 logger = logging.getLogger(__name__)
 
@@ -346,7 +347,10 @@ def apply_layout_with_legend(fig, tight_layout_kwargs: dict, *, legend_placed_ou
     3-D axes. It's suppressed rather than skipped entirely because
     tight_layout still succeeds for many 3-D figures, and a 3-D axes
     already insets its own drawing, so the untightened fallback margins
-    stay perfectly readable when it doesn't."""
+    stay perfectly readable when it doesn't.
+
+    Both passes hold `MATPLOTLIB_LOCK`, which also keeps two threads out of
+    `warnings.catch_warnings` (it changes process-wide state)."""
     def _layout():
         with warnings.catch_warnings():
             if is_3d:
@@ -354,9 +358,10 @@ def apply_layout_with_legend(fig, tight_layout_kwargs: dict, *, legend_placed_ou
                                         category=UserWarning)
             fig.tight_layout(**tight_layout_kwargs)
 
-    run_with_mathtext_fallback(fig, _layout)
-    if legend_placed_outside:
-        _layout()
+    with MATPLOTLIB_LOCK:
+        run_with_mathtext_fallback(fig, _layout)
+        if legend_placed_outside:
+            _layout()
 
 
 def _resolve_error_column(df, column_name):
@@ -1434,7 +1439,9 @@ def render_chart(
 
 def render_chart_to_png(chart, resolved_series_data, size_defaults, *, max_size_px: tuple[int, int] | None = None) -> bytes | None:
     """Render `chart` to PNG bytes using a headless canvas -- no Qt widget
-    involved, safe to call from any thread (see HeadlessChartCanvas).
+    involved, so it can run on any thread (see HeadlessChartCanvas). The
+    layout, draw and save phases each take `MATPLOTLIB_LOCK` in turn, so other
+    threads' Matplotlib work can run between them but never during one.
 
     `max_size_px` (width, height), when given, lowers the saved image's DPI so
     the picture fits that box (never raises it above the chart's own DPI): a

@@ -22,6 +22,8 @@ from dataclasses import dataclass
 
 from markdown import markdown
 
+from pandaplot.utils.matplotlib_lock import MATPLOTLIB_LOCK
+
 logger = logging.getLogger(__name__)
 
 # Render at a multiple of the display resolution so equations stay crisp on
@@ -157,16 +159,18 @@ def render_equation(latex: str, *, color: str, fontsize: float, display: bool) -
         prop = FontProperties(size=effective_size)
         expr = f"${latex.strip()}$"
         parser = MathTextParser("path")
-        width, height, depth, _, _ = parser.parse(expr, dpi=72, prop=prop)
+        with MATPLOTLIB_LOCK:
+            width, height, depth, _, _ = parser.parse(expr, dpi=72, prop=prop)
 
         fig = figure.Figure(figsize=(width / 72.0, height / 72.0))
         fig.text(0, depth / height, expr, fontproperties=prop, color=color)
-        fig.savefig(
-            buf,
-            dpi=_BASE_DPI * _RENDER_SCALE,
-            format="png",
-            transparent=True,
-        )
+        with MATPLOTLIB_LOCK:
+            fig.savefig(
+                buf,
+                dpi=_BASE_DPI * _RENDER_SCALE,
+                format="png",
+                transparent=True,
+            )
     except Exception as exc:  # noqa: BLE001 -- invalid syntax, unknown symbol, etc. from untrusted mathtext input; render fails gracefully instead of crashing
         logger.debug("mathtext failed to render %r: %s", latex, exc)
         result = RenderedEquation("", 0, 0, 0.0, ok=False, latex=latex)

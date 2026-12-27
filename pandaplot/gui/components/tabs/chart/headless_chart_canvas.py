@@ -9,7 +9,8 @@ threads included): FigureCanvasQTAgg is a real QWidget, and Qt widgets can
 only be constructed on the GUI thread, but FigureCanvasAgg has no such
 restriction -- matplotlib's Agg backend doesn't touch Qt at all (the same
 property pandaplot.services.note_render.latex_markdown_renderer.py already
-relies on for headless equation rendering).
+relies on for headless equation rendering). Matplotlib's mathtext parser is
+shared by all threads, so layout, draw and save each hold `MATPLOTLIB_LOCK`.
 
 Deliberately does NOT implement anything ChartCanvas has for interactive
 use only (navigation toolbar, zoom/pan, reset_zoom) -- a headless render
@@ -21,11 +22,12 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 from pandaplot.gui.components.tabs.chart.chart_canvas import run_with_mathtext_fallback
+from pandaplot.utils.matplotlib_lock import LockedPrintFigureMixin
 
 logger = logging.getLogger(__name__)
 
 
-class HeadlessChartCanvas(FigureCanvasAgg):
+class HeadlessChartCanvas(LockedPrintFigureMixin, FigureCanvasAgg):
     """Headless counterpart to ChartCanvas -- see module docstring."""
 
     def __init__(self, width=10, height=6, dpi=100):
