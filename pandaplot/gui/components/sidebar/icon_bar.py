@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import override
 
 import shiboken6
@@ -22,10 +23,9 @@ _ICON_SIZE = 20
 
 
 class IconBar(PWidget):
-    """Icon bar component that holds panel toggle buttons."""
+    """Icon bar with panel toggle buttons at the top and action buttons anchored at the bottom."""
 
     panel_requested = Signal(str)  # Signal emitted when a panel is requested
-    settings_requested = Signal()  # Signal emitted when settings button is clicked
     # Emitted when the user requests to dock the sidebar on a side ("left"/"right")
     position_change_requested = Signal(str)
 
@@ -33,6 +33,7 @@ class IconBar(PWidget):
         super().__init__(app_context=app_context, parent=parent)
         self.icon_width = width
         self.panels = {}  # Store panel names and their buttons
+        self._anchored_buttons: list[PButton] = []  # Buttons below the stretch, top to bottom
         self.current_position = "left"  # Side the sidebar is currently docked on
         self._active_panel: str | None = None  # Panel whose button shows the active state
 
@@ -151,7 +152,7 @@ class IconBar(PWidget):
 
     @override
     def _init_ui(self):
-        """Create the settings gear button at the bottom of the icon bar."""
+        """Create the empty button column; panel and anchored buttons are added by the owner."""
         self.setFixedWidth(self.icon_width)
         self.setMinimumWidth(self.icon_width)
         self.setMaximumWidth(self.icon_width)
@@ -166,19 +167,8 @@ class IconBar(PWidget):
         self.button_layout.setContentsMargins(0, 0, 0, 0)
         self.button_layout.setSpacing(2)
 
-        # Add stretch to push main panel buttons to top and settings to bottom
+        # Add stretch to push panel buttons to the top and anchored buttons to the bottom
         self.button_layout.addStretch()
-        
-        # TODO(#216): use command instead of signal
-        # TODO(#216): make settings button addition more generic so that icon bar doesn't know about settings
-        self.settings_button = PButton(
-            "", role="secondary", icon=True, on_click=self.settings_requested.emit
-        )
-        self.settings_button.setIconSize(QSize(_ICON_SIZE, _ICON_SIZE))
-        self.settings_button.setToolTip("Settings")
-        self.settings_button.setAccessibleName("Settings")
-        self.settings_button.setIcon(self._tinted_icon("gear", "text_muted"))
-        self.button_layout.addWidget(self.settings_button)
 
     @override
     def _apply_theme(self):
@@ -198,12 +188,17 @@ class IconBar(PWidget):
         
         # Apply theme to all panel buttons
         self._apply_panel_buttons_theme()
-        self.settings_button.setIcon(self._tinted_icon("gear", "text_muted"))
+        for button in self._anchored_buttons:
+            self._tint_anchored_button(button)
 
     def _apply_panel_buttons_theme(self):
         """Apply theme styling to all panel buttons, keeping the active panel's button highlighted."""
         for name, btn in self.panels.items():
             self._apply_button_theme(btn, is_active=(name == self._active_panel))
+
+    def _tint_anchored_button(self, button: PButton) -> None:
+        """Render an anchored button's icon in the current theme's muted text colour."""
+        button.setIcon(self._tinted_icon(button.property("iconName"), "text_muted"))
 
     def _tinted_icon(self, icon_name: str, token: str) -> QIcon:
         """Render a bundled icon in a design-token colour: `text_muted` normally, the contrast-safe `accent_icon_active` when selected."""
@@ -249,10 +244,8 @@ class IconBar(PWidget):
         btn.setToolTip(button_label)
         # Remove hardcoded styling - will be applied via theme
 
-        # Insert before the stretch (which is before the settings button)
-        # The layout has: [panel_buttons...] [stretch] [settings_button]
-        # So we insert at position: layout.count() - 2 (before stretch and settings button)
-        insert_position = max(0, self.button_layout.count() - 2)
+        # The layout is [panel_buttons...] [stretch] [anchored_buttons...]; insert right before the stretch.
+        insert_position = self.button_layout.count() - 1 - len(self._anchored_buttons)
         self.button_layout.insertWidget(insert_position, btn)
         self.panels[name] = btn
         
@@ -260,6 +253,27 @@ class IconBar(PWidget):
         self._apply_button_theme(btn, is_active=False)
         
         return btn
+
+    def add_anchored_button(self, label: str, *, icon_name: str, on_click: Callable[..., object]) -> PButton:
+        """Add an action button at the bottom of the icon bar, below any anchored button added before it.
+
+        Args:
+            label: Tooltip and accessible name.
+            icon_name: Name of the bundled icon (see icon_manifest.toml) shown on the button.
+            on_click: Connected to the button's `clicked` signal.
+
+        Returns:
+            The new icon-only button.
+        """
+        button = PButton("", role="secondary", icon=True, on_click=on_click)
+        button.setProperty("iconName", icon_name)
+        button.setIconSize(QSize(_ICON_SIZE, _ICON_SIZE))
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        self._tint_anchored_button(button)
+        self.button_layout.addWidget(button)
+        self._anchored_buttons.append(button)
+        return button
 
     def remove_panel_button(self, name: str):
         """Remove a panel button from the icon bar."""

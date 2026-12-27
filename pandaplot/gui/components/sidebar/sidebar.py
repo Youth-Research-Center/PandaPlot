@@ -3,10 +3,10 @@ from typing import override
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
+from pandaplot.commands.app.show_settings_dialog_command import ShowSettingsDialogCommand
 from pandaplot.gui.components.sidebar.icon_bar import IconBar
 from pandaplot.gui.components.sidebar.panels.panel_area import PanelArea
 from pandaplot.gui.core.widget_extension import PWidget
-from pandaplot.gui.dialogs.settings_dialog import SettingsDialog
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.theme.theme_manager import ThemeManager
 
@@ -51,8 +51,7 @@ class CollapsibleSidebar(PWidget):
         self.icon_bar = IconBar(app_context=self.app_context, parent=self, width=self.collapsed_width)
         self.icon_bar.current_position = self.position
         self.icon_bar.panel_requested.connect(self.show_panel)
-        self.icon_bar.settings_requested.connect(
-            self.show_settings_dialog)
+        self.icon_bar.add_anchored_button("Settings", icon_name="gear", on_click=self.show_settings_dialog)
         self.icon_bar.position_change_requested.connect(self.set_position)
 
         # Create panel area
@@ -111,9 +110,7 @@ class CollapsibleSidebar(PWidget):
 
     def show_settings_dialog(self):
         """Show the settings dialog."""
-        # TODO(#216): not sure if we should handle this with a command
-        dialog = SettingsDialog(self.app_context, self)
-        dialog.exec()
+        self.app_context.get_command_executor().execute_command(ShowSettingsDialogCommand(self.app_context, parent=self.window()))
 
     def show_panel(self, name):
         """Show a specific panel."""
