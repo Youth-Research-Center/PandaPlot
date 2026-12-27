@@ -23,6 +23,7 @@ def panel_and_chart(qtbot):
     app_context.app_state.load_project(project)
     panel = ChartPropertiesPanel(app_context)
     qtbot.addWidget(panel)
+    panel.show()
     panel.set_project(project)
     panel.load_chart_object(chart)
     return app_context, panel, chart
