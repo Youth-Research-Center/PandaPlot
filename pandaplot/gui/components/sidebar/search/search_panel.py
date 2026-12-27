@@ -128,6 +128,7 @@ class SearchPanel(SidebarPanel):
     """Search-across-notes panel shown in the sidebar."""
 
     ICON_NAME = "magnifying-glass"
+    PANEL_NAME = "search"
 
     def __init__(self, app_context: AppContext, parent: QWidget | None = None):
         super().__init__(app_context=app_context, parent=parent)

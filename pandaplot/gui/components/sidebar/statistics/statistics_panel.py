@@ -27,6 +27,7 @@ from pandaplot.gui.components.common.icon_label import IconLabel
 from pandaplot.gui.components.common.number_input import DecimalInput
 from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.components.common.status_message import StatusKind, StatusMessage
+from pandaplot.gui.components.sidebar.panels.panel_conditions import is_dataset_tab_active
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.statistics.test_info_dialog import InfoDialogHelper
 from pandaplot.gui.resources.themed_icons import ActionIcons, IconRole
@@ -42,6 +43,8 @@ class StatisticsPanel(SidebarPanel):
     """Side panel for guided statistical testing on dataset columns."""
 
     ICON_NAME = "flask"
+    PANEL_NAME = "statistics"
+    VISIBLE_WHEN = is_dataset_tab_active
 
     def __init__(self, app_context: AppContext, parent: QWidget | None = None):
         super().__init__(app_context=app_context, parent=parent)

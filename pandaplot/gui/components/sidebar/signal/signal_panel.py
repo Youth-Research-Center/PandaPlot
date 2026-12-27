@@ -20,6 +20,7 @@ from pandaplot.gui.components.common.busy_spinner import BusySpinner
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.components.common.status_message import StatusKind, StatusMessage
+from pandaplot.gui.components.sidebar.panels.panel_conditions import is_dataset_tab_active
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.signal.signal_parameter_widgets import (
     build_signal_parameter_widgets,
@@ -38,6 +39,8 @@ class SignalPanel(SidebarPanel):
     """Sidebar panel for signal analysis."""
 
     ICON_NAME = "waveform"
+    PANEL_NAME = "signal"
+    VISIBLE_WHEN = is_dataset_tab_active
 
     def __init__(
         self,

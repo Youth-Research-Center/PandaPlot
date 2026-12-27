@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from pandaplot.gui.components.common.help_button import build_help_button, help_button_stylesheet
 from pandaplot.gui.components.common.icon_label import IconLabel
 from pandaplot.gui.components.common.status_message import StatusKind, StatusMessage
+from pandaplot.gui.components.sidebar.panels.panel_conditions import PanelCondition, always_visible
 from pandaplot.gui.core.widget_extension import PWidget
 from pandaplot.models.events.event_types import UIEvents
 from pandaplot.models.state.app_context import AppContext
@@ -36,9 +37,15 @@ class SidebarPanel(PWidget):
     2. `self._set_title("...")`
     3. build their content widget as today
     4. `self._set_content(content_widget, scrollable=...)`
+
+    To show a new panel in the sidebar, define `ICON_NAME`, `PANEL_NAME` and,
+    if needed, `VISIBLE_WHEN` on its class, and add the class to
+    `DEFAULT_PANELS` in panel_setup_manager.py.
     """
 
-    ICON_NAME: str | None = None  # bundled icon shown before the title
+    ICON_NAME: str | None = None  # bundled icon shown before the title and on the icon bar button
+    PANEL_NAME: str | None = None  # unique identifier in the sidebar
+    VISIBLE_WHEN: PanelCondition = always_visible  # given the active tab, whether the sidebar offers the panel
     status_message: StatusMessage  # created by panels that show status messages
 
     def __init__(self, app_context: AppContext, parent: QWidget | None = None, **kwargs):

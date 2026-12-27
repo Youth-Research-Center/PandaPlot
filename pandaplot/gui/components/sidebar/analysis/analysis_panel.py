@@ -24,6 +24,7 @@ from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.number_input import IntegerInput
 from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.components.common.status_message import StatusKind, StatusMessage
+from pandaplot.gui.components.sidebar.panels.panel_conditions import is_dataset_tab_active
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.models.events import AnalysisEvents, DatasetEvents, DatasetOperationEvents, UIEvents
 from pandaplot.models.project.items import Dataset
@@ -38,6 +39,8 @@ class AnalysisPanel(SidebarPanel):
     """
 
     ICON_NAME = "chart-bar"
+    PANEL_NAME = "analysis"
+    VISIBLE_WHEN = is_dataset_tab_active
 
     def __init__(self, app_context: AppContext, parent: QWidget | None = None):
         super().__init__(app_context=app_context, parent=parent)

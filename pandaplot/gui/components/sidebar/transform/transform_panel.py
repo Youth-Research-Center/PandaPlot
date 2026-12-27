@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.components.common.status_message import StatusKind, StatusMessage
+from pandaplot.gui.components.sidebar.panels.panel_conditions import is_dataset_tab_active
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.components.sidebar.transform.function_menu import build_function_menu
 from pandaplot.gui.components.sidebar.transform.transform_controller import TransformController
@@ -47,6 +48,8 @@ class TransformPanel(SidebarPanel):
     """
 
     ICON_NAME = "wrench"
+    PANEL_NAME = "transform"
+    VISIBLE_WHEN = is_dataset_tab_active
 
     def __init__(self, app_context: AppContext, parent: QWidget | None=None):
         # Set before self._initialize() below, whose _init_ui() can reach
