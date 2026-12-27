@@ -33,7 +33,7 @@ class ReorderSeriesCommand(Command):
                 self.chart_id,
             )
             self.ui_controller.show_error_message(
-                "Reorder Series Error", f"Chart '{self.chart_id}' not found."
+                "Reorder Series Error", "Couldn't reorder the series: the chart is no longer in the project."
             )
             return CommandResult.FAILURE
 
@@ -60,8 +60,10 @@ class ReorderSeriesCommand(Command):
 
     @override
     def undo(self) -> CommandResult:
-        return self._move(self.to_index, self.from_index)
+        result = self._move(self.to_index, self.from_index)
+        return CommandResult.ABORTED if result is CommandResult.FAILURE else result
 
     @override
     def redo(self) -> CommandResult:
-        return self.execute()
+        result = self.execute()
+        return CommandResult.ABORTED if result is CommandResult.FAILURE else result

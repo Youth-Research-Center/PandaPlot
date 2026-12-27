@@ -89,7 +89,7 @@ def test_redo_readds_the_same_chart_instance(app_context_with_project):
     assert project.add_item.call_args == ((chart,), {"parent_id": "folder-1"})
 
 
-def test_undo_without_project_fails_without_removing_or_emitting(app_context_with_project):
+def test_undo_without_project_is_refused_without_removing_or_emitting(app_context_with_project):
     app_context, project = app_context_with_project
     chart = _chart()
     command = CreateChartCommand(app_context, chart)
@@ -99,8 +99,8 @@ def test_undo_without_project_fails_without_removing_or_emitting(app_context_wit
 
     result = command.undo()
 
-    assert result is CommandResult.FAILURE
-    project.remove_item_by_id.assert_not_called()
+    assert result is CommandResult.ABORTED
+    project.remove_item.assert_not_called()
     app_context.event_bus.emit.assert_not_called()
 
 

@@ -297,14 +297,16 @@ class TransformChartSeriesCommand(Command):
     def undo(self) -> CommandResult:
         try:
             project = get_current_project(self.app_context)
-            if not self.result_dataset_id or project is None:
-                return CommandResult.FAILURE
+            chart = self._get_chart() if project is not None else None
+            if not self.result_dataset_id or project is None or chart is None:
+                self.logger.warning("TransformChartSeriesCommand.undo: chart '%s' or its project is not available", self.chart_id)
+                self.ui_controller.show_error_message("Undo Error", "Couldn't undo the series transform: the chart is no longer in the project.")
+                return CommandResult.ABORTED
 
             if self._dataset is not None:
                 self._dataset = latest(project, self._dataset)
 
-            chart = self._get_chart()
-            if chart is not None and self.added_series_index is not None:
+            if self.added_series_index is not None:
                 if self.added_series_index < len(chart.data_series):
                     self._series = chart.data_series[self.added_series_index]
                 chart.remove_data_series(self.added_series_index)
@@ -316,21 +318,20 @@ class TransformChartSeriesCommand(Command):
 
             remove_result_dataset(self.app_state, self.result_dataset_id)
             return CommandResult.SUCCESS
-        except Exception:
+        except Exception as e:
             self.logger.exception("Failed to undo transform-chart-series")
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo the series transform.", error=e)
             return CommandResult.FAILURE
 
     @override
     def redo(self) -> CommandResult:
         """Put the dataset and series execute() created back, without transforming again."""
-        if self._dataset is None:
-            self.logger.warning("TransformChartSeriesCommand.redo: cannot redo, execute() never created a dataset")
-            return CommandResult.FAILURE
         try:
             project = get_current_project(self.app_context)
             chart = self._get_chart() if project is not None else None
-            if project is None or chart is None or self._series is None:
-                self.logger.warning("TransformChartSeriesCommand.redo: chart '%s' or its series is not available", self.chart_id)
+            if project is None or chart is None or self._dataset is None or self._series is None:
+                self.logger.warning("TransformChartSeriesCommand.redo: chart '%s' or its result is not available", self.chart_id)
+                self.ui_controller.show_error_message("Redo Error", "Couldn't redo the series transform: the chart is no longer in the project.")
                 return CommandResult.ABORTED
 
             add_items(project, [self._dataset], self.folder_id)
