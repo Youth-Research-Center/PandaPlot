@@ -6,6 +6,8 @@ from matplotlib.figure import Figure
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
+from pandaplot.utils.matplotlib_lock import MATPLOTLIB_LOCK, LockedPrintFigureMixin
+
 logger = logging.getLogger(__name__)
 
 
@@ -120,14 +122,18 @@ def run_with_mathtext_fallback(fig, action):
     Mathtext parsing is re-enabled for every text artist before the first
     attempt, so a label the user has since fixed is rendered as math again
     rather than staying disabled forever from an earlier failure. Only if
-    that attempt still raises is parsing disabled and `action()` retried."""
-    set_figure_mathtext_parsing(fig, enabled=True)
-    try:
-        action()
-    except (ValueError, RuntimeError):
-        logger.debug("invalid mathtext; retrying with mathtext parsing disabled", exc_info=True)
-        set_figure_mathtext_parsing(fig, enabled=False)
-        action()
+    that attempt still raises is parsing disabled and `action()` retried.
+
+    Holds `MATPLOTLIB_LOCK` throughout: a parse interrupted by another thread
+    raises the same ValueError as a bad label."""
+    with MATPLOTLIB_LOCK:
+        set_figure_mathtext_parsing(fig, enabled=True)
+        try:
+            action()
+        except (ValueError, RuntimeError):
+            logger.debug("invalid mathtext; retrying with mathtext parsing disabled", exc_info=True)
+            set_figure_mathtext_parsing(fig, enabled=False)
+            action()
 
 
 def fit_size_cm(viewport_width_px, viewport_height_px, dpi,
@@ -147,7 +153,7 @@ def fit_size_cm(viewport_width_px, viewport_height_px, dpi,
     return width_cm, height_cm
 
 
-class ChartCanvas(FigureCanvas):
+class ChartCanvas(LockedPrintFigureMixin, FigureCanvas):
     """Custom matplotlib canvas for displaying charts."""
 
     def __init__(self, width=10, height=6, dpi=100):
