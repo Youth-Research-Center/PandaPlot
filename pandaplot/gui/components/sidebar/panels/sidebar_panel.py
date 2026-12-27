@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLayoutItem,
     QPlainTextEdit,
+    QPushButton,
     QScrollArea,
     QTextEdit,
     QToolButton,
@@ -121,6 +122,25 @@ class SidebarPanel(PWidget):
     def _show_error(self, text: str) -> None:
         """Show `text` as an error status in place of any preview text or report."""
         self._show_status(StatusKind.ERROR, text)
+
+    def _show_readiness(self, reason: str | None, *buttons: QPushButton) -> None:
+        """Enable `buttons` only while the inputs are ready, and show why they are not.
+
+        Call it after every input or context change. The reason is an INFO status, because nothing has failed yet, and the
+        tooltip of each button, which Qt also exposes as its accessible description. The output text is left alone. Once
+        the inputs are ready, a shown reason or error is out of date and is cleared; a success message or warning stays.
+
+        Args:
+            reason: Why the inputs are not ready, or `None` when they are.
+            buttons: The buttons that need these inputs.
+        """
+        for button in buttons:
+            button.setEnabled(reason is None)
+            button.setToolTip(reason or "")
+        if reason is not None:
+            self.status_message.set_message(StatusKind.INFO, reason)
+        elif self.status_message.kind() in (StatusKind.INFO, StatusKind.ERROR):
+            self.status_message.clear()
 
     @override
     def _on_theme_changed(self, event_data: dict) -> None:
