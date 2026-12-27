@@ -4,7 +4,7 @@ from pandaplot.gui.components.common.category_value_select import CategoryValueS
 from pandaplot.models.chart.chart_type_spec import CHART_TYPE_CATEGORIES, CHART_TYPE_SPECS
 from PySide6.QtWidgets import QFormLayout, QWidget
 
-from pandaplot_storybook.registry import ChoiceControl, StoryDef, story
+from pandaplot_storybook.registry import BoolControl, ChoiceControl, StoryDef, story
 
 # The chart tab's Type selector: chart types under their category.
 _GROUPS = [
@@ -18,11 +18,14 @@ _VALUES = [value for _category, items in _GROUPS for _label, value in items]
 def _build() -> StoryDef:
     def make_widget(values: dict, tokens: dict) -> QWidget:
         widget = QWidget()
-        select = CategoryValueSelect(_GROUPS, parent=widget)
+        select = CategoryValueSelect(_GROUPS, parent=widget, remember_values=values["remember_values"])
         select.setCurrentValue(values["selected"])
         form = QFormLayout(widget)
         form.addRow("Category:", select.category_combo)
         form.addRow("Type:", select.value_combo)
         return widget
 
-    return StoryDef(controls=[ChoiceControl("selected", _VALUES[0], _VALUES)], make_widget=make_widget)
+    return StoryDef(
+        controls=[ChoiceControl("selected", _VALUES[0], _VALUES), BoolControl("remember_values", default=False)],
+        make_widget=make_widget,
+    )

@@ -18,7 +18,9 @@ class CategoryValueSelect(QObject):
 
     Exposes the `currentValue()` / `setCurrentValue()` / `currentValueChanged`
     API of `ValueComboBox`. As there, `setCurrentValue()` does not emit.
-    Choosing a category selects its first enabled value and emits once.
+    Choosing a category selects its first enabled value and emits once. With
+    `remember_values`, returning to a category selects the value it held when
+    the user left it instead, unless that value is now disabled.
 
     A value can be disabled (with a tooltip saying why) through
     `set_value_enabled()`. A category whose values are all disabled is
@@ -31,10 +33,17 @@ class CategoryValueSelect(QObject):
         self,
         groups: Sequence[tuple[str, Sequence[tuple[str, object]]]],
         parent: QObject | None = None,
+        *,
+        remember_values: bool = False,
+        value_accessible_name: str = "Type",
     ) -> None:
         """Args:
             groups: `(category label, [(value label, value), ...])` pairs in
                 display order. Every category must hold at least one value.
+            parent: The owner of this selector.
+            remember_values: Whether returning to a category restores the
+                value it held when the user left it.
+            value_accessible_name: Accessible name of the value dropdown.
 
         Raises:
             ValueError: If there are no categories, or one has no values.
@@ -47,11 +56,16 @@ class CategoryValueSelect(QObject):
                 raise ValueError(f"Category {label!r} has no values")
         self._groups: list[tuple[str, tuple[tuple[str, object], ...]]] = [(label, tuple(values)) for label, values in groups]
         self._disabled: dict[object, str] = {}
+        self._remember_values = remember_values
+        self._remembered_values: dict[int, object] = {}
+        # The category whose values are listed, which `category_combo` has
+        # already moved on from when it reports a change.
+        self._listed_category = 0
 
         self.category_combo = ValueComboBox([(label, label) for label, _values in self._groups])
         self.category_combo.setAccessibleName("Category")
         self.value_combo = ValueComboBox(list(self._groups[0][1]))
-        self.value_combo.setAccessibleName("Type")
+        self.value_combo.setAccessibleName(value_accessible_name)
 
         self.category_combo.currentValueChanged.connect(self._on_category_changed)
         self.value_combo.currentValueChanged.connect(self.currentValueChanged)
@@ -70,6 +84,10 @@ class CategoryValueSelect(QObject):
             self._populate_values(category_index)
             self.value_combo.setCurrentIndex(self.value_combo.findData(value))
         self._refresh_category_states()
+
+    def clear_remembered_values(self) -> None:
+        """Forget the values of the categories the user left; the current value stays."""
+        self._remembered_values.clear()
 
     def set_value_enabled(self, value: object, *, enabled: bool, tooltip: str = "") -> None:
         """Enable or disable `value`; `tooltip` explains a disabled one."""
@@ -98,6 +116,7 @@ class CategoryValueSelect(QObject):
             self.value_combo.clear()
             for label, value in self._groups[category_index][1]:
                 self.value_combo.addItem(label, value)
+        self._listed_category = category_index
         self._apply_value_states()
 
     def _apply_value_states(self) -> None:
@@ -118,12 +137,16 @@ class CategoryValueSelect(QObject):
 
     def _on_category_changed(self, _label: object) -> None:
         index = self.category_combo.currentIndex()
+        if self._remember_values:
+            self._remembered_values[self._listed_category] = self.currentValue()
         self._populate_values(index)
         values = [value for _l, value in self._groups[index][1]]
-        first = next((value for value in values if value not in self._disabled), values[0])
+        selected = next((value for value in values if value not in self._disabled), values[0])
+        if index in self._remembered_values and self._remembered_values[index] not in self._disabled:
+            selected = self._remembered_values[index]
         with QSignalBlocker(self.value_combo):
-            self.value_combo.setCurrentIndex(self.value_combo.findData(first))
+            self.value_combo.setCurrentIndex(self.value_combo.findData(selected))
         # The category just left no longer holds the current value, so it may
         # now be fully disabled.
         self._refresh_category_states()
-        self.currentValueChanged.emit(first)
+        self.currentValueChanged.emit(selected)

@@ -60,6 +60,7 @@ into the GitHub Release notes automatically (see `RELEASING.md`).
 
 ### Changed
 - In the Analysis Operations, Preprocessing, Statistical Tests and Descriptive Statistics panels, the action buttons (**Preview** and **Apply**, **Run** or **Compute**, and **Add to Project**) are now greyed out until the inputs are complete and valid, and the panel says what is missing, instead of reporting an error after the click; an error disappears as soon as an input is changed (#414, #829).
+- In the Curve Fitting panel, returning to a **Category** selects the **Model** you last chose there instead of the first one in the list. This is remembered until you switch to another tab or project (#528).
 - In the Examples dialog, the topic and technique tag filters are collapsed behind a **Filters** button (showing how many tags are selected) so the example cards get more room, and the **Cancel** button is now **Close**.
 - The bundled examples have short descriptions, longer notes, sections, levels, tags and featured charts for the examples browser; the Functions example gets a proper name and a generator script (#612).
 - Error dialogs explain in plain language what went wrong and what to try next; the technical text is under **Show Details** (#595).

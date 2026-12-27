@@ -367,7 +367,13 @@ def _overview_topic() -> HelpTopic:
         ),
         parameters=(
             ("Chart Series", "The series of the open chart whose points are fitted. Choose Custom... to pick any dataset and columns instead."),
-            ("Category", "Groups the models by kind of curve, for example Polynomial, Exponential, Peak or Periodic."),
+            (
+                "Category",
+                (
+                    "Groups the models by kind of curve, for example Polynomial, Exponential, Peak or Periodic. "
+                    "Returning to a category selects the model you last chose there."
+                ),
+            ),
             ("Model", "The shape of the curve to fit. Each model has its own topic."),
             (
                 "Fit Points",

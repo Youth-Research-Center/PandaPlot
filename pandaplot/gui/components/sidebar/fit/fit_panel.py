@@ -23,6 +23,7 @@ from pandaplot.commands.base_command import CommandResult
 from pandaplot.commands.project.chart.apply_fit_command import ApplyFitCommand
 from pandaplot.commands.project.fit.perform_fit_command import PerformFitCommand
 from pandaplot.gui.components.common.busy_spinner import BusySpinner
+from pandaplot.gui.components.common.category_value_select import CategoryValueSelect
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.icon_label import IconLabel
 from pandaplot.gui.components.common.number_input import DecimalInput, IntegerInput
@@ -35,6 +36,7 @@ from pandaplot.models.project.items import Dataset
 from pandaplot.models.project.items.chart import Chart, DataSeries, resolve_series_column
 from pandaplot.models.state import AppContext
 from pandaplot.services.fit.fit_service import (
+    CUSTOM_FUNCTION_FIT,
     CUSTOM_FUNCTION_NAMES,
     FIT_CATEGORIES,
     FIT_DEFINITIONS,
@@ -263,13 +265,17 @@ class FitPanel(SidebarPanel):
         # Fit type selection
         self.fit_type_layout = QGridLayout()
         self.fit_type_layout.addWidget(QLabel("Category:"), 0, 0)
-        self.fit_category_combo = DropDownComboBox()
-        self.fit_category_combo.addItems(FIT_CATEGORIES)
+        self.fit_model_select = CategoryValueSelect(
+            [(category, [(self._fit_label(name), name) for name in fit_names]) for category, fit_names in FIT_CATEGORIES.items()],
+            parent=self,
+            remember_values=True,
+            value_accessible_name="Model",
+        )
+        self.fit_category_combo = self.fit_model_select.category_combo
+        self.fit_type_combo = self.fit_model_select.value_combo
         self.fit_type_layout.addWidget(self.fit_category_combo, 0, 1, alignment=Qt.AlignmentFlag.AlignLeft)
 
         self.fit_type_layout.addWidget(QLabel("Model:"), 1, 0)
-        self.fit_type_combo = DropDownComboBox()
-        self._populate_fit_type_combo()
         self.fit_type_layout.addWidget(self.fit_type_combo, 1, 1, alignment=Qt.AlignmentFlag.AlignLeft)
         self.fit_type_layout.setColumnStretch(2, 1)
         fit_layout.addLayout(self.fit_type_layout)
@@ -420,8 +426,7 @@ class FitPanel(SidebarPanel):
     
     def _connect_signals(self):
         """Connect widget signals."""
-        self.fit_category_combo.currentTextChanged.connect(self._populate_fit_type_combo)
-        self.fit_type_combo.currentTextChanged.connect(self._on_fit_type_changed)
+        self.fit_model_select.currentValueChanged.connect(self._on_fit_type_changed)
         self.series_combo.currentIndexChanged.connect(self._on_series_changed)
         self.custom_dataset_combo.currentIndexChanged.connect(self._on_custom_dataset_changed)
         self.custom_x_column_combo.currentIndexChanged.connect(self._on_custom_column_changed)
@@ -430,24 +435,18 @@ class FitPanel(SidebarPanel):
         self.range_min_spin.valueChanged.connect(self.update_data_points_display)
         self.range_max_spin.valueChanged.connect(self.update_data_points_display)
 
-    def _populate_fit_type_combo(self):
-        """Show only the models belonging to the selected fit category."""
-        category = self.fit_category_combo.currentText()
-        previous_fit = self.fit_type_combo.currentData() if self.fit_type_combo.count() else None
+    @staticmethod
+    def _fit_label(fit_name: str) -> str:
+        """Return the Model entry of a fit: its name and, for a predefined model, its description."""
+        definition = FIT_DEFINITIONS.get(fit_name)
+        return f"{fit_name} ({definition['description']})" if definition else fit_name
 
-        self.fit_type_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
-        self.fit_type_combo.clear()
-        for fit_name in FIT_CATEGORIES.get(category, ()):
-            if fit_name == "Custom Function":
-                self.fit_type_combo.addItem(fit_name, fit_name)
-            else:
-                description = FIT_DEFINITIONS[fit_name]["description"]
-                self.fit_type_combo.addItem(f"{fit_name} ({description})", fit_name)
-        restored_index = self.fit_type_combo.findData(previous_fit)
-        self.fit_type_combo.setCurrentIndex(max(restored_index, 0))
-        self.fit_type_combo.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
-        if hasattr(self, "custom_group"):
-            self._on_fit_type_changed()
+    def _selected_fit_name(self) -> str:
+        """Return the name of the selected model, without its description."""
+        fit_name = self.fit_model_select.currentValue()
+        if not isinstance(fit_name, str):
+            raise TypeError(f"Expected a fit name, got {fit_name!r}")
+        return fit_name
 
     @staticmethod
     def _fit_failure_text(command: PerformFitCommand) -> str:
@@ -658,6 +657,7 @@ class FitPanel(SidebarPanel):
         if self._active_tab_key is not None:
             self._tab_inputs[self._active_tab_key] = self._capture_inputs()
         self._active_tab_key = target_key
+        self.fit_model_select.clear_remembered_values()
 
         current_tab_type = event_data.get("tab_type")
         tab_id = event_data.get("tab_id")
@@ -708,8 +708,7 @@ class FitPanel(SidebarPanel):
             "dataset_id": self.custom_dataset_combo.currentData(),
             "x_column_id": self.custom_x_column_combo.currentData(),
             "y_column_id": self.custom_y_column_combo.currentData(),
-            "fit_type": self.fit_type_combo.currentText(),
-            "fit_category": self.fit_category_combo.currentText(),
+            "fit_type": self._selected_fit_name(),
             "function": self.custom_function_edit.text(),
             "parameters": self.custom_params_edit.text(),
             "initial_guess": self.initial_guess_edit.text(),
@@ -748,10 +747,7 @@ class FitPanel(SidebarPanel):
                 if index >= 0:
                     combo.setCurrentIndex(index)
 
-        self.fit_category_combo.setCurrentText(state["fit_category"])
-        fit_index = self.fit_type_combo.findText(state["fit_type"])
-        if fit_index >= 0:
-            self.fit_type_combo.setCurrentIndex(fit_index)
+        self.fit_model_select.setCurrentValue(state["fit_type"])
         self.custom_function_edit.setText(state["function"])
         self.custom_params_edit.setText(state["parameters"])
         self.initial_guess_edit.setText(state["initial_guess"])
@@ -779,6 +775,7 @@ class FitPanel(SidebarPanel):
 
     def _on_project_changed(self, _event_data):
         self._tab_inputs.clear()
+        self.fit_model_select.clear_remembered_values()
         self._active_tab_key = None
         self._pending_tab_event_data = None
         self.load_chart_object(None)
@@ -820,7 +817,7 @@ class FitPanel(SidebarPanel):
         return None
 
     def _minimum_fit_points(self) -> int:
-        fit_definition = FIT_DEFINITIONS.get(self.fit_type_combo.currentData())
+        fit_definition = FIT_DEFINITIONS.get(self._selected_fit_name())
         if fit_definition is None:
             return MIN_FIT_POINTS
         return max(MIN_FIT_POINTS, len(fit_definition["parameters"]))
@@ -912,8 +909,7 @@ class FitPanel(SidebarPanel):
 
     def _on_fit_type_changed(self):
         """Handle fit type selection change."""
-        fit_type = self.fit_type_combo.currentText()
-        self.custom_group.setVisible("Custom" in fit_type)
+        self.custom_group.setVisible(self._selected_fit_name() == CUSTOM_FUNCTION_FIT)
         self.update_data_points_display()
 
     def display_results(self):
@@ -1171,7 +1167,7 @@ class FitPanel(SidebarPanel):
             return True
         if self.range_max_spin.value() <= self.range_min_spin.value():
             return False
-        fit_name = self.fit_type_combo.currentData()
+        fit_name = self._selected_fit_name()
         return not (fit_name in ("Logarithmic", "Power") and self.range_min_spin.value() <= 0)
 
     def _range_invalid_reason(self) -> str:
@@ -1277,8 +1273,8 @@ class FitPanel(SidebarPanel):
 
         df, mask, x_data, y_data, series = current_data
 
-        fit_type = self.fit_type_combo.currentData()
-        is_custom = fit_type == "Custom Function"
+        fit_type = self._selected_fit_name()
+        is_custom = fit_type == CUSTOM_FUNCTION_FIT
 
         # Chart/series navigation stays enabled while a fit computes in the
         # background, so capture what the fit was actually requested for and
