@@ -373,8 +373,9 @@ def topics() -> list[HelpTopic]:
                 "or a series is of a type that cannot be swapped. You can undo a swap with Edit > Undo.\n\n"
                 '"Reset" puts all chart-level settings back to their defaults: the title (back to the chart name), subtitle, axes, legend, '
                 "grid, size, DPI, fonts, backgrounds and the histogram bin count. Your series and their styles are kept, and so is the chart "
-                "type. There is no confirmation, and Reset cannot be undone: Edit > Undo will not bring the old settings back. "
-                "Think twice before you click it.\n\n"
+                "type. There is no confirmation, but you can undo a reset with Edit > Undo. "
+                "Reset also makes the chart as it is then the new point that Revert in the Chart Properties panel goes back to, "
+                "so click Apply or Revert first if you have other edits waiting.\n\n"
                 "Next to them are matplotlib's own tools. Pan and Zoom let you move around and zoom in with the mouse; "
                 'use "Reset Zoom" to zoom back out. "Subplots" and "Customize" are there too, but what you change with them is not saved and is '
                 "replaced the next time the chart redraws, so use the Style and Axes tabs instead. The Save button saves an image "

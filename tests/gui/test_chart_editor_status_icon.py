@@ -31,6 +31,7 @@ def editor(qapp, monkeypatch, tokens):
     project.add_item(dataset)
     chart = Chart(name="Test Chart", chart_type="line")
     chart.add_data_series(dataset.id, x_column="t", y_column="v", label="Series")
+    chart.config.title = "Custom title"  # Reset reports success only when there is something to reset
     project.add_item(chart)
     app_context.app_state.load_project(project)
     widget = ChartEditorWidget(app_context=app_context, chart=chart, parent=None)
