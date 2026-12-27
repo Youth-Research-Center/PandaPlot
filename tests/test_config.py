@@ -86,11 +86,10 @@ def test_unknown_sections_and_keys_are_ignored():
     assert not hasattr(cfg.appearance, "non_key")
 
 
-def test_from_json_with_malformed_input_returns_default():
-    malformed = "{ this is not valid json"  # missing closing brace
-    cfg = ApplicationConfig.from_json(malformed)
-    assert isinstance(cfg, ApplicationConfig)
-    assert cfg.editor.tab_size == 4
+@pytest.mark.parametrize("raw", ["{ this is not valid json", "", "[1, 2]", "null"])
+def test_from_json_rejects_input_that_is_not_a_json_object(raw: str):
+    with pytest.raises(ValueError):
+        ApplicationConfig.from_json(raw)
 
 
 def test_reset_defaults_restores_values():

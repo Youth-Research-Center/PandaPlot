@@ -364,12 +364,14 @@ class ApplicationConfig:
 
 	@classmethod
 	def from_json(cls, raw: str) -> ApplicationConfig:
-		try:
-			data = json.loads(raw)
-		except Exception:  # noqa: BLE001
-			return cls.default()
+		"""Parse a saved configuration; invalid single values keep their defaults.
+
+		Raises:
+			ValueError: If `raw` is not JSON or not a JSON object.
+		"""
+		data = json.loads(raw)
 		if not isinstance(data, dict):
-			return cls.default()
+			raise ValueError(f"expected a JSON object, got {type(data).__name__}")  # noqa: TRY004 -- bad file content, not a caller passing the wrong type
 		return cls.from_mapping(data)
 
 	# ----- utility --------------------------------------------------------------

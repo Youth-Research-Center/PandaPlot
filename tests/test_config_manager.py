@@ -1,8 +1,11 @@
 """Tests for ConfigManager service (Phase 1.2)."""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from pandaplot.models.events.event_bus import EventBus
 from pandaplot.models.state.config import ApplicationConfig, Theme
@@ -72,20 +75,40 @@ def test_reset_emits_reset_and_updated(tmp_path: Path):
     assert any(e == "config.updated" for e in reset_events)
 
 
-def test_corrupt_file_falls_back_to_defaults_without_overwriting_it(tmp_path: Path):
+@pytest.mark.parametrize("content", [b"", b"{not valid", b"[1, 2]", b"null", b"\xff\xfe\x00"])
+def test_corrupt_file_falls_back_to_defaults_without_overwriting_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, content: bytes,
+):
     bus = EventBus()
     path = tmp_path / "conf.json"
-    path.write_text("{not valid")
+    path.write_bytes(content)
     manager = ConfigManager(bus, config_path=path)
     collector = EventCollector()
     bus.subscribe("config.loaded", collector)
 
-    cfg = manager.load()
+    with caplog.at_level(logging.WARNING, logger="ConfigManager"):
+        cfg = manager.load()
 
     assert cfg == ApplicationConfig.default()
     assert [e["event_type"] for e in collector.events] == ["config.loaded"]
     assert collector.events[0]["config"] is cfg
-    assert path.read_text() == "{not valid"
+    assert collector.events[0]["source"] == "default"
+    assert "Failed to load config" in caplog.text
+    assert path.read_bytes() == content
+
+
+def test_loaded_event_reports_whether_the_file_was_used(tmp_path: Path):
+    bus = EventBus()
+    path = tmp_path / "conf.json"
+    collector = EventCollector()
+    bus.subscribe("config.loaded", collector)
+
+    ConfigManager(bus, config_path=path).load()
+    path.write_text('{"editor": {"tab_size": 8}}')
+    cfg = ConfigManager(bus, config_path=path).load()
+
+    assert [e["source"] for e in collector.events] == ["default", "file"]
+    assert cfg.editor.tab_size == 8
 
 
 def test_backup_created(tmp_path: Path):

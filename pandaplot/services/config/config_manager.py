@@ -59,7 +59,8 @@ class ConfigManager:
     def load(self) -> ApplicationConfig:
         """Load configuration from disk (or defaults if unavailable).
 
-        Returns live ApplicationConfig instance referenced by manager.
+        Returns live ApplicationConfig instance referenced by manager. An
+        unreadable or corrupt file is left in place and logged as a warning.
         Emits config.loaded event regardless of success (with 'source': 'file'|'default').
         """
         source = "default"
