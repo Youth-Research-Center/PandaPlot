@@ -1,6 +1,7 @@
 """Style tab: chart-style card (title/subtitle font, padding, size, dpi) plus
 the Line/Marker cards for whichever series/fit entry is currently selected.
 """
+import copy
 import logging
 
 import numpy as np
@@ -1524,8 +1525,19 @@ class StyleTab(QWidget):
 
     def _on_copy_axis_style(self, prefix: str):
         """Copy the shown Y axis's appearance fields (font/color, tick
-        font/color, spine/tick colors) to the other Y axis. Mirrors
-        AxesTab._on_copy_axis_settings, scoped to this tab's own fields."""
+        font/color, spine/tick colors) to the other Y axis and publish the
+        change once. Mirrors AxesTab._on_copy_axis_settings, scoped to this
+        tab's own fields."""
+        previous_guard = self._updating_controls
+        self._updating_controls = True
+        try:
+            self._copy_axis_style_controls(prefix)
+        finally:
+            self._updating_controls = previous_guard
+        self._publish_chart_style_if_changed()
+
+    def _copy_axis_style_controls(self, prefix: str):
+        """Set the other Y axis's appearance controls to the values of `prefix`'s."""
         other = "y2" if prefix == "y" else "y"
         source = self.axes_style_forms[prefix]
         target = self.axes_style_forms[other]
@@ -1541,10 +1553,8 @@ class StyleTab(QWidget):
         target["tick_italic_check"].setChecked(source["tick_italic_check"].isChecked())
         target["tick_rotation_spin"].setValue(source["tick_rotation_spin"].value())
 
-        # Match-X toggles MUST be set before the color swatches they gate
-        # (see AxesTab._on_copy_axis_settings for why: setChecked fires
-        # toggled unconditionally, and the handler pre-fills from X's
-        # *current* color whenever set to "not matching").
+        # Match-X toggles go before the color swatches they gate: outside a
+        # guarded update, their handlers pre-fill the swatches from X.
         if source["match_x_toggle"] is not None and target["match_x_toggle"] is not None:
             target["match_x_toggle"].setChecked(checked=source["match_x_toggle"].isChecked())
         if source["match_x_colors_toggle"] is not None and target["match_x_colors_toggle"] is not None:
@@ -1562,8 +1572,6 @@ class StyleTab(QWidget):
         for widget_key in ("spine_color_row", "major_tick_color_row", "tick_color_row", "minor_tick_color_row"):
             target[widget_key].setVisible(not matching_colors)
         target["minor_tick_color_label"].setVisible(not matching_colors)
-
-        self._on_chart_style_field_changed()
 
     def refresh_axis_style_selector(self, chart):
         """Sync `axes_style_selector`'s Y₂ item with whether any series
@@ -3032,10 +3040,14 @@ class StyleTab(QWidget):
         self.custom_size_row.setVisible(is_custom)
         if is_custom and not self._updating_controls and not self._custom_size_prefilled:
             width, height, _ = self._effective_chart_size_dpi()
-            self.chart_width_spin.setValue(from_cm(width, self._chart_size_unit))
-            self.chart_height_spin.setValue(from_cm(height, self._chart_size_unit))
+            self._updating_controls = True
+            try:
+                self.chart_width_spin.setValue(from_cm(width, self._chart_size_unit))
+                self.chart_height_spin.setValue(from_cm(height, self._chart_size_unit))
+            finally:
+                self._updating_controls = False
             self._custom_size_prefilled = True
-        self._on_chart_style_field_changed()
+        self._publish_chart_style_if_changed()
 
     def _on_chart_dpi_combo_changed(self):
         """Show/hide the Custom DPI row and pre-fill it the first time the
@@ -3044,9 +3056,22 @@ class StyleTab(QWidget):
         self.custom_dpi_row.setVisible(is_custom)
         if is_custom and not self._updating_controls and not self._custom_dpi_prefilled:
             _, _, dpi = self._effective_chart_size_dpi()
-            self.chart_dpi_spin.setValue(dpi)
+            self._updating_controls = True
+            try:
+                self.chart_dpi_spin.setValue(dpi)
+            finally:
+                self._updating_controls = False
             self._custom_dpi_prefilled = True
-        self._on_chart_style_field_changed()
+        self._publish_chart_style_if_changed()
+
+    def _publish_chart_style_if_changed(self):
+        """Write the controls to the chart like `_on_chart_style_field_changed`, but publish only if that changed the chart."""
+        if self._chart is None or self._updating_controls:
+            return
+        before = copy.deepcopy((self._chart.config, self._chart.style))
+        self.apply_chart_style_to(self._chart)
+        if (self._chart.config, self._chart.style) != before:
+            self.configChanged.emit()
 
     def _on_chart_style_field_changed(self):
         if self._chart is None or self._updating_controls:

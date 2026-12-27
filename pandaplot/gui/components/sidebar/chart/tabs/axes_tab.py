@@ -1,4 +1,5 @@
 """Axes tab: X/Y1/Y2/Z chip switcher over per-axis scale/limits/ticks/grid forms."""
+import copy
 import math
 
 from PySide6.QtCore import Signal
@@ -575,7 +576,17 @@ class AxesTab(QWidget):
         return base if base and base != 1.0 else 10.0
 
     def _on_copy_axis_settings(self, prefix: str):
-        """Copy the shown Y axis's non-label settings to the other Y axis."""
+        """Copy the shown Y axis's non-label settings to the other Y axis and publish the change once."""
+        previous_guard = self._updating_controls
+        self._updating_controls = True
+        try:
+            self._copy_axis_controls(prefix)
+        finally:
+            self._updating_controls = previous_guard
+        self._publish_if_changed()
+
+    def _copy_axis_controls(self, prefix: str):
+        """Set the other Y axis's controls to the values of `prefix`'s, except the label."""
         other = "y2" if prefix == "y" else "y"
         source = self.axes_forms[prefix]
         target = self.axes_forms[other]
@@ -617,8 +628,6 @@ class AxesTab(QWidget):
         target["minor_tick_direction_control"].setVisible(target_minor_enabled)
         target["minor_grid_label"].setVisible(target_minor_enabled)
         target["minor_grid_toggle"].setVisible(target_minor_enabled)
-
-        self._on_field_changed()
 
     def refresh_axis_chips(self, chart):
         """Sync the Axes tab's chip row with the chart: a Y2 chip when any
@@ -785,6 +794,15 @@ class AxesTab(QWidget):
         config.view_azim = self.view_azim_spin.value()
         self._write_color_axis_config(config)
         self.configChanged.emit()
+
+    def _publish_if_changed(self):
+        """Write the controls to the chart like `_on_field_changed`, but publish only if that changed the chart."""
+        if self._chart is None or self._updating_controls:
+            return
+        before = copy.deepcopy(self._chart.config)
+        self.apply_to(self._chart)
+        if self._chart.config != before:
+            self.configChanged.emit()
 
     def load(self, chart):
         previous_guard = self._updating_controls
