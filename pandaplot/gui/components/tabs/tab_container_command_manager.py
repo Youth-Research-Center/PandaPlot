@@ -143,7 +143,6 @@ class TabContainerCommandManager:
 
         from pandaplot.gui.dialogs.measurement_analysis_wizard import MeasurementAnalysisWizard
 
-        self.app_context.get_ui_controller().set_parent_widget(parent_widget)
         wizard = MeasurementAnalysisWizard(self.app_context, dataset, parent=parent_widget)
         if wizard.exec() != QDialog.DialogCode.Accepted:
             return

@@ -355,9 +355,6 @@ class DatasetTab(PWidget):
             "Export data requested for dataset %s", self.dataset.id
         )
         
-        # Set the parent widget in UIController for proper dialog centering
-        self.app_context.get_ui_controller().set_parent_widget(self)
-        
         # Execute the export command
         export_command = ExportDatasetCommand(
             self.app_context, 

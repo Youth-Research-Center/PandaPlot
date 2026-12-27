@@ -5,13 +5,14 @@ from pathlib import Path
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDialog, QLineEdit
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDialog, QLineEdit, QMessageBox, QTabBar, QWidget
 from pytestqt.qtbot import QtBot
 
 from pandaplot.commands.project.dataset.create_empty_dataset_command import CreateEmptyDatasetCommand
 from pandaplot.gui.components.sidebar.project.project_view_panel import ProjectViewPanel
+from pandaplot.gui.components.tabs.dataset.dataset_tab import DatasetTab
 from pandaplot.gui.components.tabs.note.note_tab import NoteTab
 from pandaplot.gui.components.tabs.sketch.sketch_tab import SketchTab
 from pandaplot.gui.components.tabs.sketch.tools.tool_manager import ToolMode
@@ -20,6 +21,7 @@ from pandaplot.gui.dialogs.chart.add_series_dialog import AddSeriesDialog
 from pandaplot.gui.dialogs.chart.chart_wizard import ChartWizard
 from pandaplot.gui.dialogs.examples_dialog import ExamplesDialog
 from pandaplot.gui.dialogs.import_wizard_dialog import ImportWizardDialog
+from pandaplot.gui.dialogs.measurement_analysis_wizard import MeasurementAnalysisWizard
 from pandaplot.gui.dialogs.sketch.export_sketch_dialog import ExportSketchDialog
 from pandaplot.gui.main_window import PandaMainWindow
 from pandaplot.models.project.items import Chart, Dataset, Sketch
@@ -180,6 +182,91 @@ def test_create_chart_from_imported_data(app_window: PandaMainWindow, qtbot: QtB
     line = canvas.axes.lines[0]
     assert list(line.get_xdata()) == [0, 1, 2]
     assert list(line.get_ydata()) == [1, 3, 5]
+
+
+def open_dataset_tab(qtbot: QtBot, window: PandaMainWindow, dataset: Dataset) -> DatasetTab:
+    tabs = window.app_context.get_manager(TabContainer)
+    tabs.open_tab(dataset.id)
+    qtbot.waitUntil(lambda: tabs.get_tab_widget(dataset.id) is not None)
+    tab = tabs.get_tab_widget(dataset.id)
+    assert isinstance(tab, DatasetTab)
+    qtbot.waitUntil(tab.isVisible)
+    return tab
+
+
+def close_tab_and_delete_it(qtbot: QtBot, window: PandaMainWindow, tab: DatasetTab) -> None:
+    """Click the tab's close button, then let Qt run the deferred delete."""
+    pane = next(pane for pane in window.app_context.get_manager(TabContainer).panes if pane.indexOf(tab) >= 0)
+    index = pane.indexOf(tab)
+    bar = pane.tabBar()
+    close_button = bar.tabButton(index, QTabBar.ButtonPosition.RightSide) or bar.tabButton(index, QTabBar.ButtonPosition.LeftSide)
+    qtbot.mouseClick(close_button, Qt.MouseButton.LeftButton)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not shiboken6.isValid(tab)
+
+
+def assert_new_project_dialog_works(qtbot: QtBot, window: PandaMainWindow) -> None:
+    """File > New asks for a name and creates a project; the command executor swallows a dialog that fails to open."""
+    previous = window.app_context.app_state.current_project
+    window.app_context.app_state.mark_saved()
+    new_project(qtbot, window)
+    assert window.app_context.app_state.current_project is not previous
+
+
+def test_dialogs_still_open_after_exporting_from_a_dataset_tab_and_closing_it(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    new_project(qtbot, app_window)
+    dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
+    tab = open_dataset_tab(qtbot, app_window, dataset)
+    export_path = tmp_path / "exported.csv"
+    dialog_parents: list[tuple[str, QWidget | None]] = []
+
+    def pick_path(parent: QWidget | None, *_args: object) -> tuple[str, str]:
+        dialog_parents.append(("Export", parent))
+        return str(export_path), "CSV (Comma Separated Values) (*.csv)"
+
+    show_information = QMessageBox.information
+
+    def record_information(parent: QWidget | None, title: str, message: str) -> QMessageBox.StandardButton:
+        answer = show_information(parent, title, message)
+        dialog_parents.append((title, parent))
+        return answer
+
+    monkeypatch.setattr("pandaplot.gui.controllers.ui_controller.QFileDialog.getSaveFileName", pick_path)
+    monkeypatch.setattr(QMessageBox, "information", record_information)
+
+    qtbot.mouseClick(tab.export_btn, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: any(title == "Export Successful" for title, _ in dialog_parents), timeout=10000)
+    assert export_path.read_text(encoding="utf-8").splitlines() == ["x,y", "0,1", "1,3", "2,5"]
+
+    close_tab_and_delete_it(qtbot, app_window, tab)
+    assert_new_project_dialog_works(qtbot, app_window)
+
+    assert [title for title, _ in dialog_parents] == ["Export", "Export Starting", "Export Successful"]
+    assert all(parent is app_window for _, parent in dialog_parents)
+
+
+def test_dialogs_still_open_after_cancelling_measurement_analysis_and_closing_its_tab(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    new_project(qtbot, app_window)
+    dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
+    tab = open_dataset_tab(qtbot, app_window, dataset)
+    wizard_parents: list[QWidget | None] = []
+
+    def cancel(wizard: QDialog) -> None:
+        wizard_parents.append(wizard.parentWidget())
+        qtbot.keyClick(wizard, Qt.Key.Key_Escape)
+
+    timer, errors = drive_modal(qtbot, MeasurementAnalysisWizard, cancel)
+    qtbot.mouseClick(tab.analyze_measurements_btn, Qt.MouseButton.LeftButton)
+    timer.stop()
+    assert not errors
+    assert wizard_parents == [tab]
+
+    close_tab_and_delete_it(qtbot, app_window, tab)
+    assert_new_project_dialog_works(qtbot, app_window)
 
 
 def test_undo_redo_import_through_edit_menu(app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
