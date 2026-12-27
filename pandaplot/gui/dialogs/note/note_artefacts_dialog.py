@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QMessageBox,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -199,15 +198,16 @@ class NoteArtefactsDialog(PDialog):
         # A chart insertion can land while the confirmation is open and shift
         # every reference offset, so `row` may no longer point at its text.
         revision = self.text_edit.document().revision()
-        confirmed = QMessageBox.question(
-            self, "Delete Artefact", f"Remove this artefact from the note? ({row.name})"
-        ) == QMessageBox.StandardButton.Yes
+        confirmed = self.app_context.get_ui_controller().show_question(
+            "Delete Artefact", f"Remove this artefact from the note? ({row.name})", parent=self
+        )
         if not confirmed:
             return
         if self.text_edit.document().revision() != revision:
             self.refresh_rows()
             self.app_context.get_ui_controller().show_warning_message(
-                "Delete Artefact", "The note changed while waiting for confirmation. Select the artefact again to delete it.")
+                "Delete Artefact", "The note changed while waiting for confirmation. Select the artefact again to delete it.",
+                parent=self)
             return
         self._on_delete_row(row)
 
@@ -239,12 +239,13 @@ class NoteArtefactsDialog(PDialog):
         """
         if not self.app_context.get_manager(UnsavedChangesRegistry).flush_all():
             self.app_context.get_ui_controller().show_warning_message(
-                "Delete Artefact", "Other notes have unsaved changes that could not be saved, so it can't be checked whether they use this snapshot.")
+                "Delete Artefact", "Other notes have unsaved changes that could not be saved, so it can't be checked whether they use this snapshot.",
+                parent=self)
             return
         self.refresh_rows()
         if not any(row.item_id == image_id and row.match_start is None for row in self._rows):
             self.app_context.get_ui_controller().show_warning_message(
-                "Delete Artefact", "Another note now uses this snapshot, so it was not deleted.")
+                "Delete Artefact", "Another note now uses this snapshot, so it was not deleted.", parent=self)
             return
         command = DeleteItemCommand(self.app_context, item_id=image_id, confirm=False)
         self.app_context.get_command_executor().execute_command(command, track_undo=True)

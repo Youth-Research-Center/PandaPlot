@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
-    QMessageBox,
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -784,6 +783,9 @@ class ImageGalleryTab(PWidget):
         self._edit_image(selected[0])
 
     def _edit_image(self, image: Image, parent: QWidget | None = None):
+        # Shown over the lightbox when it is open, else over this tab.
+        dialog_parent = parent or self
+        ui_controller = self.app_context.get_ui_controller()
         try:
             data = image.get_bytes() or self._load_external_bytes(image.source_file)
         except Exception as exc:
@@ -793,12 +795,14 @@ class ImageGalleryTab(PWidget):
             # showing the same load-error message a missing/empty result
             # already gets below.
             self.logger.exception("Failed to load image data for '%s' (id=%s)", image.name, image.id)
-            self.app_context.get_ui_controller().show_error_message(
-                "Edit Image Error", f"Couldn't load the image data for '{image.name}'.", error=exc
+            ui_controller.show_error_message(
+                "Edit Image Error", f"Couldn't load the image data for '{image.name}'.", error=exc, parent=dialog_parent
             )
             return
         if not data:
-            QMessageBox.warning(self, "Edit Image Error", f"Unable to load image data for '{image.name}'.")
+            ui_controller.show_warning_message(
+                "Edit Image Error", f"Unable to load image data for '{image.name}'.", parent=dialog_parent
+            )
             return
 
         # A non-empty payload isn't necessarily a decodable image -- an
@@ -807,12 +811,12 @@ class ImageGalleryTab(PWidget):
         # letting ImageEditorDialog silently end up with a null working
         # image and bogus 0/1-sized controls.
         if not QImage().loadFromData(data):
-            QMessageBox.warning(
-                self, "Edit Image Error", f"'{image.name}' could not be decoded as an image."
+            ui_controller.show_warning_message(
+                "Edit Image Error", f"'{image.name}' could not be decoded as an image.", parent=dialog_parent
             )
             return
 
-        dialog = ImageEditorDialog(self.app_context, image, data, parent=parent or self)
+        dialog = ImageEditorDialog(self.app_context, image, data, parent=dialog_parent)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
@@ -825,8 +829,8 @@ class ImageGalleryTab(PWidget):
             new_bytes = dialog.get_result_bytes()
         except Exception as exc:
             self.logger.exception("Failed to encode the edited image '%s' (id=%s)", image.name, image.id)
-            self.app_context.get_ui_controller().show_error_message(
-                "Edit Image Error", f"Couldn't save the edited image for '{image.name}'.", error=exc
+            ui_controller.show_error_message(
+                "Edit Image Error", f"Couldn't save the edited image for '{image.name}'.", error=exc, parent=dialog_parent
             )
             return
         new_w = dialog.get_result_width()
@@ -855,9 +859,9 @@ class ImageGalleryTab(PWidget):
         if not selected:
             return
         names = ", ".join(c.name for c in selected)
-        confirmed = QMessageBox.question(
-            self, "Delete", f"Delete {len(selected)} item(s)? ({names})"
-        ) == QMessageBox.StandardButton.Yes
+        confirmed = self.app_context.get_ui_controller().show_question(
+            "Delete", f"Delete {len(selected)} item(s)? ({names})", parent=self
+        )
         if not confirmed:
             return
         commands = [
