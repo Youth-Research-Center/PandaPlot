@@ -25,6 +25,7 @@ from pandaplot.gui.main_window import PandaMainWindow
 from pandaplot.models.project.items import Chart, Dataset, Sketch
 from pandaplot.models.project.items.sketch import RectangleElement
 from pandaplot.services.data_managers.project_manager import ProjectManager
+from pandaplot.services.session.session_persistence_manager import SessionPersistenceManager
 from pandaplot.utils.examples import ExampleProject, discover_example_projects
 
 
@@ -642,3 +643,23 @@ def test_declining_to_replace_a_modified_project_opens_no_example_tab(
     assert prompts == ["Open Project"]
     assert state.current_project is before
     assert set(tabs.tabs) == tabs_before
+
+
+def test_exit_keeps_the_open_tabs_for_the_next_launch(app_window: PandaMainWindow, qtbot: QtBot) -> None:
+    """Closing the tabs on exit would save an empty tab session (#299)."""
+    context = app_window.app_context
+    new_project(qtbot, app_window)
+    for name in ("First", "Second"):
+        assert context.get_command_executor().execute_command(CreateEmptyDatasetCommand(context, dataset_name=name))
+    dataset_ids = [item.id for item in context.app_state.current_project.get_all_items() if isinstance(item, Dataset)]
+    assert len(dataset_ids) == 2
+    for dataset_id in dataset_ids:
+        app_window.tab_container.open_tab(dataset_id)
+    context.app_state.mark_saved()  # Skip the Save As prompt for an untitled project.
+
+    click_menu(qtbot, app_window, "File", "Exit")
+
+    assert not app_window.isVisible()
+    session = context.get_manager(SessionPersistenceManager)
+    assert session.last_tab_panes == [dataset_ids]
+    assert session.last_active_tab_id == dataset_ids[-1]

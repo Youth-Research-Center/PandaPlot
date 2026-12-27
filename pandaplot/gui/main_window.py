@@ -196,8 +196,11 @@ class PandaMainWindow(PMainWindow):
         which runs this class's closeEvent override. _is_closing is set
         first, so closeEvent accepts without repeating the unsaved-changes
         prompt that this path (ExitCommand) has already shown.
-        We avoid doing cleanup work here to prevent duplication and to ensure the
-        correct event type is passed to Qt's close handling.
+
+        Open tabs are not closed here on purpose. Closing a tab removes it
+        from the saved tab session, so the next launch would restore an empty
+        workspace. confirm_discard_unsaved_changes() has already flushed
+        pending edits, and Qt deletes the tabs with the window.
         """
         if self._is_closing:
             self.logger.debug(
@@ -211,30 +214,9 @@ class PandaMainWindow(PMainWindow):
         self._is_closing = True
         self.logger.info("Application close event triggered")
         try:
-            # Close all documents and clean up
-            self.logger.debug("Starting application cleanup process")
-
-            # TODO(#221): Implement cleanup logic here
-            # we need to ask for saving open modified files/projects
-            # this can happen by executing close all tabs command
-            # consider moving the logic inside close command
-            # we need to cleanup matplotlib charts to avoid memory leaks
-
-            # Log cleanup completion
-            self.logger.info("Application cleanup completed successfully")
-        except Exception:
-            self.logger.exception("Error during cleanup")
-            # Force exit even if cleanup fails
-            self.logger.warning(
-                "Forcing application exit despite cleanup errors")
+            # The flag must stay True until close() returns, because close()
+            # can re-enter this handler, e.g. through closeEvent.
+            self.close()
         finally:
-            # close() must run unconditionally, whether cleanup succeeded or
-            # raised, and the guard flag must stay True for its full duration
-            # since it's the call that could re-enter this handler (e.g. via
-            # a synchronous QCloseEvent side effect) -- resetting the flag
-            # first would make the re-entrancy guard above a no-op.
-            try:
-                self.close()
-            finally:
-                self._is_closing = False
+            self._is_closing = False
 

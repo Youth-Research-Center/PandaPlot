@@ -8,6 +8,8 @@ duration of `close()`.
 """
 from unittest.mock import Mock
 
+import pytest
+
 from pandaplot.gui.main_window import PandaMainWindow
 
 
@@ -45,22 +47,12 @@ def test_ignores_event_when_close_already_in_progress():
     window.close.assert_not_called()
 
 
-def test_close_is_still_called_and_flag_cleared_when_cleanup_raises():
-    """If a cleanup step raises, close() must still run (in the finally
-    block) so the app doesn't stay open despite the "forcing application
-    exit" log message, and the guard flag must still be released afterward
-    so the app isn't stuck refusing to close."""
+def test_flag_is_cleared_when_close_raises():
+    """Otherwise every later attempt to exit would be ignored."""
     window = _window()
-    window.close = Mock()
+    window.close = Mock(side_effect=RuntimeError("boom"))
 
-    def _raise_on_cleanup_completed(msg, *args, **kwargs):
-        if msg == "Application cleanup completed successfully":
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="boom"):
+        window.on_app_closing_event({})
 
-    window.logger.info.side_effect = _raise_on_cleanup_completed
-
-    window.on_app_closing_event({})
-
-    window.close.assert_called_once()
     assert window._is_closing is False
-    window.logger.exception.assert_called_once()
