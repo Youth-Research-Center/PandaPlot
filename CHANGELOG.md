@@ -58,7 +58,7 @@ into the GitHub Release notes automatically (see `RELEASING.md`).
 - Opening an example from the Welcome tab or **Help → Open Example Project...** opens its start note in a tab, or its first featured chart when it has no start note (#34).
 
 ### Changed
-- In the Analysis Operations and Preprocessing panels, **Preview** and **Apply** are now greyed out until the inputs are complete and valid, and the panel says what is missing, instead of reporting an error after the click; an error disappears as soon as an input is changed (#414).
+- In the Analysis Operations, Preprocessing, Statistical Tests and Descriptive Statistics panels, the action buttons (**Preview** and **Apply**, **Run** or **Compute**, and **Add to Project**) are now greyed out until the inputs are complete and valid, and the panel says what is missing, instead of reporting an error after the click; an error disappears as soon as an input is changed (#414, #829).
 - In the Examples dialog, the topic and technique tag filters are collapsed behind a **Filters** button (showing how many tags are selected) so the example cards get more room, and the **Cancel** button is now **Close**.
 - The bundled examples have short descriptions, longer notes, sections, levels, tags and featured charts for the examples browser; the Functions example gets a proper name and a generator script (#612).
 - Error dialogs explain in plain language what went wrong and what to try next; the technical text is under **Show Details** (#595).

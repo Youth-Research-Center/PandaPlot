@@ -161,8 +161,11 @@ def topics() -> list[HelpTopic]:
                 'Under Columns, select one or more numeric columns (Ctrl-click or Shift-click). "Select all" selects every column.',
                 f"Under Options, set Significant digits ({DESCRIPTIVE_SIGNIFICANT_DIGITS.default} by default).",
                 'Under Options, leave "Also add a written report (note)" ticked if you want a note with the results, or untick it.',
-                "Click Compute to preview the statistics in the Results box. Nothing is added to the project yet.",
-                "Click Add to Project to save the results as a new dataset in the project, plus the written report if it is ticked.",
+                ("Click Compute to preview the statistics in the Results box. Nothing is added to the project yet. "
+                "Compute stays greyed out until at least one column is selected; the panel says what is missing."),
+                ("Click Add to Project to save the results as a new dataset in the project, plus the written report if it is ticked. "
+                "The button is available once you have computed the statistics. "
+                "If you changed the columns or options since then, the results are computed again for the new choices."),
             ),
             explanation="Clear empties the preview. Adding results to the project can be undone with Edit > Undo.",
             keywords=("descriptive", "summary statistics", "mean", "median", "standard deviation", "describe"),
@@ -181,8 +184,10 @@ def topics() -> list[HelpTopic]:
                 "Column A and Column B (they must be different columns), or a list of Groups where you select two or more columns."),
                 (f"Under Parameters, set Significance (α), {SIGNIFICANCE_ALPHA.default} by default. Some tests also show Expected mean (μ₀), "
                 'Alternative (two-sided, less or greater) or "Assume equal variance (uncheck for Welch)".'),
-                "Click Run to see the result in the Results box. Nothing is added to the project yet.",
-                "Click Add to Project to save the results as a new dataset in the project.",
+                ("Click Run to see the result in the Results box. Nothing is added to the project yet. "
+                "Run stays greyed out until the columns the test needs are selected; the panel says what is missing."),
+                ("Click Add to Project to save the results as a new dataset in the project. The button is available once you have run the test. "
+                "If you changed the columns or parameters since then, the test is run again with the new choices."),
             ),
             explanation="Clear empties the Results box. Adding results to the project can be undone with Edit > Undo.",
             keywords=("statistics", "hypothesis test", "p-value", "significance", "t-test", "anova", "correlation"),

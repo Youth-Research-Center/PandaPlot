@@ -6,6 +6,7 @@ previewing a report, and adding the results to the project as data.
 
 from typing import override
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -67,6 +68,11 @@ class DescriptiveStatsPanel(SidebarPanel):
 
         content_layout.addStretch()
         self._set_content(content_widget, scrollable=True)
+
+        self.column_list.itemSelectionChanged.connect(self._update_readiness)
+        self.digits_spin.valueChanged.connect(self._update_readiness)
+        self.report_check.toggled.connect(self._update_readiness)
+        self._update_readiness()
 
     def _create_input_section(self, layout):
         group = QGroupBox("Columns")
@@ -148,20 +154,34 @@ class DescriptiveStatsPanel(SidebarPanel):
     def _selected_columns(self) -> list[str]:
         return [item.text() for item in self.column_list.selectedItems()]
 
-    def _build_command(self) -> DescriptiveStatsCommand | None:
+    def _not_ready_reason(self) -> str | None:
+        """Why the statistics cannot be computed with the current inputs, or `None` when they can."""
         if not self.current_dataset_id:
-            self._show_status(StatusKind.ERROR, "No dataset selected.")
-            return None
+            return "No dataset selected."
+        if not self._selected_columns():
+            return "Please select at least one column."
+        return None
 
-        columns = self._selected_columns()
-        if not columns:
-            self._show_status(StatusKind.ERROR, "Please select at least one column.")
+    def _update_readiness(self) -> None:
+        """Enable Compute for valid inputs, and Add to Project once statistics have also been computed."""
+        reason = self._not_ready_reason()
+        self._show_readiness(reason, self.run_btn, self.add_btn)
+        if reason is None and self.last_result is None:
+            self.add_btn.setEnabled(False)
+            self.add_btn.setToolTip("Compute the statistics first.")
+
+    def _build_command(self) -> DescriptiveStatsCommand | None:
+        """The command for the current inputs, or `None` after showing why they are not ready."""
+        reason = self._not_ready_reason()
+        if reason is not None:
+            self._show_error(reason)
             return None
+        assert self.current_dataset_id is not None, "_not_ready_reason() reports a missing dataset"
 
         return DescriptiveStatsCommand(
             app_context=self.app_context,
             source_dataset_id=self.current_dataset_id,
-            column_names=columns,
+            column_names=self._selected_columns(),
             digits=self.digits_spin.value(),
             include_report=self.report_check.isChecked(),
         )
@@ -181,13 +201,13 @@ class DescriptiveStatsPanel(SidebarPanel):
         except Exception as e:
             self.logger.exception("Descriptive statistics failed")
             self.last_result = None
-            self.add_btn.setEnabled(False)
+            self._update_readiness()
             self._show_status(StatusKind.ERROR, f"Computation failed: {describe_error(e).inline_text}")
             return
 
         self.last_result = result
-        self.add_btn.setEnabled(True)
         self.status_message.clear()
+        self._update_readiness()
         self.results_text.setPlainText(result.report())
 
     def add_results_to_project(self):
@@ -209,7 +229,7 @@ class DescriptiveStatsPanel(SidebarPanel):
         self.results_text.clear()
         self.status_message.clear()
         self.last_result = None
-        self.add_btn.setEnabled(False)
+        self._update_readiness()
 
     # ------------------------------------------------------------------
     # Dataset context handling
@@ -230,29 +250,25 @@ class DescriptiveStatsPanel(SidebarPanel):
             keep: Columns to reselect; defaults to the current selection. All columns are selected when none are kept.
         """
         selected = set(self._selected_columns() if keep is None else keep)
-        self.column_list.clear()
-        columns = self._numeric_columns()
-        self.column_list.addItems(columns)
-        # Preserve selection where possible; otherwise select all as a default.
-        if selected:
-            for i in range(self.column_list.count()):
-                item = self.column_list.item(i)
-                if item.text() in selected:
-                    item.setSelected(True)
-        else:
-            self.column_list.selectAll()
+        # Judge only the finished list: a half-rebuilt one would replace a success message with "select a column".
+        with QSignalBlocker(self.column_list):
+            self.column_list.clear()
+            self.column_list.addItems(self._numeric_columns())
+            # Preserve selection where possible; otherwise select all as a default.
+            if selected:
+                for i in range(self.column_list.count()):
+                    item = self.column_list.item(i)
+                    if item.text() in selected:
+                        item.setSelected(True)
+            else:
+                self.column_list.selectAll()
+        self._update_readiness()
 
     def update_context(self, tab_widget):
         """Update panel context from the active tab (called by sidebar wiring)."""
-        if tab_widget is not None and getattr(tab_widget, "dataset", None):
-            self.current_dataset = tab_widget.dataset
-            self.current_dataset_id = tab_widget.dataset.id
-            self.setEnabled(True)
-            self._refresh_inputs()
-        else:
-            self.current_dataset = None
-            self.current_dataset_id = None
-            self.setEnabled(False)
+        self.current_dataset = getattr(tab_widget, "dataset", None) or None
+        self.current_dataset_id = self.current_dataset.id if self.current_dataset is not None else None
+        self._refresh_inputs()
 
     @override
     def setup_event_subscriptions(self):

@@ -192,7 +192,8 @@ class StatisticsPanel(SidebarPanel):
 
         # Selecting a new test invalidates the previous result.
         self.last_result = None
-        self.add_btn.setEnabled(False)
+        self._watch_input_widgets()
+        self._update_readiness()
 
     def _build_input_widgets(self, input_mode: InputMode):
         self._clear_layout(self.input_layout)
@@ -233,6 +234,13 @@ class StatisticsPanel(SidebarPanel):
 
         self._restore_form_tab_order(self.input_group, self.input_layout)
 
+    def _watch_input_widgets(self) -> None:
+        """Follow the user's changes to the column pickers. Call once per rebuild, after the pickers have their selection."""
+        for combo in self.column_combos:
+            combo.currentIndexChanged.connect(self._update_readiness)
+        if self.group_list is not None:
+            self.group_list.itemSelectionChanged.connect(self._update_readiness)
+
     def _build_parameter_widgets(self, info):
         self._clear_layout(self.parameters_layout)
 
@@ -242,6 +250,7 @@ class StatisticsPanel(SidebarPanel):
         self.alpha_spin.setRange(0.0001, 0.5)
         self.alpha_spin.setSingleStep(0.01)
         self.alpha_spin.setValue(0.05)
+        self.alpha_spin.valueChanged.connect(self._update_readiness)
         self.parameters_layout.addRow("Significance (α):", self.alpha_spin)
 
         self.popmean_spin = None
@@ -250,18 +259,21 @@ class StatisticsPanel(SidebarPanel):
             self.popmean_spin.setDecimals(6)
             self.popmean_spin.setRange(-1e12, 1e12)
             self.popmean_spin.setValue(0.0)
+            self.popmean_spin.valueChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Expected mean (μ₀):", self.popmean_spin)
 
         self.alternative_combo = None
         if info.uses_alternative:
             self.alternative_combo = DropDownComboBox()
             self.alternative_combo.addItems(["two-sided", "less", "greater"])
+            self.alternative_combo.currentIndexChanged.connect(self._update_readiness)
             self.parameters_layout.addRow("Alternative:", self.alternative_combo)
 
         self.equal_var_check = None
         if info.uses_equal_var:
             self.equal_var_check = QCheckBox("Assume equal variance (uncheck for Welch)")
             self.equal_var_check.setChecked(True)
+            self.equal_var_check.toggled.connect(self._update_readiness)
             self.parameters_layout.addRow("", self.equal_var_check)
 
         self._restore_form_tab_order(self.parameters_group, self.parameters_layout)
@@ -278,30 +290,41 @@ class StatisticsPanel(SidebarPanel):
             return [item.text() for item in self.group_list.selectedItems()]
         return [combo.currentText() for combo in self.column_combos if combo.currentText()]
 
-    def _build_command(self) -> StatisticalTestCommand | None:
+    def _not_ready_reason(self) -> str | None:
+        """Why the selected test cannot run with the current inputs, or `None` when it can."""
         if not self.current_dataset_id:
-            self._show_status(StatusKind.ERROR, "No dataset selected.")
-            return None
-
-        test_type = self._current_test_type()
-        info = STAT_TESTS[test_type]
+            return "No dataset selected."
+        input_mode = STAT_TESTS[self._current_test_type()].input_mode
         columns = self._selected_columns()
+        if input_mode == InputMode.MANY and len(columns) < 2:
+            return "Please select at least 2 group columns."
+        if input_mode == InputMode.TWO and (len(columns) < 2 or columns[0] == columns[1]):
+            return "Please select two different columns."
+        if input_mode == InputMode.ONE and not columns:
+            return "Please select a column."
+        return None
 
-        if info.input_mode == InputMode.MANY and len(columns) < 2:
-            self._show_status(StatusKind.ERROR, "Please select at least 2 group columns.")
+    def _update_readiness(self) -> None:
+        """Enable Run for valid inputs, and Add to Project once a test has also been run."""
+        reason = self._not_ready_reason()
+        self._show_readiness(reason, self.run_btn, self.add_btn)
+        if reason is None and self.last_result is None:
+            self.add_btn.setEnabled(False)
+            self.add_btn.setToolTip("Run the test first.")
+
+    def _build_command(self) -> StatisticalTestCommand | None:
+        """The command for the current inputs, or `None` after showing why they are not ready."""
+        reason = self._not_ready_reason()
+        if reason is not None:
+            self._show_error(reason)
             return None
-        if info.input_mode == InputMode.TWO and (len(columns) < 2 or columns[0] == columns[1]):
-            self._show_status(StatusKind.ERROR, "Please select two different columns.")
-            return None
-        if info.input_mode == InputMode.ONE and not columns:
-            self._show_status(StatusKind.ERROR, "Please select a column.")
-            return None
+        assert self.current_dataset_id is not None, "_not_ready_reason() reports a missing dataset"
 
         return StatisticalTestCommand(
             app_context=self.app_context,
             source_dataset_id=self.current_dataset_id,
-            test_type=test_type,
-            column_names=columns,
+            test_type=self._current_test_type(),
+            column_names=self._selected_columns(),
             alpha=self.alpha_spin.value(),
             alternative=self.alternative_combo.currentText() if self.alternative_combo else "two-sided",
             popmean=self.popmean_spin.value() if self.popmean_spin else 0.0,
@@ -323,13 +346,13 @@ class StatisticsPanel(SidebarPanel):
         except Exception as e:
             self.logger.exception("Statistical test failed")
             self.last_result = None
-            self.add_btn.setEnabled(False)
+            self._update_readiness()
             self._show_status(StatusKind.ERROR, f"Test failed: {describe_error(e).inline_text}")
             return
 
         self.last_result = result
-        self.add_btn.setEnabled(True)
         self.status_message.clear()
+        self._update_readiness()
         self.results_text.setPlainText(self._format_result(result))
 
     def add_results_to_project(self):
@@ -350,7 +373,7 @@ class StatisticsPanel(SidebarPanel):
         self.results_text.clear()
         self.status_message.clear()
         self.last_result = None
-        self.add_btn.setEnabled(False)
+        self._update_readiness()
 
     @staticmethod
     def _format_result(result: StatTestResult) -> str:
@@ -387,8 +410,13 @@ class StatisticsPanel(SidebarPanel):
         if test_type is None:
             return
         self._build_input_widgets(STAT_TESTS[test_type].input_mode)
-        if not keep:
-            return
+        if keep:
+            self._reselect_columns(keep)
+        self._watch_input_widgets()
+        self._update_readiness()
+
+    def _reselect_columns(self, keep: list[str]) -> None:
+        """Select the columns of `keep` that the pickers still offer."""
         if self.group_list is not None:
             rows = [self.group_list.item(i) for i in range(self.group_list.count())]
             if any(item.text() in keep for item in rows):
@@ -401,15 +429,9 @@ class StatisticsPanel(SidebarPanel):
 
     def update_context(self, tab_widget):
         """Update panel context from the active tab (called by sidebar wiring)."""
-        if tab_widget is not None and getattr(tab_widget, "dataset", None):
-            self.current_dataset = tab_widget.dataset
-            self.current_dataset_id = tab_widget.dataset.id
-            self.setEnabled(True)
-            self._refresh_inputs()
-        else:
-            self.current_dataset = None
-            self.current_dataset_id = None
-            self.setEnabled(False)
+        self.current_dataset = getattr(tab_widget, "dataset", None) or None
+        self.current_dataset_id = self.current_dataset.id if self.current_dataset is not None else None
+        self._refresh_inputs()
 
     @override
     def setup_event_subscriptions(self):
