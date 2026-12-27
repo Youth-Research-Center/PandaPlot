@@ -372,6 +372,8 @@ class DeleteItemCommand(Command):
             item = project.find_item(self.item_id)
             if item is None:
                 self.logger.warning("DeleteItemCommand.redo: item '%s' not found", self.item_id)
+                self.ui_controller.show_error_message(
+                    "Redo Error", "Couldn't redo delete item: the item is no longer in the project.")
                 return CommandResult.FAILURE
 
             # Re-snapshot the item as it is now, before the cascade touches

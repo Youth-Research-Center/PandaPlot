@@ -241,12 +241,18 @@ class AnalyzeChartSeriesCommand(Command):
     @override
     def undo(self) -> CommandResult:
         try:
-            if not self.result_dataset_id or get_current_project(self.app_context) is None:
+            project = get_current_project(self.app_context)
+            if not self.result_dataset_id or project is None:
                 return CommandResult.FAILURE
+            dataset = project.find_item(self.result_dataset_id)
             remove_result_dataset(self.app_state, self.result_dataset_id)
+            if isinstance(dataset, Dataset):
+                # Keep the dataset the project held for redo(): undoing a delete replaces ours with a copy.
+                self._dataset = dataset
             return CommandResult.SUCCESS
-        except Exception:
+        except Exception as e:
             self.logger.exception("Failed to undo analyze-chart-series")
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo adding the chart analysis result.", error=e)
             return CommandResult.FAILURE
 
     @override

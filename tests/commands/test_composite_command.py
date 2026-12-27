@@ -252,7 +252,7 @@ def test_composite_command_undo_stops_and_rolls_back_on_failure():
     self._executed in reverse order, so with [c1, c2, c3] it visits c3
     first; c3 undoes successfully, then c2 fails, so c1 (earlier in the
     order) is never reached and c3's successful undo is rolled back
-    (re-applied) before FAILURE is returned."""
+    (re-applied) before ABORTED is returned."""
     cmd1 = SimpleCommand("c1")
     cmd2 = SimpleCommand("c2", undo_result=CommandResult.FAILURE)
     cmd3 = SimpleCommand("c3")
@@ -260,7 +260,7 @@ def test_composite_command_undo_stops_and_rolls_back_on_failure():
     composite = CompositeCommand([cmd1, cmd2, cmd3])
     composite.execute()
 
-    assert composite.undo() is CommandResult.FAILURE
+    assert composite.undo() is CommandResult.ABORTED
     assert cmd3.undone_count == 1
     assert cmd3.redone_count == 1  # rolled back: re-applied after cmd2 failed
     assert cmd2.undone_count == 1
@@ -275,37 +275,178 @@ def test_composite_command_undo_stops_and_rolls_back_on_exception():
     composite = CompositeCommand([cmd1, cmd2, cmd3])
     composite.execute()
 
-    assert composite.undo() is CommandResult.FAILURE
+    assert composite.undo() is CommandResult.ABORTED
     assert cmd3.undone_count == 1
     assert cmd3.redone_count == 1
     assert cmd2.undone_count == 1
     assert cmd1.undone_count == 0
 
 
-def test_composite_command_undo_failure_leaves_composite_inert_not_re_redoable():
-    """Symmetric to redo()'s inert-on-failure contract: after undo() fails
-    and rolls back to fully applied (no net change), CommandExecutor still
-    moves the composite onto the redo stack regardless of the FAILURE. A
-    later redo() call must not re-apply sub-commands that were never
-    actually undone -- that would double-apply them -- so the composite
-    goes inert instead."""
-    cmd1 = SimpleCommand("c1", undo_result=CommandResult.FAILURE)
-    cmd2 = SimpleCommand("c2")
+class RecordingCommand(SimpleCommand):
+    """Applies or removes its name in a shared `applied` set and records each successful undo() and redo() in `calls`.
 
-    composite = CompositeCommand([cmd1, cmd2])
-    composite.execute()
+    Fails when it is asked to apply or remove something twice, so a test sees a wrong replay.
+    """
 
-    assert composite.undo() is CommandResult.FAILURE
-    assert cmd2.undone_count == 1
-    assert cmd2.redone_count == 1  # rolled back: re-applied after cmd1 failed
-    assert cmd1.undone_count == 1  # attempted, failed
+    def __init__(self, name: str, applied: set[str], calls: list[str], **kwargs):
+        super().__init__(name, **kwargs)
+        self.applied = applied
+        self.calls = calls
 
-    cmd1.redone_count = 0
-    cmd2.redone_count = 0
+    def execute(self) -> CommandResult:
+        self._apply()
+        return super().execute()
 
-    assert composite.redo() is CommandResult.NOOP
-    assert cmd1.redone_count == 0
-    assert cmd2.redone_count == 0
+    def undo(self) -> CommandResult:
+        result = super().undo()
+        if result is CommandResult.SUCCESS:
+            assert self.name in self.applied
+            self.applied.remove(self.name)
+            self.calls.append(f"undo_{self.name}")
+        return result
+
+    def redo(self) -> CommandResult:
+        result = super().redo()
+        if result is CommandResult.SUCCESS:
+            self._apply()
+            self.calls.append(f"redo_{self.name}")
+        return result
+
+    def _apply(self) -> None:
+        assert self.name not in self.applied
+        self.applied.add(self.name)
+
+
+FAILURES = pytest.mark.parametrize("failure", [CommandResult.FAILURE, RuntimeError("boom")], ids=["returns_failure", "raises"])
+NESTED = pytest.mark.parametrize("nested", [False, True], ids=["flat", "nested"])
+
+
+class TestRetryAfterACompleteRollback:
+    """#817: a composite that put everything back can be undone or redone again once the cause is gone."""
+
+    @pytest.fixture
+    def applied(self) -> set[str]:
+        return set()
+
+    @pytest.fixture
+    def calls(self) -> list[str]:
+        return []
+
+    @staticmethod
+    def _break(command: SimpleCommand, operation: str, failure: CommandResult | Exception) -> None:
+        setattr(command, f"{operation}_exception" if isinstance(failure, Exception) else f"{operation}_result", failure)
+
+    @staticmethod
+    def _repair(command: SimpleCommand, operation: str) -> None:
+        setattr(command, f"{operation}_exception", None)
+        setattr(command, f"{operation}_result", CommandResult.SUCCESS)
+
+    @staticmethod
+    def _composite(commands: list[RecordingCommand], *, nested: bool) -> CompositeCommand:
+        """The three commands in one composite, or with the first two in a composite of their own."""
+        if nested:
+            return CompositeCommand([CompositeCommand(commands[:2]), commands[2]])
+        return CompositeCommand(commands)
+
+    @FAILURES
+    @NESTED
+    def test_undo(self, applied, calls, failure, nested):
+        commands = [RecordingCommand(name, applied, calls) for name in "abc"]
+        composite = self._composite(commands, nested=nested)
+        on_history_changed, on_project_modified, on_error = Mock(), Mock(), Mock()
+        executor = CommandExecutor(on_history_changed, on_project_modified, on_error)
+        assert executor.execute_command(composite) is True
+        on_project_modified.reset_mock()
+        self._break(commands[0], "undo", failure)
+
+        for _ in range(2):  # failing again keeps it retryable
+            calls.clear()
+            on_history_changed.reset_mock()
+            assert executor.undo() is False
+            assert calls == ["undo_c", "undo_b", "redo_b", "redo_c"]
+            assert applied == {"a", "b", "c"}
+            assert executor.undo_stack == [composite]
+            assert executor.redo_stack == []
+            on_history_changed.assert_called_once_with()
+        on_project_modified.assert_not_called()
+        on_error.assert_not_called()
+
+        self._repair(commands[0], "undo")
+        calls.clear()
+        assert executor.undo() is True
+        assert calls == ["undo_c", "undo_b", "undo_a"]
+        assert applied == set()
+        on_project_modified.assert_called_once_with()
+
+        calls.clear()
+        assert executor.redo() is True
+        assert calls == ["redo_a", "redo_b", "redo_c"]
+        assert applied == {"a", "b", "c"}
+
+    @FAILURES
+    @NESTED
+    def test_redo(self, applied, calls, failure, nested):
+        commands = [RecordingCommand(name, applied, calls) for name in "abc"]
+        composite = self._composite(commands, nested=nested)
+        on_history_changed, on_project_modified, on_error = Mock(), Mock(), Mock()
+        executor = CommandExecutor(on_history_changed, on_project_modified, on_error)
+        assert executor.execute_command(composite) is True
+        assert executor.undo() is True
+        on_project_modified.reset_mock()
+        self._break(commands[2], "redo", failure)
+
+        for _ in range(2):
+            calls.clear()
+            on_history_changed.reset_mock()
+            assert executor.redo() is False
+            assert calls == ["redo_a", "redo_b", "undo_b", "undo_a"]
+            assert applied == set()
+            assert executor.undo_stack == []
+            assert executor.redo_stack == [composite]
+            on_history_changed.assert_called_once_with()
+        on_project_modified.assert_not_called()
+        on_error.assert_not_called()
+
+        self._repair(commands[2], "redo")
+        calls.clear()
+        assert executor.redo() is True
+        assert calls == ["redo_a", "redo_b", "redo_c"]
+        assert applied == {"a", "b", "c"}
+        on_project_modified.assert_called_once_with()
+
+        calls.clear()
+        assert executor.undo() is True
+        assert calls == ["undo_c", "undo_b", "undo_a"]
+        assert applied == set()
+
+    @FAILURES
+    def test_a_failure_inside_the_inner_composite_of_a_redo(self, applied, calls, failure):
+        commands = [RecordingCommand(name, applied, calls) for name in "abc"]
+        composite = CompositeCommand([commands[0], CompositeCommand(commands[1:])])
+        composite.execute()
+        composite.undo()
+        self._break(commands[2], "redo", failure)
+
+        calls.clear()
+        assert composite.redo() is CommandResult.ABORTED
+        assert calls == ["redo_a", "redo_b", "undo_b", "undo_a"]
+
+        self._repair(commands[2], "redo")
+        assert composite.redo() is CommandResult.SUCCESS
+        assert applied == {"a", "b", "c"}
+
+    @FAILURES
+    def test_an_inner_composite_that_cannot_roll_back_corrupts_the_outer(self, applied, calls, failure):
+        commands = [RecordingCommand(name, applied, calls) for name in "abc"]
+        composite = self._composite(commands, nested=True)
+        composite.execute()
+        self._break(commands[0], "undo", failure)
+        self._break(commands[1], "redo", RuntimeError("compensation failed"))
+
+        with pytest.raises(CommandStateCorruptedError, match="partially-undone"):
+            composite.undo()
+
+        assert calls == ["undo_c", "undo_b"]  # the outer composite does not attempt a rollback of its own
 
 
 def test_composite_command_undo_excludes_noop_subcommands_from_replay_set():
@@ -327,39 +468,9 @@ def test_composite_command_undo_excludes_noop_subcommands_from_replay_set():
     assert cmd_real.redone_count == 1
 
 
-def test_composite_command_redo_failure_leaves_composite_inert_not_re_undoable():
-    """After redo() fails partway through, the successfully-redone prefix is
-    rolled back to undone -- but CommandExecutor moves the composite to the
-    undo stack regardless of redo()'s result (see CommandResult's docstring).
-    A later undo() call must not re-undo sub-commands that were already
-    rolled back to undone by this failed redo() -- that would double-undo
-    them. The composite has no reliable way to know whether the never-
-    reached remainder is safe to undo either, so the safest contract is to
-    become inert: a further undo()/redo() on it is a no-op (see PR #333
-    review)."""
-    cmd1 = SimpleCommand("c1")
-    cmd2 = SimpleCommand("c2", redo_result=CommandResult.FAILURE)
-
-    composite = CompositeCommand([cmd1, cmd2])
-    composite.execute()
-    composite.undo()
-
-    assert composite.redo() is CommandResult.FAILURE
-    assert cmd1.redone_count == 1
-    assert cmd1.undone_count == 2  # rolled back after cmd2's redo() failed
-
-    cmd1.undone_count = 0
-    cmd2.undone_count = 0
-
-    assert composite.undo() is CommandResult.NOOP
-    assert cmd1.undone_count == 0
-    assert cmd2.undone_count == 0
-
-
 def test_composite_command_undo_stops_and_rolls_back_on_aborted():
     """ABORTED means the sub-command made no net change and put itself back
-    exactly where it was (see CommandResult docstring) -- unlike FAILURE, it
-    isn't a broken/uncertain state, so the composite must roll back what it
+    exactly where it was (see CommandResult docstring), so the composite must roll back what it
     already undid this call and report ABORTED itself, while leaving
     _executed untouched so a later retry sees the exact same sub-commands
     (see PR #373 review, prompted by MoveItemCommand.undo() now returning
@@ -377,16 +488,15 @@ def test_composite_command_undo_stops_and_rolls_back_on_aborted():
     assert cmd2.undone_count == 1
     assert cmd1.undone_count == 0  # never reached
 
-    # Unlike FAILURE, the composite must stay retryable: _executed keeps its
-    # full pre-call membership rather than going inert.
+    # The composite must stay retryable: _executed keeps its full pre-call
+    # membership.
     assert composite._executed == [cmd1, cmd2, cmd3]
 
 
 def test_composite_command_redo_stops_and_rolls_back_on_aborted():
     """Mirrors the undo() case: an ABORTED sub-command during redo() means no
     net change, so the composite rolls back the redone prefix, reports
-    ABORTED, and leaves _executed as the still-undone set rather than going
-    inert."""
+    ABORTED, and leaves _executed as the still-undone set."""
     cmd1 = SimpleCommand("c1")
     cmd2 = SimpleCommand("c2", redo_result=CommandResult.ABORTED)
 
@@ -403,7 +513,7 @@ def test_composite_command_redo_stops_and_rolls_back_on_aborted():
     assert cmd2.redone_count == 1
 
     # Composite stays retryable: nothing net changed, so _executed must still
-    # be the same pending-redo set as before this call, not go inert (empty).
+    # be the same pending-redo set as before this call.
     assert composite._executed == [cmd1, cmd2]
 
 
@@ -494,7 +604,7 @@ def test_composite_command_redo_rollback_on_failure():
     cmd1.undone_count = 0
     cmd2.undone_count = 0
 
-    assert composite.redo() is CommandResult.FAILURE
+    assert composite.redo() is CommandResult.ABORTED
     assert cmd1.redone_count == 1
     assert cmd1.undone_count == 1  # Rolled back during redo
     assert cmd2.redone_count == 1
@@ -675,7 +785,7 @@ def test_command_executor_does_not_mark_project_modified_after_partial_undo_fail
     otherwise the app could sit there reporting no unsaved changes while
     project content actually differs from disk (see PR #333 review). Since
     CompositeCommand's undo() is atomic (rolls back to fully applied on any
-    sub-command failure), a FAILURE result correctly means nothing changed,
+    sub-command failure), an ABORTED result correctly means nothing changed,
     so the executor is right not to call on_project_modified for it -- there
     is nothing to mark dirty."""
     on_project_modified = Mock()
@@ -687,7 +797,7 @@ def test_command_executor_does_not_mark_project_modified_after_partial_undo_fail
     executor.execute_command(composite)
     on_project_modified.reset_mock()
 
-    assert executor.undo() is True  # executor call succeeds; command result is FAILURE
+    assert executor.undo() is False  # the composite aborted
     assert cmd2.undone_count == 1
     assert cmd2.redone_count == 1  # rolled back -- no net change
     on_project_modified.assert_not_called()

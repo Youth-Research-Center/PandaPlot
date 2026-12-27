@@ -47,6 +47,26 @@ CommandExecutor
 
 Every `execute()`, `undo()`, and `redo()` is expected to emit the appropriate `EventBus` events so the GUI stays in sync automatically.
 
+### Failed undo and redo
+
+`undo()` and `redo()` return a `CommandResult`:
+
+- `SUCCESS`, `NOOP` and `FAILURE` move the command to the other stack.
+- `ABORTED` means that nothing changed, because the command refused or because it completely rolled back a change that failed. The command stays on the stack it came from, so the user can try again, and the project is not marked as modified. Older entries cannot be undone while the top one keeps aborting.
+- `CommandStateCorruptedError`, or any other exception, means that the project may be partly changed. The executor marks it as modified, drops the whole history and tells the user.
+
+The executor shows no message for `FAILURE` and `ABORTED`, so the command has to tell the user itself.
+
+## CompositeCommand (`commands/composite_command.py`)
+
+Runs several commands as one undo step, all or nothing. When a sub-command fails, the composite rolls back the others:
+
+- `execute()` then returns `FAILURE`.
+- `undo()` and `redo()` return `ABORTED`, whether the sub-command returned `FAILURE` or `ABORTED` or raised, so the same undo or redo can be tried again.
+- If the rollback fails too, it raises `CommandStateCorruptedError`.
+
+A composite shows no message itself, because it cannot tell whether the sub-command already did. A command used in one must report its own failed undo or redo, must not return `FAILURE` after a partial change, and must bring back the item the project held rather than a stale object of its own.
+
 ## Command Categories
 
 ### Project Commands (`commands/project/project/`)

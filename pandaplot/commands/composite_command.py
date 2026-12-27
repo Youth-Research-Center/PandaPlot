@@ -7,35 +7,21 @@ class CompositeCommand(Command):
     """A command that composes multiple sub-commands into a single atomic
     undo/redo unit on the CommandExecutor stack.
 
-    `execute()`, `undo()`, and `redo()` all share the same all-or-nothing
-    contract: each stops at the first sub-command that returns FAILURE or
-    raises, rolls back whatever it already did *this call* (undoing a
-    partial execute()/redo(), or re-applying a partial undo()), and reports
-    FAILURE. So FAILURE always means nothing net changed -- never a silent
-    partial mutation left for the next save to miss. A sub-command that
-    returned NOOP made no change either, so it's excluded from the set the
-    next call operates on, same as one rolled back after a failure.
+    `execute()`, `undo()`, and `redo()` are all-or-nothing: each stops at the
+    first sub-command that fails (returns FAILURE or ABORTED, or raises) and
+    rolls back whatever it already did *this call* (undoing a partial
+    execute()/redo(), or re-applying a partial undo()). A sub-command that
+    returned NOOP made no change, so it's excluded from the set the next call
+    operates on.
 
-    Because CommandExecutor moves a command between the undo/redo stacks
-    regardless of what undo()/redo() returns, a FAILURE here still gets
-    followed by an executor-driven call in the opposite direction that the
-    composite has no way to decline. Since nothing net changed, that call
-    would be operating on a composite already back in its pre-call state --
-    so a FAILURE from undo() or redo() also empties the replay set, making
-    the composite inert (a no-op) for that unavoidable next call and beyond,
-    rather than risk it re-applying or re-reversing something that was
-    never actually touched.
+    After such a rollback `execute()` returns FAILURE, while `undo()` and
+    `redo()` return ABORTED and keep the set they replay, so CommandExecutor
+    leaves the composite on the stack it came from and the user can try again.
 
-    `undo()`/`redo()` treat a sub-command's ABORTED result differently from
-    FAILURE: ABORTED means that sub-command made no net change at all --
-    it already put itself back exactly where it was (see CommandResult's
-    docstring) -- so once the prefix undone/redone earlier in *this* call is
-    rolled back, the composite as a whole is back in its pre-call state, not
-    a possibly-inconsistent one. The composite reports ABORTED itself
-    (instead of FAILURE) so CommandExecutor puts it back on the stack it
-    came from rather than moving it to the opposite one, and -- unlike a
-    FAILURE -- leaves the replay set untouched instead of going inert, since
-    nothing about it actually needs to change.
+    A composite shows no message itself, because it can't tell whether the
+    sub-command already did. A sub-command whose `undo()` or `redo()` fails
+    must therefore tell the user, or the undo or redo would silently do
+    nothing.
 
     `execute()` rejects (raises `ValueError`, before running any sub-command)
     any sub-command whose `occupies_undo_slot()` is False. Such a
@@ -61,7 +47,8 @@ class CompositeCommand(Command):
 
     Caveat: a sub-command that leaves a partial mutation behind and still
     reports FAILURE (or raises an ordinary exception) is a bug in that
-    sub-command, which a generic composite can't detect or repair.
+    sub-command, which a generic composite can't detect or repair. A retry
+    would run on top of that mutation.
     """
 
     def __init__(self, commands: Iterable[Command] | None = None, *, display_name: str | None = None):
@@ -134,41 +121,16 @@ class CompositeCommand(Command):
             except CommandStateCorruptedError:
                 raise
             except Exception:
-                self.logger.exception("Sub-command %s raised exception during undo(); rolling back %d undone sub-commands", cmd.__class__.__name__, len(undone))
-                self._require_rolled_back(cmd, "undone", rolled_back=self._rollback_undo(undone))
-                self._executed = []
-                return CommandResult.FAILURE
+                self.logger.exception("Sub-command %s raised exception during undo()", cmd.__class__.__name__)
+                res = CommandResult.FAILURE
 
-            if res is CommandResult.FAILURE:
+            if res in (CommandResult.FAILURE, CommandResult.ABORTED):
                 self.logger.warning(
-                    "Sub-command %s failed during undo(); rolling back %d undone sub-commands",
-                    cmd.__class__.__name__, len(undone),
+                    "Sub-command %s reported %s during undo(); rolling back %d undone sub-commands",
+                    cmd.__class__.__name__, res, len(undone),
                 )
                 self._require_rolled_back(cmd, "undone", rolled_back=self._rollback_undo(undone))
-                # Nothing net changed (still fully applied), but
-                # CommandExecutor moves this composite to the redo stack
-                # regardless of this FAILURE. Go inert rather than risk a
-                # later redo() re-applying sub-commands that were never
-                # actually undone.
-                self._executed = []
-                return CommandResult.FAILURE
-
-            if res is CommandResult.ABORTED:
-                # Unlike FAILURE, ABORTED means cmd made no net change at
-                # all -- it already put itself back exactly where it was
-                # (see CommandResult docstring). So the composite as a
-                # whole is still fully applied once the prefix undone
-                # earlier in this call is rolled back (re-applied); leave
-                # _executed untouched (not inert) so a retry sees the
-                # same replay set, and report ABORTED ourselves so
-                # CommandExecutor puts this composite back on the undo
-                # stack instead of moving it to the redo stack.
-                self.logger.warning(
-                    "Sub-command %s aborted (no changes made) during undo(); rolling back "
-                    "%d undone sub-commands",
-                    cmd.__class__.__name__, len(undone),
-                )
-                self._require_rolled_back(cmd, "undone", rolled_back=self._rollback_undo(undone))
+                # Everything is applied again, so _executed stays as it is for a retry.
                 return CommandResult.ABORTED
 
             if res is not CommandResult.NOOP:
@@ -188,41 +150,16 @@ class CompositeCommand(Command):
             except CommandStateCorruptedError:
                 raise
             except Exception:
-                self.logger.exception("Sub-command %s raised exception during redo(); rolling back %d redone sub-commands", cmd.__class__.__name__, len(redone))
-                self._require_rolled_back(cmd, "redone", rolled_back=self._rollback(redone))
-                self._executed = []
-                return CommandResult.FAILURE
+                self.logger.exception("Sub-command %s raised exception during redo()", cmd.__class__.__name__)
+                res = CommandResult.FAILURE
 
-            if res is CommandResult.FAILURE:
+            if res in (CommandResult.FAILURE, CommandResult.ABORTED):
                 self.logger.warning(
-                    "Sub-command %s failed during redo(); rolling back %d redone sub-commands",
-                    cmd.__class__.__name__, len(redone),
+                    "Sub-command %s reported %s during redo(); rolling back %d redone sub-commands",
+                    cmd.__class__.__name__, res, len(redone),
                 )
                 self._require_rolled_back(cmd, "redone", rolled_back=self._rollback(redone))
-                # The rolled-back prefix is undone again and the
-                # never-reached remainder was already undone, but
-                # CommandExecutor.redo() moves this composite to the
-                # undo stack regardless of this FAILURE. Go inert rather
-                # than risk a later undo() re-undoing sub-commands that
-                # are already back in their undone state.
-                self._executed = []
-                return CommandResult.FAILURE
-
-            if res is CommandResult.ABORTED:
-                # Unlike FAILURE, ABORTED means cmd made no net change --
-                # it already put itself back exactly where it was (see
-                # CommandResult docstring). Rolling back the redone
-                # prefix restores the composite to fully undone, exactly
-                # where it was before this call, so leave _executed
-                # untouched (not inert) and report ABORTED ourselves so
-                # CommandExecutor puts this composite back on the redo
-                # stack instead of moving it to the undo stack.
-                self.logger.warning(
-                    "Sub-command %s aborted (no changes made) during redo(); rolling back "
-                    "%d redone sub-commands",
-                    cmd.__class__.__name__, len(redone),
-                )
-                self._require_rolled_back(cmd, "redone", rolled_back=self._rollback(redone))
+                # Everything is undone again, so _executed stays as it is for a retry.
                 return CommandResult.ABORTED
 
             if res is not CommandResult.NOOP:

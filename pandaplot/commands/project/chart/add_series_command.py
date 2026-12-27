@@ -55,6 +55,9 @@ class AddSeriesCommand(Command):
     def undo(self) -> CommandResult:
         chart = self._chart_finder.find(self.chart_id)
         if not chart or self.added_index is None or self.added_index >= len(chart.data_series):
+            self.logger.warning("AddSeriesCommand.undo: chart '%s' or its added series not found", self.chart_id)
+            self.ui_controller.show_error_message(
+                "Undo Error", "Couldn't undo adding the series: the chart or the series is no longer in the project.")
             return CommandResult.FAILURE
 
         self._fill_targets = chart.fill_targets()

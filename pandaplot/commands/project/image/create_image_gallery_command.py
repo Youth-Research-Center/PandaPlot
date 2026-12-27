@@ -117,9 +117,13 @@ class CreateImageGalleryCommand(Command):
                     self.logger.warning(
                         "CreateImageGalleryCommand.undo: gallery '%s' not found", self.created_gallery_id
                     )
+                    self.ui_controller.show_error_message(
+                        "Undo Error", "Couldn't undo create image gallery: the gallery is no longer in the project.")
                     return CommandResult.FAILURE
 
                 project.remove_item(gallery)
+                # Keep the gallery the project held for redo(): undoing a delete replaces ours with a copy.
+                self.created_gallery = gallery
 
                 self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
                     "project": project,
