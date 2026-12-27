@@ -20,7 +20,7 @@ from pandaplot.gui.components.sidebar.chart.tabs.style_tab import StyleTab
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.models.events import ChartEvents, ProjectEvents, UIEvents
 from pandaplot.models.events.event_data import ChartUpdatedData
-from pandaplot.models.project.items.chart import restore_chart_state, snapshot_chart_state
+from pandaplot.models.project.items.chart import Chart, restore_chart_state, snapshot_chart_state
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.help.help_types import PANEL_TOPIC_CHART_PROPERTIES
@@ -439,6 +439,18 @@ class ChartPropertiesPanel(SidebarPanel):
                 return
             self.data_tab._rebuild_series_cards()
             self.logger.debug("Chart properties panel refreshed for update: %s", update_type)
+        elif update_type == "initial_size_set":
+            self._adopt_initial_size(self.current_chart)
+
+    def _adopt_initial_size(self, chart: Chart):
+        """Show the size the chart got when it was first displayed, and make it part of the baseline (#837).
+
+        Only the size is taken over, so unapplied edits stay in the controls and Revert and undo still remove them.
+        """
+        if self._loaded_snapshot is not None:
+            self._loaded_snapshot["config"].width_cm = chart.config.width_cm
+            self._loaded_snapshot["config"].height_cm = chart.config.height_cm
+        self.style_tab.load_chart_size(chart)
 
     def _on_axes_refresh_requested(self):
         """Sync both the Axes tab's chip row (Y2/Color chips) and the Style

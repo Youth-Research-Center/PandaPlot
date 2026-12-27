@@ -2731,26 +2731,7 @@ class StyleTab(QWidget):
             self.axes_bg_color_row.setCurrentColor(axes_bg or "#ffffff")
             self.axes_bg_color_row.setEnabled(axes_bg is not None)
 
-            # QComboBox.findData() is unreliable for tuple-valued itemData
-            # (Qt's QVariant comparison doesn't match Python tuple equality
-            # here), so look up the matching index manually.
-            target_size = (chart.config.width_cm, chart.config.height_cm)
-            size_index = -1
-            for i in range(self.chart_size_combo.count()):
-                if self.chart_size_combo.itemData(i) == target_size:
-                    size_index = i
-                    break
-
-            self._custom_size_prefilled = False
-            if size_index >= 0:
-                self.chart_size_combo.setCurrentIndex(size_index)
-            elif target_size[0] is not None and target_size[1] is not None:
-                self.chart_size_combo.setCurrentIndex(self.chart_size_combo.findData("custom"))
-                self.chart_width_spin.setValue(from_cm(target_size[0], self._chart_size_unit))
-                self.chart_height_spin.setValue(from_cm(target_size[1], self._chart_size_unit))
-                self._custom_size_prefilled = True
-            else:
-                self.chart_size_combo.setCurrentIndex(self.chart_size_combo.count() - 1)
+            self.load_chart_size(chart)
 
             self._custom_dpi_prefilled = False
             dpi_value = chart.config.dpi
@@ -2801,6 +2782,34 @@ class StyleTab(QWidget):
                     axis_form["minor_tick_color_label"].setVisible(not match_colors)
             self.refresh_axis_style_selector(chart)
             self._show_axis_style_form(self.axes_style_selector.currentValue() or "x")
+        finally:
+            self._updating_controls = previous_guard
+
+    def load_chart_size(self, chart):
+        """Show the chart's saved size in the Size card without writing anything back to a chart."""
+        previous_guard = self._updating_controls
+        self._updating_controls = True
+        try:
+            # QComboBox.findData() is unreliable for tuple-valued itemData
+            # (Qt's QVariant comparison doesn't match Python tuple equality
+            # here), so look up the matching index manually.
+            target_size = (chart.config.width_cm, chart.config.height_cm)
+            size_index = -1
+            for i in range(self.chart_size_combo.count()):
+                if self.chart_size_combo.itemData(i) == target_size:
+                    size_index = i
+                    break
+
+            self._custom_size_prefilled = False
+            if size_index >= 0:
+                self.chart_size_combo.setCurrentIndex(size_index)
+            elif target_size[0] is not None and target_size[1] is not None:
+                self.chart_size_combo.setCurrentIndex(self.chart_size_combo.findData("custom"))
+                self.chart_width_spin.setValue(from_cm(target_size[0], self._chart_size_unit))
+                self.chart_height_spin.setValue(from_cm(target_size[1], self._chart_size_unit))
+                self._custom_size_prefilled = True
+            else:
+                self.chart_size_combo.setCurrentIndex(self.chart_size_combo.count() - 1)
         finally:
             self._updating_controls = previous_guard
 

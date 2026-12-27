@@ -21,6 +21,10 @@ into the GitHub Release notes automatically (see `RELEASING.md`).
 - Undoing the creation of a note or dataset, an import, a descriptive statistics or statistical test result or a signal analysis result now closes its open tab, and dataset menu actions are disabled again when the last dataset goes (#502).
 - Redoing the creation of an item now brings back the same item instead of a new copy of it, so later undo and redo steps keep working on it (#783).
 - Switching chart tabs, renaming a dataset and undoing or redoing chart changes are faster while the **Chart Properties** panel is not showing: it now catches up once, when you open it, instead of rebuilding its controls after every change (#338).
+- Undoing the deletion of a column now also brings back the error bars, confidence bands, labels and other optional data the charts took from it when the chart was edited in between (Refs #332).
+- Redoing **Convert to Fit** brings back the fit as it was converted, without edits made to it later (Refs #332).
+- Undoing or reverting a chart edit no longer brings back the old name of a chart that was renamed in the meantime (Refs #332).
+- **Chart Properties** now shows the size a new chart gets when it is first displayed, so changing a style setting, **Apply**, **Revert** or undo no longer resets it to the app default (#837).
 - PandaPlot no longer crashes now and then while starting: the background loading of Matplotlib could block the main window's own loading of it.
 - Pressing **Tab** in the Statistical Tests, Signal Analysis, Chart Signal Analysis, Chart Analysis and Analysis Operations side panels now moves top to bottom through the input and parameter fields before reaching **Run**, **Preview**, **Apply** or **Clear**, including after switching the test or analysis method (#757).
 - After deleting a dataset and undoing the delete, undoing or redoing an earlier edit of that dataset (adding, deleting or renaming columns and rows, cell edits and pastes, dtype changes, transforms, preprocessing, analysis results, formula recomputes) now changes the dataset you see, instead of reporting success while nothing happened (#666).

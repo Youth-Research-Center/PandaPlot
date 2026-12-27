@@ -50,9 +50,10 @@ class ConvertSeriesToFitCommand(Command):
         self.confidence_upper_column_id = confidence_upper_column_id
 
         # State for undo/redo, mirroring ApplyFitCommand's caching: the
-        # FIT-type DataSeries is built once (first execute()) and reused
-        # on redo, and the original series is snapshotted once so undo
-        # can put it back in the same data_series slot.
+        # FIT-type DataSeries is built once (first execute()) and a copy of
+        # it goes on the chart each time, so later edits of the fit can't
+        # change what redo puts back. The original series is snapshotted
+        # once so undo can put it back in the same data_series slot.
         self.removed_series: DataSeries | None = None
         self._fit: DataSeries | None = None
         self._chart_finder = ChartFinder(app_context)
@@ -165,7 +166,7 @@ class ConvertSeriesToFitCommand(Command):
         # series' position, so nothing else in data_series moves (and no
         # other series' fill_to_index needs remapping -- a fit is a valid
         # fill target, so fills aimed at this slot keep working).
-        chart.data_series[self.series_index] = self._fit
+        chart.data_series[self.series_index] = copy.deepcopy(self._fit)
         chart.update_modified_time()
 
         self.app_context.event_bus.emit(ChartEvents.CHART_UPDATED, ChartUpdatedData(
