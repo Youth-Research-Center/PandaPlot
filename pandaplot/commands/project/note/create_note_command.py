@@ -112,9 +112,13 @@ class CreateNoteCommand(Command):
                     self.logger.warning(
                         "CreateNoteCommand.undo: note '%s' not found", self.created_note_id
                     )
-                    return CommandResult.FAILURE
+                    self.ui_controller.show_error_message(
+                        "Undo Error", "Couldn't undo create note: the note is no longer in the project.")
+                    return CommandResult.ABORTED
 
                 project.remove_item(note)
+                # Keep the note the project held for redo(): undoing a delete replaces ours with a copy.
+                self.created_note = note
 
                 # Emit dotted delete event
                 self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
@@ -137,7 +141,7 @@ class CreateNoteCommand(Command):
             error_msg = "Couldn't undo create note."
             self.logger.exception("CreateNoteCommand Undo Error: %s", error_msg)
             self.ui_controller.show_error_message("Undo Error", error_msg, error=e)
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
 
     def redo(self) -> CommandResult:
         """Redo the create note command."""
@@ -176,7 +180,7 @@ class CreateNoteCommand(Command):
             error_msg = "Couldn't redo create note."
             self.logger.exception("CreateNoteCommand Redo Error: %s", error_msg)
             self.ui_controller.show_error_message("Redo Error", error_msg, error=e)
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
 
     @override
     def cleanup(self) -> None:

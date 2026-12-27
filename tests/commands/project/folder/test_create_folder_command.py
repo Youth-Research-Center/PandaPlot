@@ -407,7 +407,7 @@ class TestCreateFolderCommand:
         
         result = command.redo()
         
-        assert result is CommandResult.FAILURE
+        assert result is CommandResult.ABORTED
         ui_controller.show_error_message.assert_called()
         error_call = ui_controller.show_error_message.call_args
         assert error_call[0][0] == "Redo Error"

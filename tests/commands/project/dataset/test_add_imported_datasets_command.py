@@ -117,8 +117,8 @@ def test_undo_without_project_does_not_raise(app_context_with_project):
 
 
 def test_cleanup_does_not_raise_and_keeps_datasets_for_redo(app_context_with_project):
-    """cleanup() must not null out self.datasets -- redo() calls execute(),
-    which re-adds self.datasets, so they need to stay alive for the lifetime
+    """cleanup() must not null out self.datasets -- redo()
+    re-adds self.datasets, so they need to stay alive for the lifetime
     of the command even after cleanup() (see Command.cleanup)."""
     app_context, _, _ = app_context_with_project
     datasets = [_dataset("a")]

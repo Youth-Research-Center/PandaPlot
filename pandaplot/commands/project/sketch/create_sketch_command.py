@@ -15,7 +15,7 @@ class CreateSketchCommand(Command):
     """Create an empty sketch (one default layer) in the project.
 
     Undo and redo act on the project the sketch was created in, and redo
-    re-adds the same Sketch object at the position it held.
+    re-adds the Sketch object that undo removed, at the position it held.
     """
 
     def __init__(self, app_context: AppContext, *, sketch_name: str | None = None, folder_id: str | None = None):
@@ -83,14 +83,25 @@ class CreateSketchCommand(Command):
     def undo(self) -> CommandResult:
         if self.project is None or self.sketch is None:
             return CommandResult.FAILURE
-        if self.project.find_item(self.sketch.id) is not self.sketch:
+        ui_controller = self.app_context.get_ui_controller()
+        sketch = self.project.find_item(self.sketch.id)
+        if not isinstance(sketch, Sketch):
             self.logger.warning("Cannot undo: sketch '%s' is no longer in the project", self.sketch.id)
-            return CommandResult.FAILURE
-        parent = self.project.find_item(self.sketch.parent_id) if self.sketch.parent_id is not None else None
+            ui_controller.show_error_message("Undo Error", "Couldn't undo create sketch: the sketch is no longer in the project.")
+            return CommandResult.ABORTED
+        parent = self.project.find_item(sketch.parent_id) if sketch.parent_id is not None else None
         container = parent if isinstance(parent, ItemCollection) else self.project.root
         siblings = list(container.items)
-        self._index = siblings.index(self.sketch.id) if self.sketch.id in siblings else None
-        self.project.remove_item(self.sketch)
+        index = siblings.index(sketch.id) if sketch.id in siblings else None
+        try:
+            self.project.remove_item(sketch)
+        except Exception as e:
+            self.logger.exception("Cannot undo creation of sketch '%s'", sketch.id)
+            ui_controller.show_error_message("Undo Error", "Couldn't undo create sketch.", error=e)
+            return CommandResult.ABORTED
+        self._index = index
+        # Keep the sketch the project held for redo(): undoing a delete replaces ours with a copy.
+        self.sketch = sketch
         self._emit(ProjectEvents.PROJECT_ITEM_REMOVED, self.project, self.sketch)
         return CommandResult.SUCCESS
 
@@ -100,9 +111,10 @@ class CreateSketchCommand(Command):
             return CommandResult.FAILURE
         try:
             self.project.add_item(self.sketch, parent_id=self.folder_id, index=self._index)
-        except ValueError:
+        except Exception as e:
             self.logger.exception("Cannot redo creation of sketch '%s'", self.sketch.id)
-            return CommandResult.FAILURE
+            self.app_context.get_ui_controller().show_error_message("Redo Error", "Couldn't redo create sketch.", error=e)
+            return CommandResult.ABORTED
         self._emit(ProjectEvents.PROJECT_ITEM_ADDED, self.project, self.sketch)
         return CommandResult.SUCCESS
 
