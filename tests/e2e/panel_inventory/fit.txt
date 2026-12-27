@@ -13,9 +13,9 @@ label | "Data Points:" |
 label | "100 points" |
 group | "Fit Configuration" |
 label | "Category:" |
-combo | "" | value="Polynomial" items=["Polynomial", "Exponential", "Sigmoid", "Peak", "Periodic", "Power & Logarithmic", "Custom"]
+combo | "Category" | value="Polynomial" items=["Polynomial", "Exponential", "Sigmoid", "Peak", "Periodic", "Power & Logarithmic", "Custom"]
 label | "Model:" |
-combo | "" | value="Linear (y = ax + b)" items=["Linear (y = ax + b)", "Quadratic (y = ax² + bx + c)", "Cubic (polynomial, degree 3)", "Quartic (polynomial, degree 4)", "Quintic (polynomial, degree 5)"]
+combo | "Model" | value="Linear (y = ax + b)" items=["Linear (y = ax + b)", "Quadratic (y = ax² + bx + c)", "Cubic (polynomial, degree 3)", "Quartic (polynomial, degree 4)", "Quintic (polynomial, degree 5)"]
 group | "Custom Function" | hidden
 label | "Function:" | hidden
 text | "" | value="" placeholder="e.g., a*x**2 + b*x + c" hidden

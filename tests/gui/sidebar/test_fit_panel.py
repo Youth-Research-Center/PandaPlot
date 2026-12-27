@@ -30,7 +30,7 @@ from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.project.project import Project
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.models.state.config import Theme
-from pandaplot.services.fit.fit_service import FitResult
+from pandaplot.services.fit.fit_service import CUSTOM_FUNCTION_FIT, FIT_CATEGORIES, FIT_DEFINITIONS, FitResult
 from pandaplot.utils.error_messages import ErrorDescription
 from tests.commands.project.conftest import SyncTaskScheduler
 from tests.gui.icon_testing import assert_tinted, strongest_pixel
@@ -140,6 +140,41 @@ def test_fit_models_are_filtered_by_category(app_context):
     assert [panel.fit_type_combo.itemData(i) for i in range(panel.fit_type_combo.count())] == [
         "Custom Function"
     ]
+
+
+def test_fit_model_combos_have_the_expected_labels_and_accessible_names(app_context):
+    panel = FitPanel(app_context)
+
+    assert panel.fit_category_combo.accessibleName() == "Category"
+    assert panel.fit_type_combo.accessibleName() == "Model"
+    categories = [panel.fit_category_combo.itemText(i) for i in range(panel.fit_category_combo.count())]
+    assert categories == list(FIT_CATEGORIES)
+    for category, fit_names in FIT_CATEGORIES.items():
+        panel.fit_category_combo.setCurrentText(category)
+        labels = [panel.fit_type_combo.itemText(i) for i in range(panel.fit_type_combo.count())]
+        assert labels == [
+            name if name == CUSTOM_FUNCTION_FIT else f"{name} ({FIT_DEFINITIONS[name]['description']})" for name in fit_names
+        ]
+
+
+def test_returning_to_a_fit_category_restores_its_model_with_one_update_per_change(app_context, monkeypatch):
+    seen = []
+    original = FitPanel._on_fit_type_changed
+
+    def record(panel):
+        seen.append(panel.fit_type_combo.currentData())
+        original(panel)
+
+    monkeypatch.setattr(FitPanel, "_on_fit_type_changed", record)
+    panel = FitPanel(app_context)
+    seen.clear()
+
+    panel.fit_type_combo.setCurrentText("Cubic (polynomial, degree 3)")
+    panel.fit_category_combo.setCurrentText("Periodic")
+    panel.fit_category_combo.setCurrentText("Polynomial")
+
+    assert panel.fit_type_combo.currentData() == "Cubic"
+    assert seen == ["Cubic", "Sine", "Cubic"]
 
 
 def test_fit_results_use_a_transparent_plain_text_display(app_context):
@@ -1081,6 +1116,82 @@ def test_fit_inputs_are_independent_per_tab_and_close_discards_context(app_conte
     assert panel.fit_points_spin.value() == 500
     assert panel.custom_function_edit.text() == ""
     panel.close()
+
+
+def _choose_model(panel, category, fit_name):
+    panel.fit_category_combo.setCurrentText(category)
+    panel.fit_type_combo.setCurrentIndex(panel.fit_type_combo.findData(fit_name))
+    assert panel.fit_type_combo.currentData() == fit_name
+
+
+def test_each_tab_restores_its_model_and_custom_group(app_context, qtbot):
+    project, dataset_a, _dataset_b, chart = _make_project_with_two_datasets_and_series_on_first()
+    panel = _show_panel_on_project(app_context, project)
+    qtbot.addWidget(panel)
+    _switch_fit_tab(panel, "chart", chart.id)
+    _choose_model(panel, "Periodic", "Damped Sine")
+    _switch_fit_tab(panel, "dataset", dataset_a.id)
+    _choose_model(panel, "Custom", "Custom Function")
+    assert not panel.custom_group.isHidden()
+
+    _switch_fit_tab(panel, "chart", chart.id)
+    assert panel.fit_category_combo.currentText() == "Periodic"
+    assert panel.fit_type_combo.currentData() == "Damped Sine"
+    assert panel.custom_group.isHidden()
+
+    _switch_fit_tab(panel, "dataset", dataset_a.id)
+    assert panel.fit_category_combo.currentText() == "Custom"
+    assert panel.fit_type_combo.currentData() == "Custom Function"
+    assert not panel.custom_group.isHidden()
+
+
+def test_remembered_models_do_not_leak_into_another_tab(app_context, qtbot):
+    project, dataset_a, _dataset_b, chart = _make_project_with_two_datasets_and_series_on_first()
+    panel = _show_panel_on_project(app_context, project)
+    qtbot.addWidget(panel)
+    _switch_fit_tab(panel, "chart", chart.id)
+    _choose_model(panel, "Exponential", "Exponential Decay")
+    _choose_model(panel, "Periodic", "Damped Sine")
+
+    _switch_fit_tab(panel, "dataset", dataset_a.id)
+
+    assert panel.fit_type_combo.currentData() == "Linear"
+    panel.fit_category_combo.setCurrentText("Exponential")
+    assert panel.fit_type_combo.currentData() == "Exponential"
+    panel.fit_category_combo.setCurrentText("Periodic")
+    assert panel.fit_type_combo.currentData() == "Sine"
+
+
+def test_remembered_models_do_not_leak_into_another_project(app_context, qtbot):
+    project, _dataset_a, _dataset_b, chart = _make_project_with_two_datasets_and_series_on_first()
+    panel = _show_panel_on_project(app_context, project)
+    qtbot.addWidget(panel)
+    _switch_fit_tab(panel, "chart", chart.id)
+    _choose_model(panel, "Exponential", "Exponential Decay")
+    _choose_model(panel, "Periodic", "Damped Sine")
+
+    panel._on_project_changed({})
+
+    assert panel.fit_type_combo.currentData() == "Linear"
+    panel.fit_category_combo.setCurrentText("Exponential")
+    assert panel.fit_type_combo.currentData() == "Exponential"
+    panel.fit_category_combo.setCurrentText("Periodic")
+    assert panel.fit_type_combo.currentData() == "Sine"
+
+
+def test_remembered_model_survives_a_chart_update(app_context, qtbot):
+    project, _dataset_a, _dataset_b, chart = _make_project_with_two_datasets_and_series_on_first()
+    panel = _show_panel_on_project(app_context, project)
+    qtbot.addWidget(panel)
+    _switch_fit_tab(panel, "chart", chart.id)
+    _choose_model(panel, "Polynomial", "Cubic")
+    _choose_model(panel, "Periodic", "Damped Sine")
+
+    panel._on_chart_updated({"chart_id": chart.id, "chart": chart})
+
+    assert panel.fit_type_combo.currentData() == "Damped Sine"
+    panel.fit_category_combo.setCurrentText("Polynomial")
+    assert panel.fit_type_combo.currentData() == "Cubic"
 
 
 def test_hidden_fit_panel_restores_latest_tab_without_losing_previous_inputs(app_context):
