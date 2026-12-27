@@ -11,6 +11,7 @@ from pandaplot.services.config import ConfigManager
 from pandaplot.services.theme.contrast import contrast_ratio
 from pandaplot.services.theme.design_tokens import TEAL_ACCENT, build_design_tokens
 from pandaplot.services.theme.theme_manager import ThemeContext, ThemeManager
+from tests.gui.app_style import restored_app_style
 from tests.gui.theme_testing import theme_manager_for
 
 
@@ -443,20 +444,17 @@ def test_qt_color_scheme_follows_the_app_theme(tmp_path: Path):
 def test_app_palette_survives_the_color_scheme_change(qapp, tmp_path: Path):
     from PySide6.QtGui import QColor, QPalette
 
-    original_palette = qapp.palette()
-    original_sheet = qapp.styleSheet()
-    cm, _tm = _real_app_theme_manager(tmp_path, qapp)
-    try:
-        cm.update({"appearance": {"theme": "dark"}}, save=False)
-        cm.update({"appearance": {"theme": "light"}}, save=False)
+    with restored_app_style(qapp):
+        cm, _tm = _real_app_theme_manager(tmp_path, qapp)
+        try:
+            cm.update({"appearance": {"theme": "dark"}}, save=False)
+            cm.update({"appearance": {"theme": "light"}}, save=False)
 
-        palette = qapp.palette()
-        assert palette.color(QPalette.ColorRole.ButtonText) == QColor(0, 0, 0)
-        assert palette.color(QPalette.ColorRole.Button) == QColor(255, 255, 255)
-    finally:
-        qapp.styleHints().unsetColorScheme()
-        qapp.setPalette(original_palette)
-        qapp.setStyleSheet(original_sheet)
+            palette = qapp.palette()
+            assert palette.color(QPalette.ColorRole.ButtonText) == QColor(0, 0, 0)
+            assert palette.color(QPalette.ColorRole.Button) == QColor(255, 255, 255)
+        finally:
+            qapp.styleHints().unsetColorScheme()
 
 
 def _applied_manager(theme: Theme, accent: str) -> ThemeManager:

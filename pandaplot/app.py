@@ -105,6 +105,13 @@ def build_app_context() -> AppContext:
     # point to flag the project as having unsaved changes -- see
     # Command.marks_project_modified().
     def _warn_undo_redo_error(command_description: str, operation: str) -> None:
+        if operation == "execute":
+            ui_controller.show_warning_message(
+                "Action Failed",
+                f"Could not complete or fully reverse '{command_description}', so the project may be partly changed. "
+                "The undo/redo history has been reset.",
+            )
+            return
         ui_controller.show_warning_message(
             "Undo" if operation == "undo" else "Redo",
             f"Could not {operation} '{command_description}': an unexpected error occurred. "

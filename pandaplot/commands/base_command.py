@@ -29,6 +29,17 @@ class CommandResult(StrEnum):
     ABORTED = "aborted"
 
 
+class CommandStateCorruptedError(RuntimeError):
+    """A change failed halfway and reversing it failed too, so the project may
+    be partly changed.
+
+    Raise it from `execute()`/`undo()`/`redo()` instead of returning FAILURE,
+    `from` the error that broke the rollback. CommandExecutor then marks the
+    project modified and drops the undo/redo history. Code that wraps another
+    command must let it through and must not attempt a rollback of its own.
+    """
+
+
 class Command(ABC):
     def __init__(self):
         self.logger = logging.getLogger(self.__class__.__name__)
@@ -88,12 +99,12 @@ class Command(ABC):
         when the command is merely moved between undo_stack and redo_stack
         by undo()/redo(), since it may still need its state then. Default
         no-op; override to release resources held for undo (e.g. a large
-        DataFrame snapshot). Also called when *any* command on either stack
-        raises out of its own `undo()`/`redo()` -- the whole history is
-        invalidated and cleaned up in that case (see
-        CommandExecutor._invalidate_history_after_failure), not just the
+        DataFrame snapshot). Also called when *any* command raises out of its
+        own `undo()`/`redo()`, or raises CommandStateCorruptedError out of
+        `execute()` -- the whole history is invalidated and cleaned up in
+        that case (see CommandExecutor._recover_from_failure), not just the
         command that raised, so overrides can't assume this only fires for
-        their own failed undo()/redo()."""
+        their own failure."""
         return
 
     def __repr__(self):

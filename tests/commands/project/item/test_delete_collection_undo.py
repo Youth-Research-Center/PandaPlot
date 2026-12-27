@@ -1,9 +1,11 @@
+from copy import deepcopy
 from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 
-from pandaplot.commands.base_command import CommandResult
+from pandaplot.commands import CommandExecutor
+from pandaplot.commands.base_command import CommandResult, CommandStateCorruptedError
 from pandaplot.commands.project.item import DeleteItemCommand
 from pandaplot.gui.controllers.ui_controller import UIController
 from pandaplot.models.events.event_types import ProjectEvents
@@ -259,6 +261,222 @@ def test_aborted_redo_leaves_collection_untouched(monkeypatch):
     assert command.redo() is CommandResult.ABORTED
     assert project.find_item("folder") is live_folder
     assert project.find_item("note") is live_note
+
+
+def _folder_failing_halfway(project, monkeypatch):
+    """A folder whose removal drops its first note and then raises on the second."""
+    folder = Folder(id="folder")
+    project.add_item(folder)
+    project.add_item(Note(id="gone"), folder.id)
+    project.add_item(Note(id="stuck"), folder.id)
+
+    def fail_on_stuck():
+        original = project.remove_item
+
+        def remove_item(item):
+            if item.id == "stuck":
+                raise RuntimeError("boom")
+            original(item)
+
+        monkeypatch.setattr(project, "remove_item", remove_item)
+
+    return fail_on_stuck
+
+
+def _failing_restore(monkeypatch, project):
+    monkeypatch.setattr(project, "remove_item", Mock(side_effect=RuntimeError("boom")))
+    monkeypatch.setattr(DeleteItemCommand, "_put_dependents_back", Mock(side_effect=RuntimeError("restore failed")))
+
+
+def test_execute_raises_corrupted_when_only_part_of_the_folder_was_removed(monkeypatch):
+    ctx, _, project = _make_delete_setup()
+    fail_on_stuck = _folder_failing_halfway(project, monkeypatch)
+    fail_on_stuck()
+
+    with pytest.raises(CommandStateCorruptedError) as raised:
+        DeleteItemCommand(ctx, "folder", confirm=False).execute()
+
+    assert str(raised.value.__cause__) == "boom"
+    assert list(project.root.items) == ["folder"]
+    assert list(project.root.items["folder"].items) == ["stuck"]
+
+
+def test_redo_raises_corrupted_when_only_part_of_the_folder_was_removed(monkeypatch):
+    ctx, _, project = _make_delete_setup()
+    fail_on_stuck = _folder_failing_halfway(project, monkeypatch)
+    command = DeleteItemCommand(ctx, "folder", confirm=False)
+    assert command.execute() is CommandResult.SUCCESS
+    assert command.undo() is CommandResult.SUCCESS
+    fail_on_stuck()
+
+    with pytest.raises(CommandStateCorruptedError) as raised:
+        command.redo()
+
+    assert str(raised.value.__cause__) == "boom"
+    assert list(project.root.items["folder"].items) == ["stuck"]
+
+
+def test_execute_raises_corrupted_when_dependents_cannot_be_restored(monkeypatch):
+    ctx, _, project = _make_delete_setup()
+    dataset, chart = _chart_referencing_dataset(project)
+    _failing_restore(monkeypatch, project)
+
+    with pytest.raises(CommandStateCorruptedError) as raised:
+        DeleteItemCommand(ctx, dataset.id, confirm=False).execute()
+
+    assert str(raised.value.__cause__) == "restore failed"
+    assert chart.data_series == []  # stripped although the dataset is still there
+    assert set(project.root.items) == {"data", "chart"}
+
+
+def test_redo_raises_corrupted_when_dependents_cannot_be_restored(monkeypatch):
+    ctx, _, project = _make_delete_setup()
+    dataset, chart = _chart_referencing_dataset(project)
+    command = DeleteItemCommand(ctx, dataset.id, confirm=False)
+    assert command.execute() is CommandResult.SUCCESS
+    assert command.undo() is CommandResult.SUCCESS
+    _failing_restore(monkeypatch, project)
+
+    with pytest.raises(CommandStateCorruptedError) as raised:
+        command.redo()
+
+    assert str(raised.value.__cause__) == "restore failed"
+    assert chart.data_series == []
+
+
+@pytest.fixture
+def two_charts():
+    """Notes "a" and "b" around a folder holding a dataset that two charts use."""
+    ctx, _, project = _make_delete_setup()
+    project.add_item(Note(id="a"))
+    folder = Folder(id="folder")
+    project.add_item(folder)
+    project.add_item(Dataset(id="data", data=pd.DataFrame({"x": [1, 2]})), folder.id)
+    project.add_item(Note(id="b"))
+    charts = [Chart(id=chart_id) for chart_id in ("chart1", "chart2")]
+    for chart in charts:
+        chart.add_data_series("data", label="s1")
+        chart.add_data_series("other", label="s2")
+        project.add_item(chart)
+    executor = CommandExecutor(on_project_modified=Mock(), on_undo_redo_error=Mock())
+    return ctx, project, charts, executor
+
+
+def _project_state(project):
+    """Everything a reversed delete or undo must leave as it was."""
+    return deepcopy({
+        "root": project.root.to_dict(),
+        "index": list(project.items_index),
+        "folder": list(project.find_item("folder").items) if project.find_item("folder") else None,
+    })
+
+
+def _raise_on_second_chart(monkeypatch, hook):
+    """Let `hook` change the second chart and then raise, i.e. fail halfway."""
+    original = getattr(Chart, hook)
+
+    def failing(self, argument):
+        result = original(self, argument)
+        if self.id == "chart2":
+            raise RuntimeError("hook failed")
+        return result
+
+    monkeypatch.setattr(Chart, hook, failing)
+
+
+@pytest.mark.parametrize("item_id", ["data", "folder"])
+def test_execute_reverses_a_cascade_that_fails_halfway(two_charts, monkeypatch, item_id):
+    ctx, project, _charts, executor = two_charts
+    before = _project_state(project)
+
+    with monkeypatch.context() as patch:
+        _raise_on_second_chart(patch, "on_items_removed")
+        command = DeleteItemCommand(ctx, item_id, confirm=False)
+        assert command.execute() is CommandResult.FAILURE
+    assert _project_state(project) == before
+    assert command._snapshots == {}
+
+    assert executor.execute_command(DeleteItemCommand(ctx, item_id, confirm=False)) is True
+
+
+@pytest.mark.parametrize("item_id", ["data", "folder"])
+def test_redo_reverses_a_cascade_that_fails_halfway_and_can_be_retried(two_charts, monkeypatch, item_id):
+    ctx, project, charts, executor = two_charts
+    command = DeleteItemCommand(ctx, item_id, confirm=False)
+    assert executor.execute_command(command) is True
+    assert executor.undo() is True
+    before = _project_state(project)
+
+    with monkeypatch.context() as patch:
+        _raise_on_second_chart(patch, "on_items_removed")
+        assert executor.redo() is False
+    assert executor.redo_stack == [command]
+    assert _project_state(project) == before
+
+    assert executor.redo() is True
+    assert project.find_item("data") is None
+    assert [[s.label for s in chart.data_series] for chart in charts] == [["s2"], ["s2"]]
+
+
+@pytest.mark.parametrize("item_id", ["data", "folder"])
+def test_undo_is_reversed_when_relinking_fails_halfway_and_can_be_retried(two_charts, monkeypatch, item_id):
+    ctx, project, charts, executor = two_charts
+    before_delete = _project_state(project)
+    command = DeleteItemCommand(ctx, item_id, confirm=False)
+    assert executor.execute_command(command) is True
+    deleted = _project_state(project)
+    ctx.get_app_state().event_bus.emit.reset_mock()
+    executor.on_project_modified.reset_mock()
+
+    with monkeypatch.context() as patch:
+        _raise_on_second_chart(patch, "restore_removed_items_snapshot")
+        assert executor.undo() is False
+    assert executor.undo_stack == [command]
+    assert executor.redo_stack == []
+    assert _project_state(project) == deleted
+    executor.on_project_modified.assert_not_called()
+    executor.on_undo_redo_error.assert_not_called()
+    ctx.get_app_state().event_bus.emit.assert_not_called()  # no PROJECT_ITEM_ADDED
+
+    assert executor.undo() is True
+    restored = _project_state(project)
+    assert [child["id"] for child in restored["root"]["items"]] == [child["id"] for child in before_delete["root"]["items"]]
+    assert set(restored["index"]) == set(before_delete["index"])
+    assert restored["folder"] == ["data"]
+    assert project.find_item("data").data["x"].tolist() == [1, 2]
+    assert [[s.label for s in chart.data_series] for chart in charts] == [["s1", "s2"], ["s1", "s2"]]
+    assert executor.redo() is True
+    assert project.find_item("data") is None
+
+
+def test_undo_aborts_when_the_item_cannot_be_added_again(two_charts, monkeypatch):
+    ctx, project, _charts, executor = two_charts
+    command = DeleteItemCommand(ctx, "folder", confirm=False)
+    assert executor.execute_command(command) is True
+    deleted = _project_state(project)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project, "add_item", Mock(side_effect=RuntimeError("boom")))
+        assert executor.undo() is False
+    assert executor.undo_stack == [command]
+    assert _project_state(project) == deleted
+    assert executor.undo() is True
+
+
+def test_undo_raises_corrupted_when_it_cannot_be_reversed(two_charts, monkeypatch):
+    ctx, project, _charts, executor = two_charts
+    assert executor.execute_command(DeleteItemCommand(ctx, "folder", confirm=False)) is True
+    executor.on_project_modified.reset_mock()
+    _raise_on_second_chart(monkeypatch, "restore_removed_items_snapshot")
+    monkeypatch.setattr(project, "take_out_item", Mock(side_effect=RuntimeError("boom")), raising=False)
+
+    assert executor.undo() is False
+
+    assert "folder" in project.root.items
+    assert executor.undo_stack == []
+    assert executor.redo_stack == []
+    executor.on_project_modified.assert_called_once_with()
+    executor.on_undo_redo_error.assert_called_once_with("Delete item", "undo")
 
 
 def test_add_item_rejects_descendant_using_project_root_id():

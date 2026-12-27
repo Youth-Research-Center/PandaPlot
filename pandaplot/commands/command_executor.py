@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable
 
-from pandaplot.commands.base_command import Command, CommandResult
+from pandaplot.commands.base_command import Command, CommandResult, CommandStateCorruptedError
 
 
 class CommandExecutor:
@@ -30,14 +30,15 @@ class CommandExecutor:
         self.on_history_changed = on_history_changed
 
         # Optional hook invoked when a command's undo()/redo() raises
-        # instead of returning a CommandResult -- the entire undo/redo
+        # instead of returning a CommandResult, or its execute() raises
+        # CommandStateCorruptedError -- the entire undo/redo
         # history is invalidated in that case (see
         # _invalidate_history_after_failure), and the UI needs to tell the
         # user their history was reset rather than let a later undo/redo
         # silently act on a command whose assumed state no longer holds.
         # Called with (command_description, operation), command_description
         # being command.display_name() (a human-readable label, not the
-        # class name) and operation being "undo" or "redo".
+        # class name) and operation being "execute", "undo" or "redo".
         self.on_undo_redo_error = on_undo_redo_error
 
     def _safe_display_name(self, command: Command) -> str:
@@ -56,7 +57,7 @@ class CommandExecutor:
         try:
             self.on_undo_redo_error(command_description, operation)
         except Exception:
-            # This runs while undo()/redo() is already handling a command
+            # This runs while the executor is already handling a command
             # failure -- a raising hook (e.g. a Qt dialog) must not prevent
             # the history-changed notification that follows it.
             self.logger.exception("Error in on_undo_redo_error hook")
@@ -174,6 +175,12 @@ class CommandExecutor:
             self._notify_history_changed()
             return True
             
+        except CommandStateCorruptedError:
+            # Unlike any other exception from execute(), this one says that
+            # the project did change.
+            self.logger.exception("Command '%s' left the project partly changed", command_name)
+            self._recover_from_failure(command, "execute")
+            return False
         except Exception:
             self.logger.exception("Error executing command '%s'", command.__class__.__name__)
             self.logger.debug("Command execution failed for: %s", repr(command))
@@ -200,13 +207,9 @@ class CommandExecutor:
             # command.undo() may have raised after partially mutating shared
             # project state, so it isn't safe to assume a retry would
             # succeed (or even be a no-op), nor that any other stack entry
-            # is still valid -- see _invalidate_history_after_failure.
+            # is still valid -- see _recover_from_failure.
             self.logger.exception("Error undoing command '%s'", command_name)
-            command_description = self._safe_display_name(command)
-            self._notify_project_modified(command)
-            self._invalidate_history_after_failure(command)
-            self._notify_undo_redo_error(command_description, "undo")
-            self._notify_history_changed()
+            self._recover_from_failure(command, "undo")
             return False
 
         self._warn_if_not_command_result(result, command_name, "undo")
@@ -249,11 +252,7 @@ class CommandExecutor:
             result = command.redo()
         except Exception:
             self.logger.exception("Error redoing command '%s'", command_name)
-            command_description = self._safe_display_name(command)
-            self._notify_project_modified(command)
-            self._invalidate_history_after_failure(command)
-            self._notify_undo_redo_error(command_description, "redo")
-            self._notify_history_changed()
+            self._recover_from_failure(command, "redo")
             return False
 
         self._warn_if_not_command_result(result, command_name, "redo")
@@ -321,8 +320,18 @@ class CommandExecutor:
         self.redo_stack.clear()
         self._notify_history_changed()
 
+    def _recover_from_failure(self, command: Command, operation: str) -> None:
+        """Mark the project modified, reset the history and tell the user
+        after `command` may have left the project partly changed."""
+        command_description = self._safe_display_name(command)
+        self._notify_project_modified(command)
+        self._invalidate_history_after_failure(command)
+        self._notify_undo_redo_error(command_description, operation)
+        self._notify_history_changed()
+
     def _invalidate_history_after_failure(self, failed_command: Command) -> None:
-        """A command's undo()/redo() raising leaves the shared project state
+        """A command's undo()/redo() raising, or its execute() raising
+        CommandStateCorruptedError, leaves the shared project state
         in an unknown, possibly partially-mutated shape -- commands here
         operate on live shared objects (e.g. a Dataset's DataFrame, a
         Chart's series list), not isolated snapshots, so any other stack
