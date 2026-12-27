@@ -122,7 +122,7 @@ def test_create_import_save_and_reopen_project(app_window: PandaMainWindow, qtbo
     )
 
     click_menu(qtbot, app_window, "File", "Save As...")
-    qtbot.waitUntil(lambda: any(title == "Project Saved" for title, _ in app_window.test_messages), timeout=10000)
+    qtbot.waitUntil(lambda: any("has been saved to" in text for _, text in app_window.test_messages), timeout=10000)
     assert saved_path.exists()
     assert not app_window.app_context.app_state.is_modified
     click_menu(qtbot, app_window, "File", "Close")
@@ -422,7 +422,7 @@ def test_example_opens_as_untitled_copy_and_save_never_overwrites_it(
     monkeypatch.setattr("pandaplot.gui.controllers.ui_controller.QFileDialog.getSaveFileName", pick_path)
 
     click_menu(qtbot, app_window, "File", "Save")
-    qtbot.waitUntil(lambda: any(title == "Project Saved" for title, _ in app_window.test_messages), timeout=10000)
+    qtbot.waitUntil(lambda: any("has been saved to" in text for _, text in app_window.test_messages), timeout=10000)
 
     assert len(dialog_calls) == 1
     assert saved_path.exists()
