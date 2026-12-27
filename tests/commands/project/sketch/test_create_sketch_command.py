@@ -86,13 +86,16 @@ def test_undo_removes_and_redo_restores_the_same_sketch_in_place(app_context, pr
     assert _root_ids(project) == ["folder", sketch.id, "later"]
 
 
-def test_undo_fails_if_the_sketch_was_already_removed(app_context, project):
+def test_undo_aborts_if_the_sketch_was_already_removed(app_context, project, monkeypatch):
+    dialogs: list[str] = []
+    monkeypatch.setattr(app_context.get_ui_controller(), "show_error_message", lambda _title, message, **_: dialogs.append(message))
     command = CreateSketchCommand(app_context)
     command.execute()
     assert command.sketch is not None
     project.remove_item(command.sketch)
 
-    assert command.undo() is CommandResult.FAILURE
+    assert command.undo() is CommandResult.ABORTED
+    assert dialogs == ["Couldn't undo create sketch: the sketch is no longer in the project."]
 
 
 def test_blank_name_fails_without_creating_anything(app_context, project):

@@ -119,9 +119,13 @@ class CreateFolderCommand(Command):
                     self.logger.warning(
                         "CreateFolderCommand.undo: folder '%s' not found", self.created_folder_id
                     )
-                    return CommandResult.FAILURE
+                    self.ui_controller.show_error_message(
+                        "Undo Error", "Couldn't undo create folder: the folder is no longer in the project.")
+                    return CommandResult.ABORTED
 
                 project.remove_item(folder)
+                # Keep the folder the project held for redo(): undoing a delete replaces ours with a copy.
+                self.created_folder = folder
 
                 # Emit event
                 self.app_state.event_bus.emit(ProjectEvents.PROJECT_ITEM_REMOVED, {
@@ -144,7 +148,7 @@ class CreateFolderCommand(Command):
             error_msg = "Couldn't undo create folder."
             self.logger.exception("CreateFolderCommand Undo Error: %s", error_msg)
             self.ui_controller.show_error_message("Undo Error", error_msg, error=e)
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
 
     @override
     def redo(self) -> CommandResult:
@@ -184,7 +188,7 @@ class CreateFolderCommand(Command):
             error_msg = "Couldn't redo create folder."
             self.logger.exception("CreateFolderCommand Redo Error: %s", error_msg)
             self.ui_controller.show_error_message("Redo Error", error_msg, error=e)
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
 
     @override
     def cleanup(self) -> None:

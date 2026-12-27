@@ -389,7 +389,7 @@ class TestCreateNoteCommand:
         
         result = command.redo()
         
-        assert result is CommandResult.FAILURE
+        assert result is CommandResult.ABORTED
         ui_controller.show_error_message.assert_called_once()
         assert ui_controller.show_error_message.call_args[0][1] == "Couldn't redo create note."
         assert str(ui_controller.show_error_message.call_args.kwargs["error"]) == "Test error"
