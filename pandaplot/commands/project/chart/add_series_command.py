@@ -58,7 +58,7 @@ class AddSeriesCommand(Command):
             self.logger.warning("AddSeriesCommand.undo: chart '%s' or its added series not found", self.chart_id)
             self.ui_controller.show_error_message(
                 "Undo Error", "Couldn't undo adding the series: the chart or the series is no longer in the project.")
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
 
         self._fill_targets = chart.fill_targets()
         # Keep the series the chart held: later undos may have changed a copy of ours.
@@ -73,7 +73,9 @@ class AddSeriesCommand(Command):
 
     @override
     def redo(self) -> CommandResult:
-        return self.execute()
+        result = self.execute()
+        # execute() only fails before it changes anything, so the command can be redone later.
+        return CommandResult.ABORTED if result is CommandResult.FAILURE else result
 
     @override
     def cleanup(self) -> None:

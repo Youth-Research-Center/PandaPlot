@@ -184,7 +184,8 @@ class ConvertSeriesToFitCommand(Command):
                 "found=%s, removed_series set=%s, series_index=%s)",
                 self.chart_id, chart is not None, self.removed_series is not None, self.series_index,
             )
-            return CommandResult.FAILURE
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo converting the series to a fit: the chart or the fit is no longer in the project.")
+            return CommandResult.ABORTED
 
         chart.data_series[self.series_index] = copy.deepcopy(self.removed_series)
         chart.update_modified_time()
@@ -215,7 +216,9 @@ class ConvertSeriesToFitCommand(Command):
             )
             if guard is not None:
                 return guard
-        return self.execute()
+        result = self.execute()
+        # execute() only fails before it changes anything, so the command can be redone later.
+        return CommandResult.ABORTED if result is CommandResult.FAILURE else result
 
     @override
     def cleanup(self) -> None:

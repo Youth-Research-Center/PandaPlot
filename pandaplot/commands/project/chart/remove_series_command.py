@@ -73,7 +73,8 @@ class RemoveSeriesCommand(Command):
                 "RemoveSeriesCommand.undo: cannot undo for chart '%s' (chart found=%s, removed_series_data set=%s)",
                 self.chart_id, chart is not None, self.removed_series_data is not None,
             )
-            return CommandResult.FAILURE
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo removing the series: the chart is no longer in the project.")
+            return CommandResult.ABORTED
 
         # Re-create and insert at original position
         series = copy.deepcopy(self.removed_series_data)
@@ -91,7 +92,9 @@ class RemoveSeriesCommand(Command):
 
     @override
     def redo(self) -> CommandResult:
-        return self.execute()
+        result = self.execute()
+        # execute() only fails before it changes anything, so the command can be redone later.
+        return CommandResult.ABORTED if result is CommandResult.FAILURE else result
 
     @override
     def cleanup(self) -> None:

@@ -334,12 +334,13 @@ class ApplyFitCommand(Command):
     def undo(self) -> CommandResult:
         chart = self._chart_finder.find(self.chart_id)
 
-        if chart is None or self.added_index is None:
+        if chart is None or self.added_index is None or self.added_index >= len(chart.data_series):
             self.logger.warning(
                 "ApplyFitCommand.undo: cannot undo for chart '%s' (chart found=%s, added_index set=%s)",
                 self.chart_id, chart is not None, self.added_index is not None,
             )
-            return CommandResult.FAILURE
+            self.ui_controller.show_error_message("Undo Error", "Couldn't undo adding the fit: the chart or the fit is no longer in the project.")
+            return CommandResult.ABORTED
 
         chart.remove_data_series(self.added_index)
 
@@ -378,7 +379,9 @@ class ApplyFitCommand(Command):
             )
             if guard is not None:
                 return guard
-        return self.execute()
+        result = self.execute()
+        # execute() only fails before it changes anything, so the command can be redone later.
+        return CommandResult.ABORTED if result is CommandResult.FAILURE else result
 
     @override
     def cleanup(self) -> None:

@@ -243,7 +243,7 @@ class AnalyzeChartSeriesCommand(Command):
         try:
             project = get_current_project(self.app_context)
             if not self.result_dataset_id or project is None:
-                return CommandResult.FAILURE
+                return CommandResult.ABORTED
             dataset = project.find_item(self.result_dataset_id)
             remove_result_dataset(self.app_state, self.result_dataset_id)
             if isinstance(dataset, Dataset):

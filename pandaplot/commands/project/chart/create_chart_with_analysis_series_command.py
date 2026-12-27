@@ -78,13 +78,13 @@ class CreateChartWithAnalysisSeriesCommand(Command):
     @override
     def undo(self) -> CommandResult:
         if self._composite is None:
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
         return self._composite.undo()
 
     @override
     def redo(self) -> CommandResult:
         if self._composite is None:
-            return CommandResult.FAILURE
+            return CommandResult.ABORTED
         return self._composite.redo()
 
     @override
