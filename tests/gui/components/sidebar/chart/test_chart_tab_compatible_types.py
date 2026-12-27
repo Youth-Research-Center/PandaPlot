@@ -95,7 +95,7 @@ def test_mixed_scatter_and_vector_series_disables_bar():
     a VECTOR series must show Bar as DISABLED, even though a plain
     Scatter chart alone (no VECTOR series) allows Bar -- see
     `test_scatter_chart_still_allows_switching_to_bar` above. Before the
-    fix, `_update_chart_type_compatibility` consulted only the chart's
+    fix, `update_chart_type_compatibility` consulted only the chart's
     nominal type (`compatible_chart_types(ChartType.SCATTER)`, which
     includes Bar) and ignored the actual VECTOR series present, so this
     test would have failed by asserting Bar was enabled when it should

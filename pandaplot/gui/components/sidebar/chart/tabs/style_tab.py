@@ -1660,6 +1660,23 @@ class StyleTab(QWidget):
         dataset = project.find_item(series.dataset_id) if project else None
         return resolve_series_column(dataset, series.y_column_id, series.y_column) or ""
 
+    def _series_chip_label(self, series: DataSeries) -> str:
+        if series.is_fit:
+            return series.label
+        return series.label or f"{series.dataset_id}:{self._series_y_name(series)}"
+
+    def refresh_series_label(self, index: int) -> None:
+        """Show the current name of the series at `index` of the series list, without reloading any control."""
+        series = self._data_series[index]
+        self.style_series_chips.setItemText(self.style_series_chips.findData(index), self._series_chip_label(series))
+        # The selected series is not among its own fill targets.
+        fill_target = self.fill_to_control.findData(index)
+        if fill_target >= 0:
+            self.fill_to_control.setItemText(fill_target, self._fill_target_label(index))
+
+    def _fill_target_label(self, index: int) -> str:
+        return self._data_series[index].label or f"Series {index + 1}"
+
     def set_series_list(self, data_series: list["DataSeries"], selected_index: int = 0) -> None:
         """Sync `style_series_chips` with the same combined series list
         (including FIT-type entries) the Data tab's cards are built from,
@@ -1683,13 +1700,8 @@ class StyleTab(QWidget):
         """
         self._data_series = list(data_series)
         previous_value = self.style_series_chips.currentValue()
-        chip_items = [("Chart", "chart"), ("Axes", "axes")]
-        for index, series in enumerate(data_series):
-            if series.is_fit:
-                label = series.label
-            else:
-                label = series.label or f"{series.dataset_id}:{self._series_y_name(series)}"
-            chip_items.append((label, index))
+        chip_items: list[tuple[str, object]] = [("Chart", "chart"), ("Axes", "axes")]
+        chip_items += [(self._series_chip_label(series), index) for index, series in enumerate(data_series)]
 
         self.style_series_chips.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
         self.style_series_chips.clear()
@@ -1903,7 +1915,7 @@ class StyleTab(QWidget):
         for idx, other in enumerate(self._data_series):
             if idx == current_index:
                 continue
-            label = other.label or f"Series {idx + 1}"
+            label = self._fill_target_label(idx)
             if self.app_context is None:
                 self.fill_to_control.addItem(label, idx)
             else:
@@ -2651,14 +2663,19 @@ class StyleTab(QWidget):
         self.fill_range_enabled_toggle.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
         self._fill_points = self._resolve_fill_points(series)
         point_count = max(len(self._fill_points[0]), 1) if self._fill_points is not None else 1
-        for row_widget, *_ in self.fill_section_rows:
+        sections = [(start + 1, point_count if end < 0 else end + 1) for start, end in getattr(style, "fill_sections", [])]
+        # Reuse the rows, so that a field keeps the focus when its series is loaded again.
+        for row_widget, *_ in self.fill_section_rows[len(sections):]:
             self.fill_sections_layout.removeWidget(row_widget)
             row_widget.hide()
             row_widget.deleteLater()
-        self.fill_section_rows.clear()
-        sections = getattr(style, "fill_sections", [])
-        for start, end in sections:
-            self._add_fill_section(start + 1, point_count if end < 0 else end + 1)
+        del self.fill_section_rows[len(sections):]
+        for (_, start_spin, _, end_spin, _), (start, end) in zip(self.fill_section_rows, sections, strict=False):
+            for spin, value in ((start_spin, start), (end_spin, end)):
+                spin.setRange(1, point_count)
+                spin.setValue(value)
+        for start, end in sections[len(self.fill_section_rows):]:
+            self._add_fill_section(start, end)
         self._update_fill_range_labels()
         self._update_fill_controls_visibility()
 
@@ -3076,57 +3093,7 @@ class StyleTab(QWidget):
     def _on_chart_style_field_changed(self):
         if self._chart is None or self._updating_controls:
             return
-        config = self._chart.config
-        config.title_font_size = self.title_font_size_spin.value()
-        config.subtitle_font_size = self.subtitle_font_size_spin.value()
-        config.title_font_family = self.title_font_family_combo.currentValue()
-        config.subtitle_font_family = self.subtitle_font_family_combo.currentValue()
-        config.chart_padding = self.chart_padding_spin.value()
-        config.chart_padding_w = self.chart_padding_w_spin.value()
-        config.chart_padding_h = self.chart_padding_h_spin.value()
-        config.title_padding = self.title_padding_spin.value()
-        config.main_title_padding = self.main_title_padding_spin.value()
-        config.top_margin = self.top_margin_spin.value()
-        config.title_bold = self.title_bold_check.isChecked()
-        config.title_italic = self.title_italic_check.isChecked()
-        config.subtitle_bold = self.subtitle_bold_check.isChecked()
-        config.subtitle_italic = self.subtitle_italic_check.isChecked()
-        config.title_color = self.title_color_row.currentColor()
-        config.subtitle_match_title_color = self.subtitle_match_title_toggle.isChecked()
-        config.subtitle_color = self.subtitle_color_row.currentColor()
-        self._chart.style.figure_background_color = (
-            None if self.figure_bg_transparent_toggle.isChecked()
-            else self.figure_bg_color_row.currentColor()
-        )
-        self._chart.style.axes_background_color = (
-            None if self.axes_bg_transparent_toggle.isChecked()
-            else self.axes_bg_color_row.currentColor()
-        )
-        config.width_cm, config.height_cm = self._size_from_controls()
-        config.dpi = self._dpi_from_controls()
-
-        for prefix in ("x", "y", "y2"):
-            axis_form = self.axes_style_forms[prefix]
-            axis = getattr(config, prefix)
-            axis.font_size = axis_form["font_size_spin"].value()
-            axis.font_family = axis_form["font_family_combo"].currentValue()
-            axis.title_bold = axis_form["bold_check"].isChecked()
-            axis.title_italic = axis_form["italic_check"].isChecked()
-            axis.label_color = axis_form["color_row"].currentColor()
-            if axis_form["match_x_toggle"] is not None:
-                axis.match_x_label_color = axis_form["match_x_toggle"].isChecked()
-            axis.label_rotation = axis_form["rotation_spin"].value()
-            axis.tick_label_font_size = axis_form["tick_font_size_spin"].value()
-            axis.tick_label_font_family = axis_form["tick_font_family_combo"].currentValue()
-            axis.tick_label_bold = axis_form["tick_bold_check"].isChecked()
-            axis.tick_label_italic = axis_form["tick_italic_check"].isChecked()
-            axis.tick_label_color = axis_form["tick_color_row"].currentColor()
-            axis.tick_label_rotation = axis_form["tick_rotation_spin"].value()
-            axis.spine_color = axis_form["spine_color_row"].currentColor()
-            axis.major_tick_color = axis_form["major_tick_color_row"].currentColor()
-            axis.minor_tick_color = axis_form["minor_tick_color_row"].currentColor()
-            if axis_form["match_x_colors_toggle"] is not None:
-                axis.match_x_colors = axis_form["match_x_colors_toggle"].isChecked()
+        self.apply_chart_style_to(self._chart)
         self.configChanged.emit()
 
     # -- Theme ----------------------------------------------------------------

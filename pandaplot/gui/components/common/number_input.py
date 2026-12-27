@@ -84,6 +84,10 @@ class NumberInput(QFrame):
     convert it as it leaves the widget.
     """
 
+    # The user pressed Enter or left the field. Emitted after the text was
+    # clamped into range, so after any `valueChanged` that caused.
+    editingFinished = Signal()
+
     def __init__(
         self,
         parent: QWidget | None = None,
@@ -127,7 +131,7 @@ class NumberInput(QFrame):
         # which would otherwise draw a second box inside the field.
         self._edit.setStyleSheet("QLineEdit { background: transparent; border: none; padding: 0 6px; }")
         self._edit.installEventFilter(self)
-        self._edit.editingFinished.connect(self._commit_text)
+        self._edit.editingFinished.connect(self._on_editing_finished)
         self._edit.textEdited.connect(self._on_text_edited)
         # QWidget.setTabOrder() ignores a NoFocus widget. TabFocus only, so a click on a step button or the suffix does
         # not move focus into the field. Set before the proxy, because setFocusPolicy() also changes the proxy's policy.
@@ -237,6 +241,21 @@ class NumberInput(QFrame):
     def cleanText(self) -> str:
         """The field's text without the unit."""
         return self._edit.text()
+
+    def discard_pending_text(self) -> bool:
+        """Show the value again if the field shows text that is not (yet) its value.
+
+        Such text, for example nothing or a number out of range, is otherwise
+        dropped or clamped when the field is left.
+
+        Returns:
+            Whether there was such text.
+        """
+        showing_mixed = bool(self._mixed_text) and self._edit.text() == self._mixed_text
+        if showing_mixed or not self._has_unusable_text():
+            return False
+        self._refresh_display()
+        return True
 
     def sizeHint(self) -> QSize:
         """A compact field: room for the buttons and about eight digits."""
@@ -461,6 +480,10 @@ class NumberInput(QFrame):
         """Whether the field shows text that is not (or is out of range for) the value."""
         parsed = self._parse(self._edit.text())
         return parsed is None or not self._minimum <= parsed <= self._maximum
+
+    def _on_editing_finished(self) -> None:
+        self._commit_text()
+        self.editingFinished.emit()
 
     def _commit_text(self) -> None:
         """On leaving the field: clamp and reformat the text, or restore the value."""

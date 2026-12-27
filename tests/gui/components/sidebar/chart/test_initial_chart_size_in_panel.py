@@ -77,22 +77,17 @@ def test_panel_shows_the_initial_size(shown):
     _assert_same_size(shown.panel.style_tab._size_from_controls(), size)
 
 
-@pytest.mark.parametrize("action", ["apply", "revert"])
-def test_apply_and_revert_keep_the_initial_size(shown, action):
+def test_undoing_an_edit_keeps_the_initial_size(shown):
     size = shown.wait_for_size()
     shown.panel.chart_tab.title_edit.setText("Edited")
 
-    if action == "apply":
-        shown.panel._on_apply()
-        _assert_same_size(shown.size(), size)
-        for _ in range(2):
-            assert shown.executor.undo()
-            assert shown.size() == size
-            assert shown.executor.redo()
-            _assert_same_size(shown.size(), size)
+    _assert_same_size(shown.size(), size)
+    for _ in range(2):
         assert shown.executor.undo()
-    else:
-        shown.panel._on_reset()
+        assert shown.size() == size
+        assert shown.executor.redo()
+        _assert_same_size(shown.size(), size)
+    assert shown.executor.undo()
 
     assert shown.size() == size
     _assert_same_size(shown.panel.style_tab._size_from_controls(), size)
@@ -130,23 +125,28 @@ def test_sizing_is_announced_once_without_an_undo_step_or_a_modified_project(qtb
     assert sized_draws == [shown.tab.chart_editor]
     assert not shown.context.app_state.is_modified
     assert not shown.executor.can_undo()
-    assert not shown.panel._has_unsaved_changes
+    shown.panel._on_any_tab_config_changed()
+    assert not shown.executor.can_undo()
 
 
-def test_unapplied_edits_survive_the_initial_size_and_can_still_be_reverted(shown):
+def test_an_edit_made_before_the_initial_size_survives_it_and_can_be_undone(shown):
     title = shown.chart.config.title
-    shown.panel.chart_tab.title_edit.setText("Unapplied")
-    shown.panel.chart_tab.title_edit.setCursorPosition(3)
+    edit = shown.panel.chart_tab.title_edit
+    edit.setText("Early")
+    assert shown.size() == (None, None)
+    edit.setCursorPosition(3)
 
     size = shown.wait_for_size()
 
-    assert shown.chart.config.title == "Unapplied"
-    assert shown.panel.chart_tab.title_edit.text() == "Unapplied"
-    assert shown.panel.chart_tab.title_edit.cursorPosition() == 3
-    assert shown.panel._has_unsaved_changes
-    shown.panel._on_reset()
-    assert shown.chart.config.title == title
-    assert shown.size() == size
+    assert (shown.chart.config.title, edit.text(), edit.cursorPosition()) == ("Early", "Early", 3)
+    edit.insert("!")
+    assert shown.chart.config.title == "Ear!ly"
+    assert len(shown.executor.undo_stack) == 1, "getting a size must not end the edit"
+    for _ in range(2):
+        assert shown.executor.undo()
+        assert (shown.chart.config.title, shown.size()) == (title, size)
+        assert shown.executor.redo()
+        assert (shown.chart.config.title, shown.size()) == ("Ear!ly", size)
 
 
 def test_size_set_when_an_empty_chart_gets_its_first_series(qtbot):
@@ -159,7 +159,7 @@ def test_size_set_when_an_empty_chart_gets_its_first_series(qtbot):
     size = env.wait_for_size()
 
     _assert_same_size(env.panel.style_tab._size_from_controls(), size)
-    env.panel._on_apply()
+    env.panel.style_tab.title_font_size_spin.setValue(23)
     _assert_same_size(env.size(), size)
 
 

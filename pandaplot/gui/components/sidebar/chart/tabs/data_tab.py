@@ -61,14 +61,9 @@ class DataTab(QWidget):
     read-only detail row) without being selected.
     """
 
-    # Emitted once per committed edit of the chart, after the model was
-    # written: the panel marks itself dirty and publishes CHART_UPDATED, so
-    # the chart redraws.
+    # Emitted once per edit of the chart, after the model was written: the
+    # panel records it as an undo step, which also redraws the chart.
     configChanged = Signal()
-    # Emitted on every keystroke in the label field: marks the panel dirty
-    # without the redraw that `configChanged` causes. The label itself is
-    # written, with `configChanged`, once editing finishes (`_on_label_committed`).
-    dirtyOnly = Signal()
     # Emitted whenever a series/fit becomes the selected entry -- consumed by
     # the panel to drive `StyleTab.set_selected(kind, obj)`.
     seriesSelected = Signal(str, object)
@@ -92,10 +87,10 @@ class DataTab(QWidget):
         self.current_chart = None  # Current Chart object being edited
         self.datasets: list = []
         self._updating_controls: bool = False  # Guard to prevent feedback loops
-        self._pending_label: str = ""  # Buffer while user types label
-        # Reference to the expanded card's Y1/Y2 badge QLabel (and the design
-        # tokens it was last styled with), so a live series Y-axis edit can
-        # restyle it in place. See _on_series_y_axis_changed.
+        # References to the selected card's title and Y1/Y2 badge QLabels (and
+        # the design tokens the badge was last styled with), so a live edit
+        # can update them in place. See _refresh_selected_card_header.
+        self._expanded_card_title: QLabel | None = None
         self._expanded_card_y_axis_badge: QLabel | None = None
         self._expanded_card_y_axis_badge_tokens: dict = {}
         # Index into chart.data_series (fits included) of the entry currently
@@ -321,9 +316,7 @@ class DataTab(QWidget):
         self.confidence_upper_column_combo.currentIndexChanged.connect(self._on_confidence_column_changed)
         self.error_asymmetric_check.toggled.connect(self._on_error_symmetry_toggled)
         self.series_type_combo.currentIndexChanged.connect(self._on_series_type_changed)
-        # Defer label persistence to editingFinished to avoid disruptive refresh while typing
-        self.series_label_edit.textChanged.connect(self._on_label_typing)
-        self.series_label_edit.editingFinished.connect(self._on_label_committed)
+        self.series_label_edit.textChanged.connect(self._on_label_changed)
 
     # -- Selection / accordion -------------------------------------------
 
@@ -334,16 +327,11 @@ class DataTab(QWidget):
         card's accordion open/closed state (`_expanded_card_indices`) -- see
         `_toggle_card_expanded` for that purely-visual toggle.
 
-        A label field that still has the focus gives it up first, which
-        commits its text: rebuilding the cards takes the focus away anyway,
-        and would then write the text to the newly selected entry.
-
         `index` is a plain `chart.data_series` index -- FIT-type entries
         live inline in that list (#304), so there is no more separate
         fit-index space to split on; `seriesSelected` always carries
         ("series", obj) regardless of the entry's own series_type (the
         Style tab dispatches on `obj.series_type` itself, per Task 8)."""
-        self.series_label_edit.clearFocus()
         self._expanded_series_index = index
         self._expanded_card_indices.add(index)
         self._rebuild_series_cards()
@@ -404,6 +392,8 @@ class DataTab(QWidget):
             else:
                 card = self._build_collapsed_series_row(series, index, tokens)
             self._series_cards_layout.addWidget(card)
+            # Shown now instead of by the layout's queued event, so that a field in the form can take the focus back.
+            card.show()
 
         self.seriesListChanged.emit(self.current_chart.data_series)
         self.axesRefreshRequested.emit()
@@ -641,9 +631,9 @@ class DataTab(QWidget):
         title_label = QLabel(self._series_display_name(series))
         title_label.setStyleSheet(f"font-weight: 600; color: {tokens.get('text_primary', '#000')};")
         header.addWidget(title_label, 1)
-        # Keep a reference so _on_series_y_axis_changed can refresh this
-        # badge in place on a live Y-axis edit, without a full card rebuild
-        # (see that method's docstring for why a rebuild is unsafe there).
+        # Keep references so that _refresh_selected_card_header can update
+        # the title and badge in place on a live edit.
+        self._expanded_card_title = title_label
         badge = self._build_y_axis_badge(series.y_axis, tokens)
         self._expanded_card_y_axis_badge = badge
         self._expanded_card_y_axis_badge_tokens = tokens
@@ -823,11 +813,20 @@ class DataTab(QWidget):
 
     # -- Live field edits -----------------------------------------------
 
+    def _refresh_selected_card_header(self, series: DataSeries) -> None:
+        """Update the selected card's title and Y axis badge in place after an edit in its form.
+
+        Not with `_rebuild_series_cards()`: that takes the form, with the
+        control that is being used, out of the card and puts it back, so the
+        control would lose the focus in the middle of its own signal.
+        """
+        if self._expanded_card_title is not None:
+            self._expanded_card_title.setText(self._series_display_name(series))
+        if self._expanded_card_y_axis_badge is not None:
+            self._apply_y_axis_badge_style(self._expanded_card_y_axis_badge, series.y_axis, self._expanded_card_y_axis_badge_tokens)
+
     def _on_series_config_changed(self) -> None:
         """Handle dataset / column configuration changes for the selected series.
-
-        Label changes are intentionally deferred to editingFinished handled by
-        _on_label_committed to avoid disruptive list refresh while typing.
 
         The Y axis is handled separately by `_on_series_y_axis_changed`
         (wired directly to `series_y_axis_control.currentValueChanged`) --
@@ -894,24 +893,8 @@ class DataTab(QWidget):
         # this edit.)
         self.seriesSelected.emit("series", series)
 
-        # Re-apply the expanded card's own Y1/Y2 badge style too. Since this
-        # handler never changes y_axis (see _on_series_y_axis_changed for
-        # that), this is a harmless no-op re-sync rather than a real badge
-        # update -- kept here only so the badge stays correct if some future
-        # edit path ever does touch y_axis from this handler.
-        # Deliberately NOT calling `_rebuild_series_cards()` from this
-        # handler: that tears down and rebuilds the card list, including
-        # detaching/reattaching `_series_form_widget` (which hosts the
-        # very control that triggered this handler) - the same
-        # reentrancy hazard already fixed once for live-edit handlers
-        # touching the reparented series form widget. Updating the
-        # existing badge label in place avoids that entirely.
-        if getattr(self, "_expanded_card_y_axis_badge", None) is not None:
-            self._apply_y_axis_badge_style(
-                self._expanded_card_y_axis_badge,
-                series.y_axis,
-                getattr(self, "_expanded_card_y_axis_badge_tokens", {}),
-            )
+        # An unlabelled series is named after its dataset and Y column.
+        self._refresh_selected_card_header(series)
 
         self.configChanged.emit()
 
@@ -952,12 +935,7 @@ class DataTab(QWidget):
 
         self.axesRefreshRequested.emit()
         self.seriesSelected.emit("series", series)
-        if getattr(self, "_expanded_card_y_axis_badge", None) is not None:
-            self._apply_y_axis_badge_style(
-                self._expanded_card_y_axis_badge,
-                series.y_axis,
-                getattr(self, "_expanded_card_y_axis_badge_tokens", {}),
-            )
+        self._refresh_selected_card_header(series)
         self.configChanged.emit()
 
     def _apply_manual_fit_edits(self, fit) -> bool:
@@ -1026,11 +1004,7 @@ class DataTab(QWidget):
         fit (see `_apply_manual_fit_edits`) -- for a regular DataSeries
         they're merely pre-staged values read once at conversion time
         (see `_convert_selected_series_to_fit`), so touching them there
-        must be a true no-op. Sharing `_on_series_config_changed` would
-        mark the panel dirty and redraw the chart (via its trailing
-        `configChanged.emit()`) even though no model state actually changed
-        for a series -- this dedicated handler only reacts when a manual
-        fit is actually selected.
+        must be a true no-op.
         """
         if self._updating_controls or not self.current_chart:
             return
@@ -1294,7 +1268,6 @@ class DataTab(QWidget):
             self.series_label_edit.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
             self.series_label_edit.setText(series.label)
             self.series_label_edit.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
-            self._pending_label = series.label
         finally:
             self._updating_controls = previous_guard
 
@@ -1388,46 +1361,23 @@ class DataTab(QWidget):
             self.series_label_edit.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
             self.series_label_edit.setText(fit.label)
             self.series_label_edit.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
-            self._pending_label = fit.label
         finally:
             self._updating_controls = previous_guard
 
-    def _on_label_typing(self, text: str):
-        """Buffer label text while typing, without mutating the model or
-        redrawing the chart on every keystroke.
+    def _on_label_changed(self, text: str) -> None:
+        """Rename the selected entry with every keystroke, on the chart and in the title of its card.
 
-        Marks the panel dirty immediately rather than deferring to
-        editingFinished like the model write itself: Apply starts disabled,
-        and a disabled QPushButton can't take focus, so it could never blur
-        the field to fire editingFinished -- deadlocking Apply as disabled
-        forever. Marking dirty per keystroke breaks that (safe: blockSignals
-        during programmatic population means this only fires on real edits).
-        """
-        self._pending_label = text
-        if not self._updating_controls and self.current_chart:
-            self.dirtyOnly.emit()
-
-    def _on_label_committed(self):
-        """Persist buffered label to model after editing finishes, and
-        redraw the chart if it changed.
-
-        Unlike the old QListWidget-backed list, the label text isn't shown
-        anywhere else while this entry is expanded (its card's title header
-        is only (re)built on the next _rebuild_series_cards call), so no
-        rebuild is needed here to avoid disruptive focus loss while typing.
+        The card list is not rebuilt, because that would take the focus away from the label field.
         """
         if self._updating_controls or not self.current_chart:
             return
         current_row = self._expanded_series_index
         if current_row < 0 or current_row >= len(self.current_chart.data_series):
             return
-        new_label = self._pending_label or self.series_label_edit.text()
-        entry = self.current_chart.data_series[current_row]
-        changed = entry.label != new_label
-        entry.label = new_label
-        self._pending_label = new_label
-        if changed:
-            self.configChanged.emit()
+        series = self.current_chart.data_series[current_row]
+        series.label = text
+        self._refresh_selected_card_header(series)
+        self.configChanged.emit()
 
     def _reset_controls_for_series(self):
         """Reset controls for editing regular data series."""
@@ -1905,18 +1855,16 @@ class DataTab(QWidget):
 
         self._on_series_config_changed()
 
-    # -- Panel-facing lifecycle: load / apply_to / clear / apply_theme ------
+    # -- Panel-facing lifecycle: load / clear / apply_theme ------
 
     def load(self, chart):
         """Load a Chart object's series/fit list into this tab.
 
         Reloading the *same* chart object (e.g. the full-panel refresh that
-        follows every Apply, via `ChartPropertiesPanel._on_chart_updated`'s
-        "chart" branch) preserves the current selection instead of jumping
-        back to the first entry -- otherwise, editing/renaming any series
-        other than the first one and clicking Apply silently moves the live
-        form to series 0, so a second edit on the entry the user thinks is
-        still selected actually edits the wrong one. A different chart
+        follows every undo, via `ChartPropertiesPanel._on_chart_updated`)
+        preserves the current selection instead of jumping back to the first
+        entry -- otherwise the next edit would go to series 0 instead of the
+        entry the user thinks is still selected. A different chart
         object (switching to another chart tab, or the first-ever load)
         still starts at index 0.
 
@@ -1944,20 +1892,6 @@ class DataTab(QWidget):
                 self._updating_controls = previous_guard
         else:
             self.clear()
-
-    def apply_to(self, chart):
-        """Write the selected series' ``y_axis`` and a label still being typed to ``chart``.
-
-        Everything else on this tab is live-written to the model as it is
-        edited. The label is written here too because clicking Apply only
-        finishes editing the field where a clicked button takes the focus
-        (not on macOS). It never creates a series: a chart with no series
-        gets one through "+ Add series".
-        """
-        current_row = self._expanded_series_index
-        if 0 <= current_row < len(chart.data_series):
-            chart.data_series[current_row].y_axis = self._current_y_axis()
-            chart.data_series[current_row].label = self._pending_label
 
     def clear(self):
         """Reset controls to neutral defaults without touching any chart."""

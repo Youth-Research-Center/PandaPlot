@@ -10,7 +10,6 @@ EXPECTED_STORY_NAMES = [
     "ChipRow",
     "Card",
     "ColorSwatchRow",
-    "DirtyFooter",
     "DropDownComboBox",
     "DecimalInput",
     "IntegerInput",

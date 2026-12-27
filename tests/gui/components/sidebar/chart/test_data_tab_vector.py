@@ -154,8 +154,8 @@ def test_refresh_vector_fields_preserves_the_selected_series_u_v_magnitude():
     assert series.style.magnitude_column_id == dataset.column_id("x")
 
 
-def test_apply_to_does_not_create_a_vector_series_on_an_empty_chart():
-    """Applying an empty vector chart never invents a series, even with U/V picked."""
+def test_picking_columns_does_not_create_a_vector_series_on_an_empty_chart():
+    """An empty vector chart never invents a series, even with U/V picked."""
     app_context, project, dataset = _app_context_with_project()
     chart = Chart(name="Vector Chart", chart_type="vector")
     project.add_item(chart)
@@ -169,8 +169,6 @@ def test_apply_to_does_not_create_a_vector_series_on_an_empty_chart():
     tab._on_dataset_changed()
     tab.u_column_combo.setCurrentIndex(tab.u_column_combo.findData(dataset.column_id("u")))
     tab.v_column_combo.setCurrentIndex(tab.v_column_combo.findData(dataset.column_id("v")))
-
-    tab.apply_to(chart)
 
     assert chart.data_series == []
 

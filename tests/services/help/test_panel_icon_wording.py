@@ -25,14 +25,13 @@ def test_no_topic_in_the_full_catalog_has_an_emoji_icon() -> None:
         assert _SIDEBAR_EMOJI_ICON.search(_text(topic)) is None, topic.id
 
 
-def test_chart_properties_topic_describes_apply_and_undo_correctly() -> None:
+def test_chart_properties_topic_describes_undo_without_apply_and_revert() -> None:
     topic = next(t for t in panels.topics() if t.id == PANEL_TOPIC_CHART_PROPERTIES)
     text = _text(topic)
 
-    assert "Apply" in text
-    assert "undo" in text.lower()
-    assert "only take effect" not in text
-    assert "until you click Apply" not in text
+    assert "Every change is its own step in Edit > Undo" in text
+    assert "Apply" not in text
+    assert "Revert" not in text
 
 
 _OLD_BUTTON_AND_PANEL_NAMES = ("📐 Curve Fitting", "♻️ Refresh", "🔍 Reset Zoom", "⇄ Swap X/Y", "🔄 Reset", "📎 Artefacts", "ℹ️ button", "📊 Insert Chart...")

@@ -84,7 +84,7 @@ def test_restore_only_touches_fit_style_fields():
 
 def test_restore_reverts_fit_alpha():
     """Regression: fit opacity (alpha) must be part of the snapshot/restore
-    cycle, same as color and line_width -- otherwise Revert silently leaves
+    cycle, same as color and line_width -- otherwise undo silently leaves
     an opacity edit in place. Post-#304, a fit's opacity is the generic
     DataSeries.alpha field (FitStyle carries no alpha of its own)."""
     chart = _make_chart()
@@ -126,9 +126,8 @@ def test_restore_reverts_fit_label():
 def test_restore_reverts_a_manual_fits_source_and_data_edits():
     """Regression test (PR #309 review): a manually-converted fit's
     dataset/X/Y/confidence source columns and x_data/y_data are editable
-    from the Data tab (#298 follow-up), same as a data series -- Reset
-    (and ApplyChartPropertiesCommand's own undo/redo) must revert those
-    edits too, not just style/label."""
+    from the Data tab (#298 follow-up), same as a data series -- undoing
+    an edit (EditChartCommand) must revert those edits too, not just style/label."""
     chart = _make_chart()
     chart.add_fit_series(
         "ds1", x_data=np.array([1.0, 2.0]), y_data=np.array([3.0, 4.0]),
@@ -176,7 +175,7 @@ def test_snapshot_restore_round_trips_fit_series():
 def test_restore_reverts_fit_line_style():
     """Regression test for a bug that survived until this phase: only
     color/line_width/alpha were snapshotted, so line_style silently kept
-    whatever the user changed it to even after Revert/Cancel."""
+    whatever the user changed it to even after an undo."""
     chart = _make_chart()
     chart.add_fit_series(
         "ds1", x_data=np.array([1.0]), y_data=np.array([2.0]),

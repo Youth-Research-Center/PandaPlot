@@ -68,6 +68,19 @@ Runs several commands as one undo step, all or nothing. When a sub-command fails
 
 A composite shows no message itself, because it cannot tell whether the sub-command already did. A command used in one must report its own failed undo or redo, must not return `FAILURE` after a partial change, and must bring back the item the project held rather than a stale object of its own.
 
+## Merging commands (`Command.merge_with`)
+
+A control such as a text field or slider executes a command with every keystroke or mouse move. To make them one undo step, the executor offers each new command to the one on top of the undo stack: if `merge_with(next_command)` returns `True`, that command now covers both and the new one is dropped. The default returns `False`.
+
+- Merging is only tried right after the first command. Any undo, redo, other command (a save too), or cleared history in between makes the next command a step of its own.
+- A merge clears the redo stack, marks the project modified and announces the changed history like any other command.
+- Commands executed with `track_undo=False` are never merged.
+- After a merge the executor asks `has_no_effect()`. If the merged edits cancel each other out (a letter typed and deleted again), the step is dropped, and the next command starts a new one.
+
+`EditChartCommand` merges commands with the same `session`, which the panel's `EditSession` (`gui/components/sidebar/chart/edit_session.py`) hands out. A session ends with Enter, when the control loses the focus or the slider is released, when another control or series is edited, and whenever the panel loads the chart again.
+
+`EditChartCommand` is the one command whose `execute()` announces less than its `undo()` and `redo()`: `CHART_UPDATED` then comes without `chart`, because the controls already show the edit. With `chart`, panels reload their controls. A chart tab redraws at once for an update with `chart`; for one without it, a chart that takes longer than `IMMEDIATE_REDRAW_SECONDS` (`chart_editor.py`) to draw waits for a pause in the edits and is redrawn once.
+
 ## Command Categories
 
 ### Project Commands (`commands/project/project/`)
@@ -104,7 +117,7 @@ A composite shows no message itself, because it cannot tell whether the sub-comm
 | `CreateChartFromWizardCommand` | Opens `ChartWizard` non-blocking; creates the Chart item asynchronously on the wizard's `finished(Accepted)` signal |
 | `AddSeriesCommand` | Adds a DataSeries to a Chart |
 | `RemoveSeriesCommand` | Removes a DataSeries from a Chart |
-| `ApplyChartPropertiesCommand` | Updates ChartConfiguration (title, labels, grid…) |
+| `EditChartCommand` | Records one edit made in the Chart Properties panel as the chart state before and after it. The panel changes the live chart first, so `execute()` only announces the change |
 
 ### Sketch Commands (`commands/project/sketch/`)
 

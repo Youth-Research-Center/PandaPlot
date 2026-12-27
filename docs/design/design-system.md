@@ -178,9 +178,8 @@ new screens.
 
 ### 4.8 Footer slot
 
-`PanelShell`'s footer is a slot. Chart Properties puts the restyled `DirtyFooter` there; panels with action rows use
-`PanelFooter`. #332 (remove Apply/Revert from Chart Properties) then only has to remove the footer widget. Migration
-does not wait for #332.
+`PanelShell`'s footer is a slot. Panels with action rows use `PanelFooter`. Chart Properties has no footer: every edit is
+an undo step at once (#332).
 
 ### 4.9 Data import stays a single dialog
 
@@ -242,7 +241,7 @@ Visual spec: the handoff step and option id in brackets. Each row is one issue i
 | `CollapsibleSection` | 2d | Caps title, chevron. Optional header toggle, separate from expand/collapse: toggle off shows the header only and hides the card; Space on the switch toggles it, Space/Enter on the header expands/collapses. Optional ghost action ("+ Add series"). Modified dot + Reset ghost (also on hover) only where a panel already has a reset. Expanded state remembered per panel for the session. |
 | `PanelForm` | Step 6 + 7.2 | Rows `field`, `bare_field`, `inline`, `pair`, `help`, `sub`, `widget`; two modes in one `QGridLayout`. Row gap = density `row_gap` + 2 (8 at Default), label gap 3. |
 | Underline tabs | 2j | Hover underline `border_control`, selected accent underline, focus and disabled states, `border_subtle` hairline on the pane, scroll buttons on overflow (replaces the Chart Properties combo fallback). |
-| `PanelShell`, `PanelFooter`, `DirtyFooter` | 2m | Header (title 13/12 600, help, close), scroll body (body padding 10, section gap 12) with a divider once scrolled, footer slot with a `border_subtle` top border. Clean state: secondary disabled, primary `accent_disabled`. Status text hidden below 300 px. `main_layout` stays the body layout so existing panel code keeps working. |
+| `PanelShell`, `PanelFooter` | 2m | Header (title 13/12 600, help, close), scroll body (body padding 10, section gap 12) with a divider once scrolled, footer slot with a `border_subtle` top border. Clean state: secondary disabled, primary `accent_disabled`. Status text hidden below 300 px. `main_layout` stays the body layout so existing panel code keeps working. |
 | `DialogScaffold` | 2p | Title 15/12 600, margins 14, footer with `border_subtle` top border and platform button order (`QDialogButtonBox` order). Validation: `danger` field border, inline message, primary disabled until valid. |
 | `PRailTabs`, `PNavDialog` | 2l, 2q | Rail on `bg_inset`, rows `control_h`, selected `accent_sel_bg/text`. Settings only. |
 | `PStepDialog` | 2r | On `PWizard` (4.5). Footer: Back (secondary, left) · Cancel · Next/Finish. Step dots 16 px: done = accent fill ✓, current = `accent_sel_bg` + accent border, todo = `border_control`. Completed steps are clickable; a step error blocks Next. |
@@ -372,7 +371,7 @@ Prerequisites already filed: **#585** (deleted `P*` widgets stay subscribed; fix
 | DS-25 | `CollapsibleSection` (header toggle, ghost action, modified/Reset); `SectionHeader` QSS role | DS-18, DS-24 |
 | DS-26 | `PanelForm` with stacked and side-by-side modes | DS-24 |
 | DS-27 | Underline tab variant with overflow scrolling | DS-11 |
-| DS-28 | `PanelShell`, `PanelFooter`, restyled `DirtyFooter` | DS-13, DS-25 |
+| DS-28 | `PanelShell`, `PanelFooter` | DS-13, DS-25 |
 | DS-29 | `DialogScaffold` | DS-13, DS-16 |
 | DS-30 | `PRailTabs` and `PNavDialog` | DS-29 |
 | DS-31 | `PStepDialog` on `PWizard` with one shared step rail and footer | DS-29 |
@@ -396,7 +395,7 @@ Space/Enter. Panels touching the same files as per-tab context work (#542, #548,
 |---|---|---|---|
 | DS-36 | 01 Project Explorer | Project info row (name + "Unsaved project"); selected tree row `accent_sel_bg/text` 600 | |
 | DS-37 | 02 Search Notes | Aa / W / .* toggle chips (selected `accent_sel_bg` + accent border); search highlight colours to tokens | DS-19 |
-| DS-38 | Chart Properties shell | Underline tabs replace the combo fallback; one scroll body (no nested `QScrollArea` per tab); `DirtyFooter` in the shell footer | DS-27 |
+| DS-38 | Chart Properties shell | Underline tabs replace the combo fallback; one scroll body (no nested `QScrollArea` per tab); no footer | DS-27 |
 | DS-39 | 03 Chart Properties · Chart | | DS-38 |
 | DS-40 | 04 Data (a): series list and cards | "+ Add series" ghost action in the section header; series header row with ↑ ↓ × icon buttons | DS-38 |
 | DS-41 | 04 Data (b): series detail form | "Error bars" and "Confidence band" sub-groups | DS-40 |
@@ -473,7 +472,6 @@ downloading"; Cancel stops downloads; primary "Import N images", disabled when N
 ## 10. Out of scope
 
 - Image gallery redesign (options 1c/1d): a later design pass.
-- Removing Apply/Revert from Chart Properties: #332 (footer slot keeps it simple).
 - Panel content changes beyond 7.4; new panel features.
 - Moving the Storybook onto `pyside6-storybook`: #580, parked until this milestone closes.
 - Native file and colour pickers (`QFileDialog`, `QColorDialog`) stay native.

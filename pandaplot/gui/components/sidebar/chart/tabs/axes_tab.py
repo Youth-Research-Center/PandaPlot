@@ -1,8 +1,10 @@
 """Axes tab: X/Y1/Y2/Z chip switcher over per-axis scale/limits/ticks/grid forms."""
 import copy
 import math
+from typing import override
 
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QGridLayout,
     QLabel,
@@ -68,6 +70,8 @@ class AxesTab(QWidget):
         super().__init__(parent)
         self.app_context = app_context
         self._chart = None
+        # The chart of the last load(); `_chart` can already be the next one by then.
+        self._loaded_chart = None
         self._updating_controls = False
         # Whether the user has ever actually typed into the colorbar label
         # field for the currently loaded chart -- distinguishes "never
@@ -473,8 +477,8 @@ class AxesTab(QWidget):
         form["color_vmax_spin"].setValue(config.color_vmax)
         self._update_color_scale_controls()
 
-    def _show_axis_form(self, prefix: str):
-        """Show only the selected axis's form, hiding the other two."""
+    def _show_axis_form(self, prefix: object | None):
+        """Show only the selected axis's form, hiding the others."""
         for key, form in self.axes_forms.items():
             form["widget"].setVisible(key == prefix)
 
@@ -685,11 +689,8 @@ class AxesTab(QWidget):
         self.view_card.setVisible(is_3d)
         # A chip the chart type just removed can't stay selected -- e.g.
         # switching a 3-D chart back to a 2-D type while its Z form is
-        # showing would otherwise leave the (now unreachable) Z form on
-        # screen with no chip highlighted.
-        if self.axis_chips.currentValue() not in [value for _, value in items]:
-            self.axis_chips.setCurrentValue("x")
-            self._show_axis_form("x")
+        # showing. setItems() falls back to X then, so show its form too.
+        self._show_axis_form(self.axis_chips.currentValue())
 
     def _write_axis_config(self, prefix: str, config: ChartConfig):
         """Write one axis form's widget values into `config`'s AxisConfig
@@ -787,24 +788,39 @@ class AxesTab(QWidget):
     def _on_field_changed(self):
         if self._chart is None or self._updating_controls:
             return
-        config = self._chart.config
+        self._write_config(self._chart.config)
+        self.configChanged.emit()
+
+    def _write_config(self, config: ChartConfig):
+        """Write every control of this tab into `config`."""
         for prefix in _AXIS_PREFIXES:
             self._write_axis_config(prefix, config)
         config.view_elev = self.view_elev_spin.value()
         config.view_azim = self.view_azim_spin.value()
         self._write_color_axis_config(config)
-        self.configChanged.emit()
 
     def _publish_if_changed(self):
         """Write the controls to the chart like `_on_field_changed`, but publish only if that changed the chart."""
         if self._chart is None or self._updating_controls:
             return
         before = copy.deepcopy(self._chart.config)
-        self.apply_to(self._chart)
+        self._write_config(self._chart.config)
         if self._chart.config != before:
             self.configChanged.emit()
 
+    @override
+    def showEvent(self, event: QShowEvent) -> None:
+        """Catch up with edits on the other tabs that moved an Auto axis' range."""
+        super().showEvent(event)
+        if self._chart is not None:
+            for prefix in _AXIS_PREFIXES:
+                if self.axes_forms[prefix]["auto_toggle"].isChecked():
+                    self._refresh_range_display(prefix)
+
     def load(self, chart):
+        """Show `chart`'s settings, keeping the chosen axis if the same chart is loaded again."""
+        same_chart = chart is self._loaded_chart
+        self._loaded_chart = chart
         previous_guard = self._updating_controls
         self._updating_controls = True
         self._chart = chart
@@ -823,20 +839,15 @@ class AxesTab(QWidget):
                     self._refresh_range_display(prefix)
             self._read_color_axis_config(chart.config)
             self.refresh_axis_chips(chart)
-            self._show_axis_form("x")
-            self.axis_chips.setCurrentValue("x")
+            if not same_chart:
+                self.axis_chips.setCurrentValue("x")
+                self._show_axis_form("x")
         finally:
             self._updating_controls = previous_guard
 
-    def apply_to(self, chart):
-        for prefix in _AXIS_PREFIXES:
-            self._write_axis_config(prefix, chart.config)
-        chart.config.view_elev = self.view_elev_spin.value()
-        chart.config.view_azim = self.view_azim_spin.value()
-        self._write_color_axis_config(chart.config)
-
     def clear(self):
         self._chart = None
+        self._loaded_chart = None
         previous_guard = self._updating_controls
         self._updating_controls = True
         try:

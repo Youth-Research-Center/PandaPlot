@@ -21,6 +21,11 @@ class CommandExecutor:
         self.redo_stack: list[Command] = []
         self.max_undo_levels = max(1, max_undo_levels)
 
+        # The command execute_command() put on (or merged into) the undo stack,
+        # as long as nothing else was executed, undone or redone since. Only
+        # this command may take over the next one (see Command.merge_with).
+        self._merge_target: Command | None = None
+
         # Called after a command that marks_project_modified() succeeds; wired
         # by app.py to AppState.mark_modified.
         self.on_project_modified = on_project_modified
@@ -114,6 +119,23 @@ class CommandExecutor:
                 self._safe_cleanup(stale_command)
             self.redo_stack.clear()
 
+    def _merge_into_top(self, command: Command) -> bool:
+        """Let the top of the undo stack take over `command`, which was just executed.
+
+        If the two cancel each other out, no step is left. The next command then starts a new one.
+        """
+        target = self._merge_target
+        if target is None or not self.undo_stack or self.undo_stack[-1] is not target:
+            return False
+        if not target.merge_with(command):
+            return False
+        self.logger.debug("Merged command into the previous undo step: %s", command.__class__.__name__)
+        self._safe_cleanup(command)
+        if target.has_no_effect():
+            self._merge_target = None
+            self._safe_cleanup(self.undo_stack.pop())
+        return True
+
     def record_completed(self, command: Command) -> None:
         """Add a command to the undo history once its work, started earlier in execute(), has finished.
 
@@ -121,6 +143,7 @@ class CommandExecutor:
         occupies_undo_slot(), so a dispatch that fails later leaves the history
         alone, and calls this after its change was made.
         """
+        self._merge_target = None
         self._push_undo(command)
         self._clear_redo()
         self._notify_history_changed()
@@ -128,6 +151,9 @@ class CommandExecutor:
     def execute_command(self, command: Command, *, track_undo: bool = True) -> bool:
         """
         Execute a command instance directly.
+
+        If the command before it, still on top of the undo stack, can take it
+        over (Command.merge_with), the two become one undo step.
 
         Args:
             command (Command): Command instance to execute
@@ -159,16 +185,18 @@ class CommandExecutor:
                 self.logger.warning("Command execution failed: %s", command_name)
                 return False
 
-            if command.occupies_undo_slot():
-                if track_undo:
-                    self._push_undo(command)
+            if not track_undo or not command.occupies_undo_slot():
+                self._merge_target = None
+            elif not self._merge_into_top(command):
+                self._push_undo(command)
+                self._merge_target = command
 
-                # Clear redo stack since we executed a new command -- even
-                # one not itself pushed onto the undo stack (track_undo=False)
-                # still changed project state, so a stale redo-stack entry
-                # recorded before it may no longer be valid to replay.
-                if command.invalidates_redo():
-                    self._clear_redo()
+            # Clear redo stack since we executed a new command -- even one not
+            # itself pushed onto the undo stack (track_undo=False) or merged
+            # into the step before it still changed project state, so a stale
+            # redo-stack entry recorded before it may no longer be valid to replay.
+            if command.occupies_undo_slot() and command.invalidates_redo():
+                self._clear_redo()
 
             self._notify_project_modified(command)
             self.logger.info("Successfully executed command: %s", command_name)
@@ -182,6 +210,7 @@ class CommandExecutor:
             self._recover_from_failure(command, "execute")
             return False
         except Exception:
+            self._merge_target = None
             self.logger.exception("Error executing command '%s'", command.__class__.__name__)
             self.logger.debug("Command execution failed for: %s", repr(command))
             return False
@@ -197,6 +226,7 @@ class CommandExecutor:
             self.logger.debug("Undo requested but no commands in undo stack")
             return False
             
+        self._merge_target = None
         command = self.undo_stack.pop()
         command_name = command.__class__.__name__
         self.logger.debug("Undoing command: %s", command_name)
@@ -244,6 +274,7 @@ class CommandExecutor:
             self.logger.debug("Redo requested but no commands in redo stack")
             return False
             
+        self._merge_target = None
         command = self.redo_stack.pop()
         command_name = command.__class__.__name__
         self.logger.debug("Redoing command: %s", command_name)
@@ -312,6 +343,7 @@ class CommandExecutor:
     
     def clear_history(self):
         """Clear undo/redo history."""
+        self._merge_target = None
         for command in self.undo_stack:
             self._safe_cleanup(command)
         for command in self.redo_stack:
@@ -338,6 +370,7 @@ class CommandExecutor:
         entry may have been recorded against an assumption about that state
         which no longer holds. The entire history is therefore dropped and
         cleaned up, not just the command that raised."""
+        self._merge_target = None
         self._safe_cleanup(failed_command)
         for command in self.undo_stack:
             self._safe_cleanup(command)

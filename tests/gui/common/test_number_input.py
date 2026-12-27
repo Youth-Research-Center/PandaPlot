@@ -1125,3 +1125,54 @@ def test_clicking_the_text_and_tabbing_still_focus_the_field(qapp) -> None:
     QTest.mouseClick(number._edit, Qt.MouseButton.LeftButton)
     assert QApplication.focusWidget() is number._edit
     host.close()
+
+
+def test_editing_finished_follows_the_clamped_value(qtbot):
+    field = DecimalInput()
+    qtbot.addWidget(field)
+    field.setRange(5.0, 100.0)
+    field.setValue(50.0)
+    events: list[object] = []
+    field.valueChanged.connect(events.append)
+    field.editingFinished.connect(lambda: events.append("finished"))
+    field._edit.selectAll()
+    qtbot.keyClicks(field._edit, "2")
+    events.clear()
+
+    qtbot.keyClick(field._edit, Qt.Key.Key_Return)
+
+    assert field.value() == 5.0
+    assert events[-1] == "finished"
+    assert events.count("finished") == 1
+
+
+@pytest.mark.parametrize("text", ["", "-", "200"])
+def test_discarding_pending_text_shows_the_value_without_changing_it(qtbot, text):
+    field = DecimalInput()
+    qtbot.addWidget(field)
+    field.setValue(50.0)
+    emitted = _recorder(field)
+    field._edit.selectAll()
+    qtbot.keyClick(field._edit, Qt.Key.Key_Backspace)
+    field._edit.insert(text)
+
+    assert field.discard_pending_text()
+
+    assert field.cleanText() == field._format(50.0)
+    assert field.value() == 50.0
+    assert emitted == []
+    assert not field.discard_pending_text()
+
+
+def test_mixed_and_usable_texts_are_not_pending(qtbot):
+    field = DecimalInput()
+    qtbot.addWidget(field)
+    field.setMixed()
+    assert not field.discard_pending_text()
+    assert field.cleanText() == "Mixed"
+
+    field.setValue(1.0)
+    field._edit.selectAll()
+    qtbot.keyClicks(field._edit, "3")
+    assert not field.discard_pending_text()
+    assert field.cleanText() == "3"

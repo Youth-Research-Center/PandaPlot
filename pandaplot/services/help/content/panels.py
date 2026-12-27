@@ -315,12 +315,8 @@ def topics() -> list[HelpTopic]:
             steps=(
                 'Open a chart tab and click the line-chart icon in the sidebar (its tooltip reads "Chart Properties panel").',
                 "Pick a tab: Chart, Data, Style, Axes or Legend. If the sidebar is narrow, the tabs are shown as a dropdown list instead.",
-                ("Make your changes. The chart redraws at once. A series label on the Data tab shows on the chart when you press Enter "
-                "or leave the field."),
-                'Check the footer at the bottom. It reads "No changes" until you edit something, then "Modified".',
-                ("Click Apply to keep your changes as one step you can undo with Edit > Undo, "
-                "or click Revert to go back to how the chart was when you opened it or last clicked Apply."),
-                "Before you open any other tab (another chart, a dataset or a note), click Apply or Revert.",
+                "Make your changes. The chart redraws at once, also while you type or drag a slider.",
+                "To take a change back, choose Edit > Undo. Choose it again to take back the change before that.",
             ),
             explanation=(
                 "Chart holds the title, subtitle, category, chart type and, for histograms, the number of bins. "
@@ -328,15 +324,15 @@ def topics() -> list[HelpTopic]:
                 "move it up or down with the arrow buttons, and set which columns it uses. "
                 "Style sets fonts, colours, backgrounds, lines, markers and the other look of the chart and its series. "
                 "Axes sets each axis's label, range, scale, ticks and grid. Legend turns the legend on or off and sets its position, font and background.\n\n"
-                "Edits on every tab show on the chart straight away, but they only become one undoable step when you click Apply. "
+                "Every change is its own step in Edit > Undo; there is nothing to confirm. "
+                "What you type in one field is one step until you press Enter or go to another control, and so is one drag of a slider. "
+                "The keys for undo and redo do the same while the cursor is in a field of this panel. "
                 "While a series still misses a column it needs, for example the U and V columns of a Vector series, the chart leaves that series out "
                 "and the line below the chart says why. "
-                "Adding, removing and reordering series on the Data tab are different: they happen at once, and each is its own step in Edit > Undo. "
-                "They also make the chart as it is now the new point that Revert goes back to, so click Apply or Revert first if you have other edits waiting.\n\n"
-                "Apply or Revert before you switch to any other tab, including a dataset or note tab. "
-                "Changes you have not applied can no longer be reverted and have no undo step."
+                "Adding, removing and reordering series on the Data tab are undo steps too.\n\n"
+                "PandaPlot keeps only the latest undo steps (10 by default)."
             ),
-            keywords=("apply", "revert", "undo", "change not saved", "properties", "format chart", "edit chart"),
+            keywords=("apply", "revert", "undo", "redo", "change not saved", "properties", "format chart", "edit chart"),
             related=(
                 CHART_TOPIC_SERIES,
                 CHART_TOPIC_STYLE,

@@ -1,4 +1,4 @@
-"""One click in Chart Properties that sets several controls redraws the chart once, or not at all (#332)."""
+"""One click in Chart Properties that sets several controls redraws the chart once and is one undo step, or does nothing (#332)."""
 
 import copy
 from collections.abc import Callable
@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from pandaplot.app import build_app_context
 from pandaplot.gui.components.sidebar.chart.chart_properties_panel import ChartPropertiesPanel
+from pandaplot.gui.components.tabs.chart import chart_editor
 from pandaplot.gui.components.tabs.chart.chart_tab import ChartTab
 from pandaplot.models.events import ChartEvents
 from pandaplot.models.project.items import Chart, Dataset
@@ -25,6 +26,12 @@ _COPIED_STYLE: dict[str, Any] = {
     "tick_label_font_size": 17, "tick_label_bold": True, "tick_label_italic": True, "tick_label_rotation": 33.0, "tick_label_color": "#00ff00",
     "match_x_colors": False, "spine_color": "#0000ff", "major_tick_color": "#ff00ff", "minor_tick_color": "#00ffff",
 }
+
+
+@pytest.fixture(autouse=True)
+def every_edit_redraws_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whether the redraws of a chart are combined must not depend on how fast the machine draws it."""
+    monkeypatch.setattr(chart_editor, "IMMEDIATE_REDRAW_SECONDS", float("inf"))
 
 
 class Env:
@@ -62,18 +69,24 @@ class Env:
 
         editor.update_chart = counted_update
 
-    def apply(self) -> None:
-        """Click Apply, which also writes the controls' own rounding and automatic ranges, and start counting afresh."""
-        self.panel._on_apply()
+        self.steps = 0
+
+    def settle(self) -> None:
+        """Let an edit write the controls' own rounding and automatic ranges, and start counting afresh."""
+        self.panel.axes_tab._on_field_changed()
+        self.panel.style_tab._on_chart_style_field_changed()
+        self._restart()
+
+    def _restart(self) -> None:
         self.updates.clear()
         self.redraws = 0
+        self.steps = len(self.context.get_command_executor().undo_stack)
 
     def assert_published(self, times: int) -> None:
         assert [(update["chart_id"], update["update_type"]) for update in self.updates] == [(self.chart.id, "config_updated")] * times
         assert self.redraws == times
-        assert self.panel._has_unsaved_changes is (times > 0)
-        self.updates.clear()
-        self.redraws = 0
+        assert len(self.context.get_command_executor().undo_stack) == self.steps + times
+        self._restart()
 
 
 def _set_axis(prefix: str, values: dict[str, Any]) -> Callable[[Chart], None]:
@@ -92,7 +105,7 @@ def test_copying_an_axis_publishes_once_and_then_nothing(qtbot, prefix, other, t
     if tab_name == "axes_tab":
         values = values | {"side": "left" if prefix == "y" else "right"}  # each axis's default side, so the copy changes it
     env = Env(qtbot, _set_axis(prefix, values))
-    env.apply()
+    env.settle()
     expected = copy.deepcopy(env.chart.config)
     for name, value in values.items():
         assert getattr(getattr(expected, other), name) != value, name
@@ -104,14 +117,14 @@ def test_copying_an_axis_publishes_once_and_then_nothing(qtbot, prefix, other, t
     assert env.chart.config == expected
     env.assert_published(1)
 
-    env.apply()
+    env.settle()
     copy_button.click()
     assert env.chart.config == expected
     env.assert_published(0)
 
     # The controls show what was copied: loading the chart again changes none of them.
     env.panel.load_chart_object(env.chart)
-    env.panel.apply_to_chart(env.chart)
+    env.settle()
     assert env.chart.config == expected
 
 

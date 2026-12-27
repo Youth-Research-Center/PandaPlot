@@ -5,6 +5,7 @@ current item -- it reads as a menu appearing in the middle rather than as a
 dropdown.
 """
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QListView, QVBoxLayout, QWidget
 
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
@@ -91,3 +92,14 @@ def test_popup_stays_on_screen_near_the_bottom_edge():
     finally:
         combo.hidePopup()
         host.close()
+
+
+def test_only_the_keyboard_and_wheel_are_stepping(qtbot):
+    host, combo = _host_with_combo()
+    qtbot.addWidget(host)
+    seen: list[bool] = []
+    combo.currentIndexChanged.connect(lambda _index: seen.append(combo.is_stepping()))
+    qtbot.keyClick(combo, Qt.Key.Key_Down)
+    combo.setCurrentIndex(0)
+    assert seen == [True, False]
+    assert not combo.is_stepping()

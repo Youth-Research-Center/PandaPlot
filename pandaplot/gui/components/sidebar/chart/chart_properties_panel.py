@@ -1,17 +1,29 @@
 """Chart properties side panel for configuring chart appearance and data."""
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import override
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QApplication,
+    QLineEdit,
     QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
-from pandaplot.commands.project.chart import ApplyChartPropertiesCommand
-from pandaplot.gui.components.common.dirty_footer import DirtyFooter
+from pandaplot.commands.project.chart import EditChartCommand
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
+from pandaplot.gui.components.common.slider_with_spinbox import SliderWithSpinbox
+from pandaplot.gui.components.sidebar.chart.edit_session import (
+    ContinuousControl,
+    EditSession,
+    UndoKeysFilter,
+    changing_control,
+    discard_pending_text,
+)
 from pandaplot.gui.components.sidebar.chart.tabs.axes_tab import AxesTab
 from pandaplot.gui.components.sidebar.chart.tabs.chart_tab import ChartTab
 from pandaplot.gui.components.sidebar.chart.tabs.data_tab import DataTab
@@ -19,8 +31,7 @@ from pandaplot.gui.components.sidebar.chart.tabs.legend_tab import LegendTab
 from pandaplot.gui.components.sidebar.chart.tabs.style_tab import StyleTab
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.models.events import ChartEvents, ProjectEvents, UIEvents
-from pandaplot.models.events.event_data import ChartUpdatedData
-from pandaplot.models.project.items.chart import Chart, restore_chart_state, snapshot_chart_state
+from pandaplot.models.project.items.chart import Chart, chart_states_equal, restore_chart_state, set_unset_size, snapshot_chart_state
 from pandaplot.models.project.items.dataset import Dataset
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.help.help_types import PANEL_TOPIC_CHART_PROPERTIES
@@ -30,7 +41,11 @@ CHART_PROPERTIES_TAB_TITLES: tuple[str, ...] = ("Chart", "Data", "Style", "Axes"
 
 
 class ChartPropertiesPanel(SidebarPanel):
-    """Side panel for configuring chart properties."""
+    """Side panel for configuring chart properties.
+
+    Each tab writes an edit to the live chart and emits `configChanged`; the
+    panel then records it as an undo step (`_on_any_tab_config_changed`).
+    """
 
     ICON_NAME = "chart-line"
 
@@ -41,10 +56,11 @@ class ChartPropertiesPanel(SidebarPanel):
         self.current_chart = None  # Current Chart object being edited
         # Internal flags/state for safe UI updates
         self._updating_controls: bool = False  # Guard to prevent feedback loops
-        self._has_unsaved_changes: bool = False
-        # Baseline for Cancel and for Apply's undo: the chart state as of the
-        # last load into this panel or the last Apply.
-        self._loaded_snapshot: dict | None = None
+        # The chart as of the last undo step or load: the "before" of the next edit.
+        self._committed_snapshot: dict | None = None
+        self._committing: bool = False  # This panel's own command is being executed
+        self._edit_session = EditSession(self)
+        UndoKeysFilter(self, self.command_executor.undo, self.command_executor.redo)
         # Work owed since the panel was last visible; see _apply_pending_refresh().
         self._pending_tab_event_data: dict | None = None
         self._needs_chart_refresh: bool = False
@@ -82,8 +98,7 @@ class ChartPropertiesPanel(SidebarPanel):
         # Chart tab: chart identity (title, chart type, histogram bins)
         self.chart_tab = ChartTab(self)
         self.chart_tab.configChanged.connect(self._on_any_tab_config_changed)
-        self.chart_tab.chartTypeChanged.connect(self.style_tab.set_chart_type)
-        self.chart_tab.chartTypeChanged.connect(lambda _value: self.data_tab.refresh_vector_fields())
+        self.chart_tab.chartTypeChanged.connect(self._on_chart_type_changed)
         self.tab_widget.addTab(self._wrap_in_scroll_area(self.chart_tab), "Chart")
 
         # Axes tab: constructed before the Data tab (though added to the tab
@@ -92,18 +107,10 @@ class ChartPropertiesPanel(SidebarPanel):
         # `self.axes_tab.refresh_axis_chips` to sync the Y2/Color chips.
         self.axes_tab = AxesTab(self.app_context, self)
         self.axes_tab.configChanged.connect(self._on_any_tab_config_changed)
-        # A chart-type change can add or remove the Z axis chip (3-D types
-        # only) and the 3-D camera card, so the Axes tab has to re-sync on
-        # it -- the same reason StyleTab/DataTab listen above. Connected
-        # here rather than beside those two because `self.axes_tab` doesn't
-        # exist yet at that point.
-        self.chart_tab.chartTypeChanged.connect(
-            lambda _value: self.axes_tab.refresh_axis_chips(self.current_chart))
 
         # Data tab: series list + per-series dataset/X/Y/label configuration
         self.data_tab = DataTab(self.app_context, self)
         self.data_tab.configChanged.connect(self._on_any_tab_config_changed)
-        self.data_tab.dirtyOnly.connect(self._on_dirty_only)
         self.data_tab.seriesSelected.connect(lambda kind, obj: self.style_tab.set_selected(kind, obj))
         self.data_tab.seriesListChanged.connect(
             lambda ds: self.style_tab.set_series_list(ds, self.data_tab.selected_index)
@@ -122,18 +129,12 @@ class ChartPropertiesPanel(SidebarPanel):
         self.legend_tab.configChanged.connect(self._on_any_tab_config_changed)
         self.tab_widget.addTab(self._wrap_in_scroll_area(self.legend_tab), "Legend")
 
-        # Footer: dirty-state indicator + Revert/Apply
-        self.footer = DirtyFooter(self)
-        self.footer.applyClicked.connect(self._on_apply)
-        self.footer.revertClicked.connect(self._on_reset)
-
         body_widget = QWidget(self)
         body_layout = QVBoxLayout(body_widget)
         body_layout.setContentsMargins(0, 0, 0, 0)
         body_layout.setSpacing(0)
         body_layout.addWidget(self.tab_selector_combo)
         body_layout.addWidget(self.tab_widget, stretch=1)
-        body_layout.addWidget(self.footer)
 
         self._set_content(body_widget, scrollable=False)
 
@@ -193,7 +194,7 @@ class ChartPropertiesPanel(SidebarPanel):
         card_border = palette.get("card_border", "#dee2e6")
         base_fg = palette.get("base_fg", "#333333")
         card_hover = palette.get("card_hover", "#e5f3ff")
-        
+
         # Apply theme to main widget
         self.setStyleSheet(f"""
             ChartPropertiesPanel {{
@@ -217,10 +218,10 @@ class ChartPropertiesPanel(SidebarPanel):
                 background-color: {card_bg};
             }}
         """)
-        
+
         # Title label with improved styling
         self._apply_title_theme(base_fg, card_border)
-        
+
         # Tab widget with theme-aware colors
         self.tab_widget.setStyleSheet(f"""
             QTabWidget::pane {{ 
@@ -246,9 +247,7 @@ class ChartPropertiesPanel(SidebarPanel):
                 background: {card_hover}; 
             }}
         """)
-        
-        # Footer (DirtyFooter) theme token propagation
-        self.footer.set_tokens(tokens)
+
         self.chart_tab.apply_theme(tokens)
 
         # Style tab: shared widgets
@@ -263,7 +262,6 @@ class ChartPropertiesPanel(SidebarPanel):
 
         # Legend tab: shared widgets
         self.legend_tab.apply_theme(tokens)
-
 
     def setup_event_subscriptions(self):
         """Set up event subscriptions for tab changes."""
@@ -295,13 +293,14 @@ class ChartPropertiesPanel(SidebarPanel):
             if not self.isVisible():
                 self._needs_series_refresh = True
                 return
-            self.data_tab.set_project(self.current_project)
-            # The combo rebuild above doesn't touch the expanded-but-not-
-            # selected series/fit detail rows, which render the dataset's
-            # display name as static QLabel text via _dataset_display_name()
-            # at card-build time -- rebuild those too so they don't go stale.
-            if self.current_chart:
-                self.data_tab._rebuild_series_cards()
+            with self._keep_focus():
+                self.data_tab.set_project(self.current_project)
+                # The combo rebuild above doesn't touch the expanded-but-not-
+                # selected series/fit detail rows, which render the dataset's
+                # display name as static QLabel text via _dataset_display_name()
+                # at card-build time -- rebuild those too so they don't go stale.
+                if self.current_chart:
+                    self.data_tab._rebuild_series_cards()
 
     def _ensure_datasets_loaded(self):
         """Populate datasets if empty (idempotent)."""
@@ -339,7 +338,7 @@ class ChartPropertiesPanel(SidebarPanel):
     def _apply_tab_change(self, event_data):
         current_tab_type = event_data.get("tab_type")
         chart_id = event_data.get("tab_id")
-        
+
         # Check if current tab is a chart tab
         if current_tab_type == "chart" and chart_id:
             # Get the chart from the project using chart_id
@@ -362,12 +361,11 @@ class ChartPropertiesPanel(SidebarPanel):
             # Clear chart properties panel context when no relevant tab is active
             self.load_chart_object(None)
             self.logger.debug("Chart properties panel context cleared")
-    
+
     def _apply_pending_refresh(self):
         """Catch up with what was skipped while the panel was hidden: replay
         the last tab change, or else reload the current chart if a command
-        changed it. Dataset names and series cards are refreshed on their own,
-        because a reload would drop the Revert baseline of unapplied edits."""
+        changed it. Dataset names and series cards are refreshed on their own."""
         pending_tab_event = self._pending_tab_event_data
         needs_chart_refresh = self._needs_chart_refresh
         needs_series_refresh = self._needs_series_refresh
@@ -410,47 +408,45 @@ class ChartPropertiesPanel(SidebarPanel):
     def _on_chart_updated(self, event_data):
         """Handle chart updated events to refresh the panel."""
         chart_id = event_data.get("chart_id")
+        if event_data.get("update_type") == "initial_size_set":
+            self._adopt_initial_size(chart_id)
+            return
         if not self.current_chart or chart_id != self.current_chart.id:
             return
 
-        if "chart" in event_data:
-            # Command-originated update (Apply execute/undo/redo, add/remove
-            # series, fit added): the model changed outside this panel's live
-            # edits, so re-sync all controls and re-capture the Cancel/Apply
-            # baseline to match the new command boundary.
-            # This branch always fires first (add/remove series and
-            # fit-added events include both "chart" and "update_type"), making
-            # the update_type branch below unreachable for those. That's fine
-            # now that DataTab.load preserves the selected row for a reload of
-            # the same chart object (only add/remove -- which can invalidate
-            # the previous index -- clamp it; a genuinely different chart
-            # still resets to 0).
-            if not self.isVisible():
-                self._needs_chart_refresh = True
-                return
-            self.load_chart_object(self.current_chart)
-            self.logger.debug("Chart properties panel reloaded for command-originated update")
+        if self._committing and "chart" not in event_data:
+            return  # This panel's own edit, which the controls already show.
+
+        # Another command, an undo or a redo changed the chart: reload every
+        # control and take the new state as the start of the next edit. The
+        # selected series, axis and tab stay as they are.
+        if not self.isVisible():
+            self._needs_chart_refresh = True
             return
+        self.load_chart_object(self.current_chart)
+        self.logger.debug("Chart properties panel reloaded for command-originated update")
 
-        update_type = event_data.get("update_type", "")
-        if update_type in ["fit_added", "series_added", "series_removed"]:
-            if not self.isVisible():
-                self._needs_series_refresh = True
-                return
-            self.data_tab._rebuild_series_cards()
-            self.logger.debug("Chart properties panel refreshed for update: %s", update_type)
-        elif update_type == "initial_size_set":
-            self._adopt_initial_size(self.current_chart)
+    def _adopt_initial_size(self, chart_id: str | None):
+        """Make the size a chart got when it was first displayed part of its committed states, and show it (#837).
 
-    def _adopt_initial_size(self, chart: Chart):
-        """Show the size the chart got when it was first displayed, and make it part of the baseline (#837).
+        The size is not an edit, so it is no undo step and does not end one: a text being typed goes on.
 
-        Only the size is taken over, so unapplied edits stay in the controls and Revert and undo still remove them.
+        Args:
+            chart_id: The chart, which this panel need not show.
         """
-        if self._loaded_snapshot is not None:
-            self._loaded_snapshot["config"].width_cm = chart.config.width_cm
-            self._loaded_snapshot["config"].height_cm = chart.config.height_cm
-        self.style_tab.load_chart_size(chart)
+        project = self.app_context.app_state.current_project
+        chart = project.find_item(chart_id) if project and chart_id else None
+        if not isinstance(chart, Chart):
+            return
+        width_cm, height_cm = chart.config.width_cm, chart.config.height_cm
+        # An edit made before the chart got its size must not take the size away when it is undone.
+        for command in (*self.command_executor.undo_stack, *self.command_executor.redo_stack):
+            if isinstance(command, EditChartCommand) and command.chart_id == chart_id:
+                command.set_unset_size(width_cm=width_cm, height_cm=height_cm)
+        if chart is self.current_chart:
+            if self._committed_snapshot is not None:
+                set_unset_size(self._committed_snapshot, width_cm=width_cm, height_cm=height_cm)
+            self.style_tab.load_chart_size(chart)
 
     def _on_axes_refresh_requested(self):
         """Sync both the Axes tab's chip row (Y2/Color chips) and the Style
@@ -460,31 +456,59 @@ class ChartPropertiesPanel(SidebarPanel):
         self.axes_tab.refresh_axis_chips(self.current_chart)
         self.style_tab.refresh_axis_style_selector(self.current_chart)
 
+    def _on_chart_type_changed(self, chart_type) -> None:
+        """Adapt the other tabs to a new chart type, which can also have changed the type and style of every series."""
+        self.style_tab.set_chart_type(chart_type)
+        self.data_tab.refresh_vector_fields()
+        # Shows the new types on the cards, loads the selected series' new style into the Style tab, and
+        # adds or removes the Y2, Z and Color axes and the 3-D camera card.
+        self.data_tab._rebuild_series_cards()
+
     def _on_any_tab_config_changed(self):
-        if not self.current_chart:
-            return
-        self._has_unsaved_changes = True
-        self._update_status_indicator()
-        self.publish_event(ChartEvents.CHART_UPDATED, ChartUpdatedData(
-            chart_id=self.current_chart.id,
-            update_type="config_updated",
-        ).to_dict())
+        """Record the edit that a tab just wrote to the chart as an undo step.
 
-    def _on_dirty_only(self):
-        """Mark dirty and refresh the footer without publishing
-        CHART_UPDATED -- used while a series label is being typed (see
-        `DataTab.dirtyOnly`)."""
-        if not self.current_chart:
+        This is the only place where edits of this panel are committed. An
+        edit that left the chart as it was is not a step. Keystrokes and mouse
+        moves of one edit session merge into one step (see EditSession).
+        """
+        chart = self.current_chart
+        if not chart or self._committed_snapshot is None:
             return
-        self._has_unsaved_changes = True
-        self._update_status_indicator()
-
-    def _update_status_indicator(self):
-        """Update the footer to reflect unsaved changes."""
-        self.footer.setModified(
-            is_modified=self._has_unsaved_changes,
-            change_count=1 if self._has_unsaved_changes else 0,
+        tab = self.sender()
+        before, after = self._committed_snapshot, snapshot_chart_state(chart)
+        if chart_states_equal(before, after):
+            return
+        control = changing_control(tab)
+        command = EditChartCommand(
+            self.app_context, chart.id, before=before, after=after,
+            session=self._edit_session.token_for(control, self._selected_series()),
         )
+        self._committed_snapshot = after
+        self._committing = True
+        try:
+            committed = self.command_executor.execute_command(command)
+        finally:
+            self._committing = False
+        if not committed:
+            # The edit could not be recorded, so nothing could undo it.
+            restore_chart_state(chart, before)
+            self.load_chart_object(chart)
+            return
+        if tab is self.data_tab:
+            self._refresh_tabs_after_series_edit(control)
+
+    def _selected_series(self):
+        """The series or fit the Data and Style tabs are editing, or None."""
+        series = self.current_chart.data_series if self.current_chart else []
+        index = self.data_tab.selected_index
+        return series[index] if 0 <= index < len(series) else None
+
+    def _refresh_tabs_after_series_edit(self, control: ContinuousControl | None) -> None:
+        """Show an edit made on the Data tab where other tabs name the series or depend on its type."""
+        if self._selected_series() is not None:
+            self.style_tab.refresh_series_label(self.data_tab.selected_index)
+        if control is not self.data_tab.series_label_edit:
+            self.chart_tab.update_chart_type_compatibility()
 
     def _clear_controls(self):
         """Reset panel controls to neutral defaults without touching any chart."""
@@ -504,45 +528,49 @@ class ChartPropertiesPanel(SidebarPanel):
         self.current_project = project
         self.data_tab.set_project(project)
 
-    def _on_apply(self):
-        """Handle apply button click."""
-        if not self.current_chart:
-            return
-        command = ApplyChartPropertiesCommand(
-            self.app_context,
-            chart_id=self.current_chart.id,
-            apply_fn=self.apply_to_chart,
-            old_snapshot=self._loaded_snapshot,
-        )
-        self.command_executor.execute_command(command)
+    @contextmanager
+    def _keep_focus(self) -> Generator[None]:
+        """Keep the focus and the cursor position while the controls are loaded.
 
-        # The applied state is the new baseline for Cancel / the next Apply.
-        self._loaded_snapshot = snapshot_chart_state(self.current_chart)
-        self._has_unsaved_changes = False
-        self._update_status_indicator()
-    
-    def _on_reset(self):
-        """Revert live edits back to the last loaded/applied state."""
-        if not self.current_chart or self._loaded_snapshot is None:
+        Setting a field's text moves the cursor to the end, and rebuilding the
+        series cards takes the focus away from the form in the selected card.
+        A number field would then commit a text it cannot use, in the middle of
+        the undo or other command that is the reason for the loading, so that
+        text is dropped first.
+        """
+        focused = QApplication.focusWidget()
+        if focused is None or not self.isAncestorOf(focused):
+            yield
             return
-        restore_chart_state(self.current_chart, self._loaded_snapshot)
-        self.load_chart_object(self.current_chart)
-        self.publish_event(ChartEvents.CHART_UPDATED, ChartUpdatedData(
-            chart_id=self.current_chart.id,
-            update_type="config_updated",
-        ).to_dict())
-    
+        discard_pending_text(focused)
+        cursor = focused.cursorPosition() if isinstance(focused, QLineEdit) else 0
+        yield
+        if not isValid(focused) or not self.isAncestorOf(focused) or not focused.isVisibleTo(self):
+            return
+        if not focused.hasFocus():
+            focused.setFocus(Qt.FocusReason.OtherFocusReason)
+        if isinstance(focused, QLineEdit):
+            focused.setCursorPosition(min(cursor, len(focused.text())))
+
     def load_chart_object(self, chart):
         """Load a Chart object into the panel for editing.
+
+        Ends the edit session, and the rest of a slider drag that is going on
+        is ignored, so that it does not put its value into the new state.
 
         Args:
             chart: Chart object to load, or None to clear
         """
+        self._edit_session.end()
+        for slider in self.findChildren(SliderWithSpinbox):
+            slider.cancel_drag()
         self.current_chart = chart
-        self._loaded_snapshot = snapshot_chart_state(chart) if chart else None
-        self._has_unsaved_changes = False
-        self._update_status_indicator()
+        self._committed_snapshot = snapshot_chart_state(chart) if chart else None
+        with self._keep_focus():
+            self._load_controls(chart)
 
+    def _load_controls(self, chart):
+        """Show `chart` on every tab, or neutral defaults for None."""
         if chart:
             # Ensure datasets are available (important after opening a project file)
             self._ensure_datasets_loaded()
@@ -579,45 +607,3 @@ class ChartPropertiesPanel(SidebarPanel):
         else:
             # Clear/default values
             self._clear_controls()
-
-    def apply_to_chart(self, chart):
-        """Apply current panel settings to a Chart object.
-
-        Args:
-            chart: Chart object to update
-        """
-        if not chart:
-            return
-
-        # Update basic chart properties
-        self.style_tab.apply_chart_style_to(chart)
-        self.chart_tab.apply_to(chart)
-        self.axes_tab.apply_to(chart)
-        self.legend_tab.apply_to(chart)
-
-        # Apply style updates to the currently selected series or fit data.
-        current_row = self.data_tab.selected_index
-        if 0 <= current_row < len(chart.data_series):
-            series = chart.data_series[current_row]
-            if series.is_fit:
-                self.style_tab.apply_fit_style_to(series)
-
-                self.logger.debug(
-                    "Applied style to fit data %d: %s (color=%s)",
-                    current_row, series.label, series.style.color
-                )
-            else:
-                self.style_tab.apply_series_style_to(series)
-
-                self.logger.debug(
-                    "Applied style to data series %d: %s (color=%s, marker_color=%s)",
-                    current_row, series.label,
-                    getattr(series.style, "color", None),
-                    getattr(getattr(series.style, "marker", None), "marker_color", None),
-                )
-
-        # Data-tab-owned fields: the selected series' y_axis and a label still being typed.
-        self.data_tab.apply_to(chart)
-
-        chart.update_modified_time()
-    

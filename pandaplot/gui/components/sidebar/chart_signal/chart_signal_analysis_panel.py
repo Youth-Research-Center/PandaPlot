@@ -51,7 +51,6 @@ from pandaplot.gui.components.sidebar.chart.chart_series_context_mixin import (
 )
 from pandaplot.gui.components.sidebar.chart.series_source_picker import (
     populate_chart_target_combo,
-    populate_series_fit_sources,
     refresh_chart_target_combo_preserving_selection,
     series_source_hint,
 )
@@ -747,7 +746,7 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             self._generation += 1
             if hasattr(self, "add_btn"):
                 self.add_btn.setEnabled(False)
-        has_sources, any_series_excluded = populate_series_fit_sources(self.source_combo, self.current_chart, app_context=self.app_context)
+        has_sources, any_series_excluded = self._fill_source_combo()
         # A tab switch while a Run/Add-to-Project computation is still in
         # flight (for whatever chart/source was previously selected) must
         # not re-enable the Run button -- _pending_command's own guard would
@@ -760,7 +759,7 @@ class ChartSignalAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         project = self.app_context.get_app_state().current_project
         populate_chart_target_combo(self.plot_target_combo, project, app_context=self.app_context)
         self._update_quick_plot_compatibility(has_sources=has_sources)
-        self._on_source_changed()
+        self._refresh_source_range(self.start_index, self.end_index)
 
     @override
     def setup_event_subscriptions(self):

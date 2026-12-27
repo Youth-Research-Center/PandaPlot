@@ -83,8 +83,8 @@ def test_editing_z_column_updates_the_series():
     assert chart.data_series[0].style.z_column_id == dataset.column_id("x")
 
 
-def test_apply_to_does_not_create_a_colormap_series_on_an_empty_chart():
-    """apply_to only re-asserts existing series fields; a series comes from + Add series."""
+def test_picking_columns_does_not_create_a_colormap_series_on_an_empty_chart():
+    """A series comes from + Add series only."""
     app_context, project, dataset = _app_context_with_project()
     chart = Chart(name="Colormap Chart", chart_type="colormap")
     project.add_item(chart)
@@ -94,8 +94,6 @@ def test_apply_to_does_not_create_a_colormap_series_on_an_empty_chart():
     tab.load(chart)
     tab._on_dataset_changed()
     tab.z_column_combo.setCurrentIndex(tab.z_column_combo.findData(dataset.column_id("z")))
-
-    tab.apply_to(chart)
 
     assert chart.data_series == []
 
@@ -148,7 +146,7 @@ def test_retyping_an_existing_series_to_colormap_shows_and_populates_z_column_co
     assert tab.z_column_combo.currentData() == ""
 
 
-def test_apply_to_writes_z_column_id_for_colormap_style_object():
+def test_picking_a_z_column_writes_it_for_colormap_style_object():
     app_context, project, dataset = _app_context_with_project()
     chart = Chart(name="Colormap Chart", chart_type="colormap")
     chart.add_data_series(
@@ -164,6 +162,5 @@ def test_apply_to_writes_z_column_id_for_colormap_style_object():
 
     z_index = tab.z_column_combo.findData(dataset.column_id("z"))
     tab.z_column_combo.setCurrentIndex(z_index)
-    tab.apply_to(chart)
 
     assert chart.data_series[0].style.z_column_id == dataset.column_id("z")

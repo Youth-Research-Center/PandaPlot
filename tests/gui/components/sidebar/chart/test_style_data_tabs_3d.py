@@ -180,8 +180,8 @@ def test_the_data_tab_offers_a_z_column_for_every_3d_series(series_type):
     assert tab.z_column_combo.currentData() == dataset.column_id("z")
 
 
-def test_apply_to_does_not_create_a_series_on_an_empty_3d_chart():
-    """Applying an empty 3-D chart never invents a series, even with a Z column picked."""
+def test_picking_columns_does_not_create_a_series_on_an_empty_3d_chart():
+    """An empty 3-D chart never invents a series, even with a Z column picked."""
     app_context, project, dataset = _app_context_with_project()
     chart = Chart(name="3D Chart", chart_type=ChartType.SCATTER3D)
     project.add_item(chart)
@@ -191,7 +191,6 @@ def test_apply_to_does_not_create_a_series_on_an_empty_3d_chart():
     tab.load(chart)
     tab._on_dataset_changed()
     tab.z_column_combo.setCurrentIndex(tab.z_column_combo.findData(dataset.column_id("z")))
-    tab.apply_to(chart)
 
     assert chart.data_series == []
 
@@ -267,7 +266,7 @@ def test_w_column_is_hidden_for_a_2d_vector_series():
     assert tab.magnitude_column_combo.isVisible() is True
 
 
-def test_apply_to_does_not_create_a_series_on_an_empty_vector3d_chart():
+def test_picking_columns_does_not_create_a_series_on_an_empty_vector3d_chart():
     app_context, project, dataset = _app_context_with_vector3d_project()
     chart = Chart(name="Vector3D Chart", chart_type=ChartType.VECTOR3D)
     project.add_item(chart)
@@ -280,6 +279,5 @@ def test_apply_to_does_not_create_a_series_on_an_empty_vector3d_chart():
     tab.u_column_combo.setCurrentIndex(tab.u_column_combo.findData(dataset.column_id("u")))
     tab.v_column_combo.setCurrentIndex(tab.v_column_combo.findData(dataset.column_id("v")))
     tab.w_column_combo.setCurrentIndex(tab.w_column_combo.findData(dataset.column_id("w")))
-    tab.apply_to(chart)
 
     assert chart.data_series == []

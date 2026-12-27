@@ -3,6 +3,7 @@ import logging
 from typing import override
 
 import pandas as pd
+from pandas.api.types import is_object_dtype, is_string_dtype
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -26,6 +27,7 @@ from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
 from pandaplot.gui.components.common.icon_label import IconLabel
 from pandaplot.gui.components.common.number_input import DecimalInput, IntegerInput
 from pandaplot.gui.components.common.p_button import PButton
+from pandaplot.gui.components.sidebar.chart.series_source_picker import series_source_key
 from pandaplot.gui.components.sidebar.panels.sidebar_panel import SidebarPanel
 from pandaplot.gui.resources.themed_icons import IconRole
 from pandaplot.models.chart.chart_type_spec import CHART_TYPE_SPECS, get_chart_type_spec
@@ -66,6 +68,8 @@ class FitPanel(SidebarPanel):
         self.current_chart = None
         self.fit_results = None
         self.fit_fixed_parameters: str | None = None
+        # What fit_results was computed from (see _series_key).
+        self._fitted_source: tuple[str, str, str] | None = None
         self._pending_fit_command = None
         self.datasets = []
         self._pending_tab_event_data: dict | None = None
@@ -561,9 +565,9 @@ class FitPanel(SidebarPanel):
 
     def _series_combo_is_stale(self) -> bool:
         """Whether series_combo no longer holds the current chart's own
-        (non-FIT) DataSeries objects -- e.g. after restore_chart_state (the
-        properties panel's Reset, or undo of a dataset delete) swapped
-        deep copies into chart.data_series."""
+        (non-FIT) DataSeries objects -- e.g. after restore_chart_state (undo
+        of a chart edit or of a dataset delete) swapped deep copies into
+        chart.data_series."""
         if self.current_chart is None:
             return False
         combo_series = [
@@ -621,9 +625,14 @@ class FitPanel(SidebarPanel):
             )
             return None
 
-        mask = ~(pd.isna(df[x_column]) | pd.isna(df[y_column]))
-        x_data = df[x_column][mask].values
-        y_data = df[y_column][mask].values
+        # A chart can plot text, such as category names, but only the numbers in it can be fitted.
+        x, y = (
+            df[column] if not (is_object_dtype(df[column]) or is_string_dtype(df[column])) else pd.to_numeric(df[column], errors="coerce")
+            for column in (x_column, y_column)
+        )
+        mask = ~(pd.isna(x) | pd.isna(y))
+        x_data = x[mask].values
+        y_data = y[mask].values
 
         self.logger.info("Extracted %d data points", len(x_data))
 
@@ -690,9 +699,8 @@ class FitPanel(SidebarPanel):
         return (tab_type, tab_id) if tab_type in ("chart", "dataset") and tab_id else None
 
     @staticmethod
-    def _series_key(series):
-        return (series.dataset_id, series.x_column_id or series.x_column,
-                series.y_column_id or series.y_column)
+    def _series_key(series: DataSeries) -> tuple[str, str, str]:
+        return series_source_key(series)
 
     def _capture_inputs(self):
         selected = self.series_combo.currentData()
@@ -995,11 +1003,13 @@ class FitPanel(SidebarPanel):
         """Clear the fit results."""
         self.fit_results = None
         self.fit_fixed_parameters = None
+        self._fitted_source = None
         self.results_text.clear()
         self._set_results_text_style()
         self.equation_label.setText("No fit performed")
         self.apply_button.setEnabled(False)
-        if hasattr(self, "busy_spinner"):
+        # A fit that is still running keeps the spinner on until its result arrives.
+        if self._pending_fit_command is None and hasattr(self, "busy_spinner"):
             self.busy_spinner.stop()
 
     def _chart_allows_fit(self) -> bool:
@@ -1054,17 +1064,7 @@ class FitPanel(SidebarPanel):
                 # outright once that source dataset is gone (which a fit
                 # is specifically designed to survive).
                 continue
-            if series.label:
-                label = series.label
-            else:
-                dataset = (
-                    self.current_project.find_item(series.dataset_id)
-                    if self.current_project else None
-                )
-                x_name = resolve_series_column(dataset, series.x_column_id, series.x_column) or "?"
-                y_name = resolve_series_column(dataset, series.y_column_id, series.y_column) or "?"
-                label = f"{y_name} vs {x_name}"
-            self.series_combo.addItem(label, series)
+            self.series_combo.addItem(self._series_label(series), series)
 
         self.series_combo.addItem("Custom...", CUSTOM_SERIES_SENTINEL)
 
@@ -1073,6 +1073,15 @@ class FitPanel(SidebarPanel):
         self.series_combo.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
 
         self._on_series_changed()
+
+    def _series_label(self, series: DataSeries) -> str:
+        """The name of a series in series_combo: its label, or else its columns."""
+        if series.label:
+            return series.label
+        dataset = self.current_project.find_item(series.dataset_id) if self.current_project else None
+        x_name = resolve_series_column(dataset, series.x_column_id, series.x_column) or "?"
+        y_name = resolve_series_column(dataset, series.y_column_id, series.y_column) or "?"
+        return f"{y_name} vs {x_name}"
 
     def _on_series_changed(self):
         self._clear_results()
@@ -1173,53 +1182,62 @@ class FitPanel(SidebarPanel):
 
     def _on_chart_updated(self, event_data):
         chart = event_data.get("chart")
-
-        if self.current_chart is None:
+        chart_id = chart.id if chart else event_data.get("chart_id")
+        if self.current_chart is None or chart_id != self.current_chart.id:
             return
-
-        if not chart:
-            # Some emitters send only chart_id: the properties panel's live
-            # edits and Reset, and a dataset delete's undo (via
-            # Chart.dependency_update_event). Reset/undo go through
-            # restore_chart_state, which swaps deep-copied DataSeries into
-            # the same Chart object -- reload for those so series_combo
-            # doesn't keep the old objects, but not for a plain style edit,
-            # which replaced nothing (reloading clears the fit results).
-            if self.current_chart is None or event_data.get("chart_id") != self.current_chart.id:
-                return
-            if not self._series_combo_is_stale():
-                # Nothing to reload, but the chart type may have changed
-                # live (e.g. the Chart tab's type combo) without replacing
-                # any series objects -- refresh Apply's enabled/tooltip
-                # state and the Fit button/availability state for that case.
-                # No reload here, so fit_results must not be cleared.
-                self._update_apply_enabled()
-                self.update_data_points_display()
-                return
-            chart = self.current_chart
-        elif chart.id != self.current_chart.id:
-            return
-
-        # Skip doing the reload now while the panel isn't visible, but
-        # remember that a refresh is owed: showEvent reloads the current
-        # chart fresh from the project on reactivation (unless a pending
-        # tab change already takes care of it), so this update is picked
-        # up either way. The relevance check above must run first -- an
-        # update for some other chart shouldn't mark this one as needing
-        # a refresh.
         if not self.isVisible():
+            # showEvent catches up, once for all updates made meanwhile.
             self._needs_chart_refresh = True
             return
+        self._sync_with_chart(chart or self.current_chart)
 
-        saved = self._capture_inputs()
+    def _sync_with_chart(self, chart: Chart | None) -> None:
+        """Take over a change of the chart that is already loaded.
+
+        The user's inputs stay, and so does a fit that is not applied yet, as
+        long as the selected series still plots the data it was made from.
+
+        Args:
+            chart: The chart, or None if it is gone.
+        """
+        if chart is self.current_chart and not self._series_combo_is_stale():
+            # An edit in Chart Properties changes the series in place, and it can change the chart type.
+            for row in range(self.series_combo.count()):
+                series = self.series_combo.itemData(row)
+                if isinstance(series, DataSeries):
+                    self.series_combo.setItemText(row, self._series_label(series))
+            if self.fit_results is not None and not self._fit_matches_selection():
+                self._clear_results()
+            self._update_apply_enabled()
+            self.update_data_points_display()
+            return
+
+        fit = (self.fit_results, self.fit_fixed_parameters, self._fitted_source)
+        saved, count = self._capture_inputs(), self.series_combo.count()
         self.load_chart_object(chart)
+        listed = [self.series_combo.itemData(row) for row in range(self.series_combo.count())]
+        selected = saved["series_object"]
+        if selected is not None and len(listed) == count and not any(item is selected for item in listed):
+            # An undo replaced the series objects by copies, possibly with other columns. No series came or went, so
+            # they are in the same places.
+            saved["series_object"] = listed[saved["series_index"]]
         self._restore_inputs(saved)
+        self.fit_results, self.fit_fixed_parameters, self._fitted_source = fit
+        if self._fit_matches_selection():
+            self.display_results()
+            self._update_apply_enabled()
+        else:
+            self._clear_results()
+
+    def _fit_matches_selection(self) -> bool:
+        """Whether the selected series plots the data that fit_results was computed from."""
+        series = self._resolve_selected_series()
+        return self.fit_results is not None and series is not None and self._series_key(series) == self._fitted_source
 
     @override
     def showEvent(self, event):
         """Apply context that was skipped while the panel was hidden: replay
-        a pending tab-change event, or -- if only a chart update was
-        skipped -- reload the current chart fresh from the project."""
+        a pending tab-change event, or take over the changes of the chart."""
         super().showEvent(event)
 
         pending_tab_event = self._pending_tab_event_data
@@ -1227,14 +1245,12 @@ class FitPanel(SidebarPanel):
         needs_chart_refresh = self._needs_chart_refresh
         self._needs_chart_refresh = False
 
-        if pending_tab_event is not None:
+        if pending_tab_event is not None and self._tab_key(pending_tab_event) != self._active_tab_key:
             self._apply_tab_change(pending_tab_event)
         elif needs_chart_refresh and self.current_chart is not None:
             project = self.app_context.app_state.current_project
             chart = project.find_item(self.current_chart.id) if project else None
-            saved = self._capture_inputs()
-            self.load_chart_object(chart)
-            self._restore_inputs(saved)
+            self._sync_with_chart(chart if isinstance(chart, Chart) else None)
 
     def _insert_function(self, function_str):
         cursor_pos = self.custom_function_edit.cursorPosition()
@@ -1329,6 +1345,7 @@ class FitPanel(SidebarPanel):
                 return
 
             self.fit_results = command.result
+            self._fitted_source = self._series_key(series)
             self.fit_fixed_parameters = command.fixed_parameters
             self.display_results()
             self._update_apply_enabled()

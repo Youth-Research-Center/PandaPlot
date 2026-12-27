@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QLabel, QLineEdit, QWidget
 from pytestqt.qtbot import QtBot
 
-from pandaplot.commands.project.chart.apply_chart_properties_command import ApplyChartPropertiesCommand
+from pandaplot.commands.project.chart import EditChartCommand
 from pandaplot.commands.project.item.delete_item_command import DeleteItemCommand
 from pandaplot.commands.project.item.rename_item_command import RenameItemCommand
 from pandaplot.gui.components.sidebar.chart.chart_properties_panel import ChartPropertiesPanel
@@ -103,16 +103,11 @@ class Workspace:
         QApplication.processEvents()
 
     def type_title(self, text: str) -> None:
-        """Edit the title the way typing does: the chart changes at once and the panel becomes dirty."""
+        """Edit the title the way typing does: the chart changes at once and the edit can be undone."""
         edit = self.panel.chart_tab.title_edit
         edit.selectAll()
         edit.insert(text)
-        assert self.panel._has_unsaved_changes
-
-    def apply_title(self, text: str) -> None:
-        self.type_title(text)
-        self.panel._on_apply()
-        assert isinstance(self.executor.undo_stack[-1], ApplyChartPropertiesCommand)
+        assert isinstance(self.executor.undo_stack[-1], EditChartCommand)
 
     def count_rebuilds(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.reloads.clear()
@@ -190,7 +185,7 @@ def test_hidden_panel_rebuilds_nothing_and_reloads_once_when_shown(
     workspace: Workspace, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
     workspace.show()
-    workspace.apply_title("Applied title")
+    workspace.type_title("New title")
     workspace.hide(how)
     workspace.count_rebuilds(monkeypatch)
 
@@ -213,7 +208,7 @@ def test_hidden_panel_rebuilds_nothing_and_reloads_once_when_shown(
 
 def test_showing_after_only_an_undo_reloads_once(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace.show()
-    workspace.apply_title("Applied title")
+    workspace.type_title("New title")
     workspace.hide()
     workspace.count_rebuilds(monkeypatch)
 
@@ -240,7 +235,7 @@ def test_show_and_hide_without_changes_does_not_reload(workspace: Workspace, mon
 def test_an_update_of_another_chart_does_not_mark_the_hidden_panel(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace.show()
     workspace.open("B")
-    workspace.apply_title("B title")
+    workspace.type_title("B title")
     workspace.open("A")
     workspace.hide()
     workspace.count_rebuilds(monkeypatch)
@@ -273,7 +268,7 @@ def test_a_series_selected_while_hidden_stays_selected(workspace: Workspace, mon
     assert workspace.panel.style_tab._current_target[1] is workspace.chart(name).data_series[2]
 
 
-def test_dataset_rename_while_hidden_shows_the_new_name_and_keeps_unapplied_edits(
+def test_dataset_rename_while_hidden_shows_the_new_name_and_keeps_the_edits(
     workspace: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     workspace.show()
@@ -287,8 +282,9 @@ def test_dataset_rename_while_hidden_shows_the_new_name_and_keeps_unapplied_edit
 
     assert workspace.reloads == []
     assert workspace.panel.data_tab.dataset_combo.currentText() == "ds renamed"
-    assert workspace.panel._has_unsaved_changes
-    workspace.panel._on_reset()
+    assert workspace.panel.chart_tab.title_edit.text() == "Draft"
+    workspace.undo()
+    workspace.undo()
     assert workspace.chart("A").config.title == "A"
 
 
@@ -322,7 +318,7 @@ def test_panel_shows_the_current_project_after_a_project_change_while_hidden(
     replaced = workspace.current_project is not workspace.project
     if replaced:
         assert workspace.panel.current_chart is None
-        assert workspace.panel._loaded_snapshot is None
+        assert workspace.panel._committed_snapshot is None
         assert workspace.panel.data_tab.current_chart is None
     workspace.open("A")
     workspace.count_rebuilds(monkeypatch)
@@ -382,22 +378,20 @@ def test_showing_after_the_chart_was_deleted_leaves_it_behind(workspace: Workspa
     assert (workspace.panel.current_chart.id if workspace.panel.current_chart else None) == (current["id"] if current["type"] == "chart" else None)
 
 
-def test_unapplied_edits_survive_hiding_without_a_tab_switch(workspace: Workspace) -> None:
+def test_edits_survive_hiding_without_a_tab_switch(workspace: Workspace) -> None:
     workspace.show()
     workspace.type_title("Draft")
     workspace.hide()
     workspace.show()
 
-    assert workspace.panel._has_unsaved_changes
     assert workspace.panel.chart_tab.title_edit.text() == "Draft"
-    workspace.panel._on_reset()
+    workspace.undo()
     assert workspace.chart("A").config.title == "A"
 
 
 @pytest.mark.parametrize("hide", [True, False])
 @pytest.mark.parametrize("away", ["B", "ds"])
-def test_switching_tabs_makes_unapplied_edits_the_new_revert_baseline(workspace: Workspace, away: str, *, hide: bool) -> None:
-    """A tab switch has always ended the editing session: the draft stays on the chart, clean, and Revert goes back to it."""
+def test_switching_tabs_ends_the_edit_and_keeps_its_undo_step(workspace: Workspace, away: str, *, hide: bool) -> None:
     chart = workspace.chart("A")
     workspace.show()
     workspace.type_title("Draft")
@@ -406,25 +400,21 @@ def test_switching_tabs_makes_unapplied_edits_the_new_revert_baseline(workspace:
     workspace.open(away)
     workspace.open("A")
     workspace.show()
-    draft = snapshot_chart_state(chart)
 
-    assert not workspace.panel._has_unsaved_changes
-    assert workspace.panel._loaded_snapshot == draft
+    assert workspace.panel._committed_snapshot == snapshot_chart_state(chart)
     assert workspace.panel.chart_tab.title_edit.text() == "Draft"
 
     workspace.type_title("Second")
-    workspace.panel._on_reset()
-    assert chart.config.title == "Draft"
-
-    workspace.apply_title("Second")
     workspace.undo()
     assert chart.config.title == "Draft"
+    workspace.undo()
+    assert chart.config.title == "A"
 
 
 def test_a_minimized_window_keeps_the_panel_current(workspace: Workspace, qtbot: QtBot) -> None:
     """Minimizing (or another virtual desktop) does not hide widgets for Qt, so nothing is postponed or lost."""
     workspace.show()
-    workspace.apply_title("Applied title")
+    workspace.type_title("New title")
     workspace.window.showMinimized()
     qtbot.waitUntil(workspace.window.isMinimized)
     assert workspace.panel.isVisible()

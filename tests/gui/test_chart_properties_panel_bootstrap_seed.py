@@ -1,8 +1,7 @@
-"""Regression tests: `ChartPropertiesPanel.apply_to_chart` never invents a series.
+"""Regression test: editing an empty chart in Chart Properties never invents a series.
 
-Apply used to create a chart's first series from the Data tab's combos (and seed its style
-from the Style tab). A series now only comes from "+ Add series", so Apply on an empty chart
-applies chart, axes and legend settings only.
+A chart's first series used to be created from the Data tab's combos (with a style from the
+Style tab). A series now only comes from "+ Add series".
 """
 import sys
 
@@ -22,14 +21,15 @@ def _qapp():
 
 
 @pytest.mark.parametrize("chart_type", ["line", "vector"])
-def test_apply_on_an_empty_chart_creates_no_series(chart_type):
+def test_editing_an_empty_chart_creates_no_series(chart_type):
     _qapp()
     app_context = build_app_context()
-    project = Project(name="Apply Project")
+    project = Project(name="Edit Project")
     project.add_item(Dataset(name="ds", data=pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})))
     chart = Chart(name="Chart", chart_type=chart_type)
     project.add_item(chart)
 
+    app_context.app_state.load_project(project)
     panel = ChartPropertiesPanel(app_context=app_context)
     panel.set_project(project)
     panel.load_chart_object(chart)
@@ -38,6 +38,9 @@ def test_apply_on_an_empty_chart_creates_no_series(chart_type):
     panel.data_tab._on_dataset_changed()
     assert not chart.data_series
 
-    panel.apply_to_chart(chart)
+    panel.chart_tab.title_edit.setText("Edited")
+    panel.style_tab.title_bold_check.click()
+    panel.legend_tab.show_legend_toggle.click()
 
+    assert (chart.config.title, chart.config.show_legend) == ("Edited", False)
     assert chart.data_series == []

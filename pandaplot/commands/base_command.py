@@ -72,6 +72,31 @@ class Command(ABC):
         that changes nothing the project's commands depend on."""
         return True
 
+    def merge_with(self, next_command: "Command") -> bool:
+        """Take over `next_command`'s change, so that both are one undo step.
+
+        CommandExecutor.execute_command() calls this on the top of the undo
+        stack after `next_command` was executed, and only if no other command
+        was executed, undone or redone since this one. Default False; override
+        for commands that arrive in quick succession while one thing is being
+        edited, such as keystrokes in a text field.
+
+        Returns:
+            True if undo() and redo() of this command now also cover
+            `next_command`, which is then dropped; False, with nothing
+            changed, to keep the two as separate steps.
+        """
+        return False
+
+    def has_no_effect(self) -> bool:
+        """Whether undo() would leave everything as it is.
+
+        CommandExecutor asks this after merge_with() took over a command, and
+        drops the step if a series of merged edits ended where it began.
+        Default False.
+        """
+        return False
+
     def marks_project_modified(self) -> bool:
         """Whether a successful execute()/undo()/redo() of this command
         should flag the project as having unsaved changes (see
@@ -96,7 +121,8 @@ class Command(ABC):
     def cleanup(self) -> None:
         """Called by CommandExecutor when this command is dropped from a
         stack outside the normal undo/redo lifecycle: eviction past
-        max_undo_levels, a redo-stack clear, or clear_history(). Not called
+        max_undo_levels, a redo-stack clear, or clear_history(). Also called
+        on a command that another one took over (see merge_with()). Not called
         when the command is merely moved between undo_stack and redo_stack
         by undo()/redo(), since it may still need its state then. Default
         no-op; override to release resources held for undo (e.g. a large

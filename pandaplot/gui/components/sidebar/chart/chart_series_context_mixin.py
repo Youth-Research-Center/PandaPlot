@@ -5,12 +5,18 @@ to centralize current-chart and selected-source event handling (see #284).
 """
 
 
+from PySide6.QtWidgets import QComboBox
+
+from pandaplot.gui.components.common.number_input import IntegerInput
 from pandaplot.gui.components.sidebar.chart.series_source_picker import (
     find_series_fit_combo_index,
+    populate_series_fit_sources,
     retint_combo_icons,
+    series_source_key,
 )
 from pandaplot.models.events import ChartEvents, ProjectEvents, UIEvents
-from pandaplot.models.project.items.chart import Chart
+from pandaplot.models.project.items.chart import Chart, DataSeries
+from pandaplot.models.state.app_context import AppContext
 
 
 class ChartSeriesContextMixin:
@@ -28,7 +34,11 @@ class ChartSeriesContextMixin:
       `setup_event_subscriptions()`
     - implement `_populate_sources()` -- called whenever current_chart/
       current_chart_id are (re)established (tab switch, or this chart's
-      own CHART_UPDATED)
+      own CHART_UPDATED). It fills `source_combo` with `_fill_source_combo()`
+
+    Subclasses may override `_on_source_data_changed()` -- called after a
+    CHART_UPDATED that made the selected source plot other data, to drop
+    output that was computed from the earlier data. Default is a no-op.
 
     Subclasses may override `_refresh_chart_references()` -- called when a
     *different* chart's metadata changes (PROJECT_ITEM_ADDED/REMOVED/
@@ -37,8 +47,16 @@ class ChartSeriesContextMixin:
     "plot result on" destination combo). Default is a no-op.
     """
 
+    app_context: AppContext
+    source_combo: QComboBox
     current_chart: Chart | None
     current_chart_id: str | None
+
+    # The chart's series, and what each of them plotted, when source_combo was last filled.
+    _listed_chart_id: str | None = None
+    _listed_series: tuple[tuple[DataSeries, tuple[str, str, str]], ...] = ()
+    # Whether the last fill left the same source selected, still plotting the same data.
+    _source_unchanged: bool = False
 
     def setup_chart_series_context_subscriptions(self) -> None:
         self.subscribe_to_event(UIEvents.TAB_CHANGED, self._on_tab_changed)
@@ -53,6 +71,45 @@ class ChartSeriesContextMixin:
         raise NotImplementedError
 
     def _refresh_chart_references(self) -> None:
+        pass
+
+    def _on_source_data_changed(self) -> None:
+        pass
+
+    def _fill_source_combo(self) -> tuple[bool, bool]:
+        """(Re)fill `source_combo` with the current chart's series and fits, keeping the selected one selected.
+
+        Returns:
+            What `populate_series_fit_sources()` returned.
+        """
+        series = self.current_chart.data_series if self.current_chart is not None else []
+        selected = self.source_combo.currentData()
+        kept, key = None, None
+        if self._listed_chart_id == self.current_chart_id and selected is not None and selected < len(self._listed_series):
+            listed, key = self._listed_series[selected]
+            kept = next((index for index, candidate in enumerate(series) if candidate is listed), None)
+            if kept is None and len(series) == len(self._listed_series):
+                kept = selected  # An undo replaced the series objects by copies, in the same order.
+        outcome = populate_series_fit_sources(self.source_combo, self.current_chart, app_context=self.app_context)
+        row = find_series_fit_combo_index(self.source_combo, kept) if kept is not None else -1
+        if row > 0:
+            self.source_combo.blockSignals(True)  # noqa: FBT003 - Qt method rejects keyword args
+            self.source_combo.setCurrentIndex(row)
+            self.source_combo.blockSignals(False)  # noqa: FBT003 - Qt method rejects keyword args
+        self._listed_chart_id = self.current_chart_id
+        self._listed_series = tuple((item, series_source_key(item)) for item in series)
+        self._source_unchanged = row >= 0 and kept is not None and self._listed_series[kept][1] == key
+        return outcome
+
+    def _refresh_source_range(self, start: IntegerInput, end: IntegerInput) -> None:
+        """Run `_on_source_changed()`, which selects the whole source, but keep the chosen points of an unchanged source."""
+        chosen = (start.value(), end.value(), end.maximum())
+        self._on_source_changed()
+        if self._source_unchanged and end.maximum() == chosen[2]:
+            start.setValue(chosen[0])
+            end.setValue(chosen[1])
+
+    def _on_source_changed(self) -> None:
         pass
 
     def _retint_source_combos(self) -> None:
@@ -126,9 +183,12 @@ class ChartSeriesContextMixin:
         Default: adopt it and repopulate. Override to interpose extra
         logic (e.g. deferring while a background dispatch is in flight)
         before calling super()."""
+        had_source = self.current_chart_id == chart.id and self.source_combo.currentData() is not None
         self.current_chart = chart
         self.current_chart_id = chart.id
         self._populate_sources()
+        if had_source and not self._source_unchanged:
+            self._on_source_data_changed()
 
     def _on_chart_list_changed(self, event_data: dict) -> None:
         """A chart added/renamed/removed/moved anywhere in the project can

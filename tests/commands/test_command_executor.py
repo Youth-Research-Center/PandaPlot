@@ -1558,3 +1558,125 @@ class TestEdgeCases:
         assert undo_ref2 is command
         assert undo_ref2 is undo_ref
         assert undo_ref2 is redo_ref
+
+
+class MergingCommand(MockCommand):
+    """Takes over every next command and remembers which."""
+
+    def __init__(self, name="Merging"):
+        super().__init__(name)
+        self.merged: list[Command] = []
+        self.cancelled_out = False
+
+    def merge_with(self, next_command):
+        self.merged.append(next_command)
+        return True
+
+    def has_no_effect(self):
+        return self.cancelled_out
+
+
+class TestMerging:
+    """A command can take over the one executed right after it (Command.merge_with)."""
+
+    @staticmethod
+    def _executor(max_undo_levels: int = 10) -> CommandExecutor:
+        return CommandExecutor(max_undo_levels=max_undo_levels)
+
+    def test_a_merged_command_adds_no_step_and_is_released(self):
+        executor = self._executor()
+        first, second, third = MergingCommand(), MockCommand("second"), MockCommand("third")
+        for command in (first, second, third):
+            assert executor.execute_command(command)
+
+        assert list(executor.undo_stack) == [first]
+        assert first.merged == [second, third]
+        assert (first.cleanup_count, second.cleanup_count, third.cleanup_count) == (0, 1, 1)
+
+    def test_a_merge_marks_the_project_modified_and_announces_the_history(self):
+        executor = self._executor()
+        executor.execute_command(MergingCommand())
+        executor.on_project_modified, executor.on_history_changed = Mock(), Mock()
+
+        executor.execute_command(MockCommand())
+
+        executor.on_project_modified.assert_called_once()
+        executor.on_history_changed.assert_called_once()
+
+    def test_merged_commands_that_cancel_each_other_out_leave_no_step(self):
+        executor = self._executor()
+        earlier, first, second, third = MockCommand("earlier"), MergingCommand(), MockCommand("second"), MockCommand("third")
+        executor.execute_command(earlier)
+        executor.execute_command(first)
+        executor.on_project_modified, executor.on_history_changed = Mock(), Mock()
+        first.cancelled_out = True
+
+        assert executor.execute_command(second)
+
+        assert executor.undo_stack == [earlier]
+        assert (earlier.cleanup_count, first.cleanup_count, second.cleanup_count) == (0, 1, 1)
+        executor.on_project_modified.assert_called_once()
+        executor.on_history_changed.assert_called_once()
+
+        assert executor.execute_command(third)
+        assert executor.undo_stack == [earlier, third]
+        assert first.merged == [second]
+
+    def test_commands_do_not_merge_by_default(self):
+        executor = self._executor()
+        executor.execute_command(MockCommand("a"))
+        executor.execute_command(MockCommand("b"))
+        assert len(executor.undo_stack) == 2
+
+    def test_undo_and_redo_end_merging(self):
+        executor = self._executor()
+        first = MergingCommand()
+        executor.execute_command(first)
+        assert executor.undo()
+        assert executor.redo()
+        executor.execute_command(MockCommand())
+        assert first.merged == []
+        assert len(executor.undo_stack) == 2
+
+    def test_undoing_a_later_step_ends_merging_and_the_next_command_clears_redo(self):
+        executor = self._executor()
+        first = MergingCommand()
+        executor.execute_command(first)
+        executor.record_completed(MockCommand("recorded"))
+        assert executor.undo()
+        assert executor.undo_stack[-1] is first
+        executor.execute_command(MockCommand("new"))
+        assert first.merged == []
+        assert len(executor.undo_stack) == 2
+        assert not executor.can_redo()
+
+    def test_a_command_without_a_step_in_between_ends_merging(self):
+        class SaveLike(MockCommand):
+            def occupies_undo_slot(self):
+                return False
+
+        for between, track_undo in ((SaveLike(), True), (MockCommand(), False)):
+            executor = self._executor()
+            first = MergingCommand()
+            executor.execute_command(first)
+            executor.execute_command(between, track_undo=track_undo)
+            executor.execute_command(MockCommand())
+            assert first.merged == []
+            assert len(executor.undo_stack) == 2
+
+    def test_a_failed_command_in_between_ends_merging(self):
+        executor = self._executor()
+        first = MergingCommand()
+        executor.execute_command(first)
+        assert not executor.execute_command(MockCommand(should_fail=True, fail_on="execute"))
+        executor.execute_command(MockCommand())
+        assert first.merged == []
+
+    def test_clearing_the_history_ends_merging(self):
+        executor = self._executor()
+        first = MergingCommand()
+        executor.execute_command(first)
+        executor.clear_history()
+        executor.execute_command(MockCommand())
+        assert first.merged == []
+        assert len(executor.undo_stack) == 1

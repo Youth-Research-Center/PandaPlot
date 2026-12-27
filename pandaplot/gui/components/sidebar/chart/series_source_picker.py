@@ -13,7 +13,7 @@ from pandaplot.gui.resources.item_icons import item_icon_name
 from pandaplot.gui.resources.themed_icons import themed_icon
 from pandaplot.models.chart.chart_type_spec import get_chart_type_spec, quick_plot_compatible
 from pandaplot.models.chart.series_type_spec import SERIES_TYPE_SPECS
-from pandaplot.models.project.items.chart import Chart
+from pandaplot.models.project.items.chart import Chart, DataSeries
 from pandaplot.models.project.project import Project
 from pandaplot.models.state.app_context import AppContext
 from pandaplot.utils.item_display_options import disambiguated_display_options
@@ -70,6 +70,11 @@ def populate_series_fit_sources(combo: QComboBox, chart: Chart | None, *, app_co
             add_icon_item(combo, app_context, FIT_ICON_NAME, f"{label}  (fit)", i)
     combo.blockSignals(False)  # noqa: FBT003 - Qt method rejects keyword args
     return combo.count() > 0, any_series_excluded
+
+
+def series_source_key(series: DataSeries) -> tuple[str, str, str]:
+    """What a series plots, or what a fit was made from: its dataset, X column and Y column."""
+    return (series.dataset_id, series.x_column_id or series.x_column, series.y_column_id or series.y_column)
 
 
 def find_series_fit_combo_index(combo: QComboBox, index: int) -> int:
