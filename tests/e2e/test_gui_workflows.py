@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import shiboken6
 from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QTextCursor
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QInputDialog, QLineEdit
 from pytestqt.qtbot import QtBot
 
@@ -22,7 +22,7 @@ from pandaplot.gui.dialogs.examples_dialog import ExamplesDialog
 from pandaplot.gui.dialogs.import_wizard_dialog import ImportWizardDialog
 from pandaplot.gui.dialogs.sketch.export_sketch_dialog import ExportSketchDialog
 from pandaplot.gui.main_window import PandaMainWindow
-from pandaplot.models.project.items import Chart, Dataset, Sketch
+from pandaplot.models.project.items import Chart, Dataset, Note, Sketch
 from pandaplot.models.project.items.sketch import RectangleElement
 from pandaplot.services.data_managers.project_manager import ProjectManager
 from pandaplot.utils.examples import ExampleProject, discover_example_projects
@@ -290,6 +290,42 @@ def test_create_draw_save_and_reopen_a_sketch(app_window: PandaMainWindow, qtbot
     assert isinstance(restored, Sketch)
     assert restored.to_dict() == sketch.to_dict()
     assert [(layer.name, layer.locked) for layer in restored.layers] == [("Layer 1", False), ("Layer 2", True)]
+
+
+def test_ctrl_s_in_a_note_saves_the_project(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    new_project(qtbot, app_window)
+    context = app_window.app_context
+    project = context.app_state.current_project
+    assert project is not None
+    note = Note(name="Notes", content="before ")
+    project.add_item(note)
+    tabs = context.get_manager(TabContainer)
+    tabs.open_tab(note.id)
+    tab = tabs.get_tab_widget(note.id)
+    assert isinstance(tab, NoteTab)
+    editor = tab.note_editor.text_edit
+    save_path = tmp_path / "with_note.pplot"
+    monkeypatch.setattr(
+        "pandaplot.gui.controllers.ui_controller.QFileDialog.getSaveFileName",
+        lambda *args, **kwargs: (str(save_path), "Project files (*.pplot)"),
+    )
+
+    app_window.activateWindow()
+    qtbot.waitUntil(app_window.isActiveWindow)
+    editor.setFocus()
+    qtbot.waitUntil(editor.hasFocus)
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    qtbot.keyClicks(editor, "typed")
+    qtbot.waitUntil(lambda: note.content == "before typed", timeout=10000)  # the note's own auto-save
+    qtbot.keyClick(editor, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+
+    qtbot.waitUntil(save_path.exists, timeout=10000)
+    qtbot.waitUntil(lambda: not context.app_state.is_modified, timeout=10000)
+    saved = context.get_manager(ProjectManager).load_project(str(save_path)).find_item(note.id)
+    assert isinstance(saved, Note)
+    assert saved.content == "before typed"
 
 
 def test_empty_chart_gets_first_series_from_empty_state(

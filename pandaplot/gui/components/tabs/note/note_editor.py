@@ -12,7 +12,7 @@ from typing import override
 from urllib.parse import unquote
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QFont, QImage, QKeySequence, QTextCursor, QTextDocument
+from PySide6.QtGui import QAction, QFont, QImage, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -949,7 +949,6 @@ class NoteEditorWidget(PWidget):
         # Save action
         save_action = QAction("Save", self)
         self._toolbar_icons.bind(save_action, "floppy-disk")
-        save_action.setShortcut(QKeySequence.StandardKey.Save)
         save_action.triggered.connect(self.save_content)
         toolbar.addAction(save_action)
 
