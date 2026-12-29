@@ -4,15 +4,17 @@ from unittest.mock import Mock, patch
 
 import pytest
 from PySide6.QtCore import QBuffer, QIODevice, Qt
-from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QDialog
+from PySide6.QtGui import QColor, QFontMetricsF, QImage
+from PySide6.QtWidgets import QDialog, QPlainTextEdit
 
 from pandaplot.gui.dialogs.project import project_details_dialog as module
 from pandaplot.gui.dialogs.project.project_details_dialog import COVER_THUMBNAIL_WIDTH, ProjectDetailsDialog, edit_project_details
+from pandaplot.models.events.event_bus import EventBus
 from pandaplot.models.project import Project
 from pandaplot.models.project.example_info import ExampleInfo, ExampleLevel, ExampleSection
 from pandaplot.models.project.items import Chart, Note
 from pandaplot.models.state.app_context import AppContext
+from pandaplot.services.config.config_manager import ConfigManager
 from pandaplot.services.theme.theme_manager import ThemeManager
 
 
@@ -379,6 +381,20 @@ def test_preview_toggle_renders_markdown_and_toggles_back(qtbot, ctx, project):
     dialog.preview_button.setChecked(False)
     assert dialog.description_edit.isVisible()
     assert not dialog.preview_browser.isVisible()
+
+
+def test_notes_field_follows_the_editor_settings(qtbot, ctx, project, tmp_path):
+    """The project notes are Markdown like a note, so they use the editor font size, word wrap and tab size (#544)."""
+    config_manager = ConfigManager(EventBus(), config_path=tmp_path / "config.json")
+    config_manager.update({"appearance": {"editor_font_size": 20}, "editor": {"word_wrap": False, "tab_size": 8}}, save=False)
+    theme = ctx.get_manager.return_value
+    ctx.get_manager.side_effect = lambda manager_type: config_manager if manager_type is ConfigManager else theme
+
+    edit = _dialog(qtbot, ctx, project).description_edit
+
+    assert edit.font().pointSize() == 20
+    assert edit.lineWrapMode() == QPlainTextEdit.LineWrapMode.NoWrap
+    assert edit.tabStopDistance() == pytest.approx(8 * QFontMetricsF(edit.font()).horizontalAdvance(" "))
 
 
 def test_clicking_a_preview_link_opens_external_urls_and_keeps_the_document(qtbot, ctx, project):

@@ -408,13 +408,13 @@ class SettingsDialog(PDialog):
         editing_group = QGroupBox("Text Editing")
         editing_layout = QVBoxLayout(editing_group)
         
-        # Word wrap
-        self.word_wrap_check = QCheckBox("Enable word wrap in note editor")
+        # Word wrap (the note editor and the project notes in Project Details)
+        self.word_wrap_check = QCheckBox("Wrap long lines in notes")
         self.word_wrap_check.setChecked(True)
         editing_layout.addWidget(self.word_wrap_check)
-        
+
         # Show line numbers
-        self.line_numbers_check = QCheckBox("Show line numbers")
+        self.line_numbers_check = QCheckBox("Show line numbers in the note editor")
         self.line_numbers_check.setChecked(False)
         editing_layout.addWidget(self.line_numbers_check)
         

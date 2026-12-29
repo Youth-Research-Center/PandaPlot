@@ -95,6 +95,7 @@ TabContainer
 
 - Plain text editor with optional markdown preview split
 - Subscribes to `NoteEvents` to sync content
+- Subscribes to `ConfigEvents.CONFIG_UPDATED` (which also delivers resets and loads) to apply the editor settings: font size, word wrap, tab size, and line numbers in the gutter of its `LineNumberTextEdit` (`gui/components/common/line_number_text_edit.py`)
 
 ### SketchTab
 
