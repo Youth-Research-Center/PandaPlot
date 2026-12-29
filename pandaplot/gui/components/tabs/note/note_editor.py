@@ -12,7 +12,7 @@ from typing import override
 from urllib.parse import unquote
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QFont, QImage, QKeySequence, QTextCursor, QTextDocument
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QImage, QKeySequence, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -34,6 +34,7 @@ from pandaplot.commands.base_command import Command
 from pandaplot.commands.composite_command import CompositeCommand
 from pandaplot.commands.project.note import EditNoteCommand
 from pandaplot.gui.components.common.icon_label import IconLabel
+from pandaplot.gui.components.common.item_links import ItemLinkInserter, open_linked_item
 from pandaplot.gui.core.widget_extension import PWidget
 from pandaplot.gui.dialogs.image.note_image_picker_dialog import NoteImagePickerDialog
 from pandaplot.gui.resources.themed_icons import DEFAULT_ICON_SIZE, ActionIcons, IconRole
@@ -43,6 +44,8 @@ from pandaplot.models.project.items import Chart, Image, ImageGallery, ItemColle
 from pandaplot.models.project.items.image import KEEP_RENDER_DPI, KeepRenderDpi
 from pandaplot.models.project.project import Project
 from pandaplot.models.state.app_context import AppContext
+from pandaplot.services.note_links.item_link_targets import project_link_resolver
+from pandaplot.services.note_links.item_links import ITEM_LINK_SCHEME, contains_item_link, parse_item_link_url
 from pandaplot.services.note_render.latex_markdown_renderer import (
     code_region_spans,
     is_escaped_at,
@@ -580,15 +583,42 @@ class NotePreviewBrowser(QTextBrowser):
     """
     Subclass of QTextBrowser that dynamically resolves relative file paths and
     project gallery images for note preview rendering.
+
+    Signals:
+        item_link_activated(str): A link to a project item was clicked (or
+            activated from the keyboard); carries the item id.
     """
+
+    item_link_activated = Signal(str)
 
     def __init__(self, app_context: AppContext, parent: QWidget | None = None):
         super().__init__(parent)
         self.app_context = app_context
-        self.setOpenExternalLinks(True)
+        # Links are dispatched by _on_anchor_clicked: with openExternalLinks,
+        # QTextBrowser would hand a pandaplot:// item link to the system's
+        # URL handler before anchorClicked is even emitted.
+        self.setOpenLinks(False)
+        self.anchorClicked.connect(self._on_anchor_clicked)
         # Memoises decoded gallery images by id; cleared by the owning editor
         # when project images actually change (see NoteEditorWidget).
         self.image_cache: dict[str, QImage | None] = {}
+
+    def _on_anchor_clicked(self, url: QUrl) -> None:
+        """Emit item_link_activated for an item link; open other links as
+        QTextBrowser did with openExternalLinks: web and other non-local
+        links in the system's handler, local and relative ones in place."""
+        if url.scheme().lower() == ITEM_LINK_SCHEME:
+            item_id = parse_item_link_url(url.toString())
+            if item_id is None:
+                # Never handed to the system: it is not a link it can open.
+                logger.info("Ignoring malformed item link %s", url.toString())
+                return
+            self.item_link_activated.emit(item_id)
+            return
+        if url.isRelative() or url.scheme() in ("file", "qrc"):
+            self.setSource(url)
+        else:
+            QDesktopServices.openUrl(url)
 
     @override
     def loadResource(self, type_: int, name: QUrl):
@@ -681,6 +711,7 @@ class NoteEditorWidget(PWidget):
 
         self._initialize()
         self.setup_connections()
+        self._setup_item_links()
         self.load_note_content()
 
     @override
@@ -893,7 +924,10 @@ class NoteEditorWidget(PWidget):
         )
         self.preview.setSearchPaths([base_dir])
 
-        body = render_body_html(source, color=color, fontsize=_NOTE_FONT_SIZE)
+        body = render_body_html(
+            source, color=color, fontsize=_NOTE_FONT_SIZE,
+            resolve_item_link=project_link_resolver(self._current_project()), interactive_item_links=True,
+        )
         html = wrap_document(
             body, color=color, background=background, border=border, fontsize=_NOTE_FONT_SIZE
         )
@@ -918,7 +952,12 @@ class NoteEditorWidget(PWidget):
             # Render for print: black text on a white page, independent of the
             # current UI theme.
             source = self.text_edit.toPlainText()
-            body = render_body_html(source, color="#000000", fontsize=_NOTE_FONT_SIZE)
+            # Item links become plain text (the item's current name): a PDF
+            # cannot open a project item.
+            body = render_body_html(
+                source, color="#000000", fontsize=_NOTE_FONT_SIZE,
+                resolve_item_link=project_link_resolver(self._current_project()),
+            )
             html = wrap_document(
                 body,
                 color="#000000",
@@ -971,6 +1010,13 @@ class NoteEditorWidget(PWidget):
         insert_image_action.setToolTip("Insert an image from the project gallery")
         insert_image_action.triggered.connect(self.insert_image_from_picker)
         toolbar.addAction(insert_image_action)
+
+        # Insert Link action: a link to a dataset, chart, note or other item.
+        insert_link_action = QAction("Insert Link", self)
+        self._toolbar_icons.bind(insert_link_action, "link-simple")
+        insert_link_action.setToolTip("Link to a dataset, chart, note or other project item (or type [[ in the text)")
+        insert_link_action.triggered.connect(self.insert_item_link_from_picker)
+        toolbar.addAction(insert_link_action)
 
         # Artefacts action -- replaces the separate Insert Chart / Insert Table
         # actions with one dialog that lists, inserts, and cleans up a
@@ -1300,6 +1346,61 @@ class NoteEditorWidget(PWidget):
                     # so the (hidden) source changed but the preview wouldn't
                     # otherwise refresh until the mode is switched.
                     self.update_preview()
+
+    def _current_project(self) -> Project | None:
+        app_state = self.app_context.get_app_state() if self.app_context else None
+        return app_state.current_project if app_state else None
+
+    def _setup_item_links(self) -> None:
+        """Wire up links to project items (#615): inserting them (toolbar
+        action and typing [[), opening the item a clicked link points at, and
+        keeping the shown names current."""
+        self._item_link_inserter = ItemLinkInserter(
+            self.app_context, self.text_edit, project_provider=self._current_project, exclude_item_id=self.note.id)
+        self._item_link_inserter.link_inserted.connect(self._on_item_link_inserted)
+        self.preview.item_link_activated.connect(self._open_linked_item)
+        # A folder delete emits one event per removed item; re-render once
+        # after the burst instead of once per event.
+        self._item_link_refresh_timer = QTimer(self)
+        self._item_link_refresh_timer.setSingleShot(True)
+        self._item_link_refresh_timer.setInterval(0)
+        self._item_link_refresh_timer.timeout.connect(self._refresh_item_link_preview)
+        # PROJECT_CHANGED reaches this through EventHierarchy for every
+        # project.item_* event (added, removed, renamed, moved, restored by
+        # undo, including items inside a deleted or restored folder) and for
+        # dataset.created/dataset.deleted and chart.created, whose payloads
+        # differ. Any of them can change what a link shows.
+        self.subscribe_to_event(ProjectEvents.PROJECT_CHANGED, self._on_project_changed_for_item_links)
+
+    def insert_item_link_from_picker(self) -> None:
+        """Open the item link picker and insert a link at the cursor."""
+        self._item_link_inserter.insert_from_picker()
+
+    def _on_item_link_inserted(self) -> None:
+        if self.stack.currentIndex() == 1:  # preview-only: textChanged doesn't re-render
+            self.update_preview()
+
+    def _on_project_changed_for_item_links(self, _event_data: dict) -> None:
+        """Re-render a visible preview whose note has item links, so they show
+        current names and broken links follow deletes and undos."""
+        if self.stack.currentIndex() == 0 or not contains_item_link(self.text_edit.toPlainText()):
+            return
+        self._item_link_refresh_timer.start()
+
+    def _refresh_item_link_preview(self) -> None:
+        if isValid(self) and self.stack.currentIndex() != 0:
+            self.update_preview()
+
+    def _open_linked_item(self, item_id: str) -> None:
+        """Open (or focus) the tab of the item a clicked link points at."""
+        if open_linked_item(self.app_context, item_id):
+            return
+        # Deleted after the preview was rendered: show it as broken. Deferred,
+        # because this runs inside the preview's own click handling, which
+        # must not have its document replaced underneath it.
+        self.update_status("The linked item no longer exists")
+        QTimer.singleShot(2000, self._reset_status)
+        self._item_link_refresh_timer.start()
 
     def _on_scroll_sync_toggled(self, enabled: bool):  # noqa: FBT001 - Qt-invoked callback (signal.connect)
         """Enable/disable split-view scroll syncing and align immediately."""
