@@ -52,6 +52,7 @@ Base class (extends `PWidget`) all sidebar panels use for a consistent shell: a 
 ### ProjectViewPanel
 
 Hierarchical tree view of all project items. Subscribes to:
+
 - `project.item_added` → inserts tree node
 - `project.item_removed` → removes tree node
 - `project.item_renamed` → updates label
@@ -84,10 +85,10 @@ TabContainer
 
 - Embeds a `FigureCanvasQTAgg` (matplotlib → Qt bridge)
 - `ChartRenderEngine` converts the `Chart` model into a `matplotlib.Figure`:
-  1. Create figure and axes
-  2. For each `DataSeries`: fetch columns from Dataset, call `ax.plot()` / `ax.scatter()` / etc.
-  3. For each `SeriesType.FIT` DataSeries: plot its precomputed x/y curve data, overlay
-  4. Apply `ChartConfiguration` (title, labels, legend, grid)
+    1. Create figure and axes
+    2. For each `DataSeries`: fetch columns from Dataset, call `ax.plot()` / `ax.scatter()` / etc.
+    3. For each `SeriesType.FIT` DataSeries: plot its precomputed x/y curve data, overlay
+    4. Apply `ChartConfiguration` (title, labels, legend, grid)
 - Subscribes to `ChartEvents` to re-render on any chart change
 
 ### NoteTab

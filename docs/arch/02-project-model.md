@@ -29,6 +29,7 @@ The project maintains a **flat index** (`dict[str, Item]`) alongside the hierarc
 ### `ItemCollection` (`models/project/items/item.py`)
 
 Extends `Item`. Adds:
+
 - `items: list[Item]` — ordered children
 - `add_item(item)` / `remove_item(item)` / `find_item(id)` methods
 
