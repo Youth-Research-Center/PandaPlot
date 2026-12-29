@@ -2,6 +2,7 @@ from pathlib import Path
 
 import changelog_section
 import pytest
+import release_target
 
 _CHANGELOG = """# Changelog
 
@@ -83,13 +84,34 @@ def test_main_exits_1_with_a_message_for_a_missing_version(tmp_path: Path, capsy
     assert "9.9.9" in captured.err
 
 
-def test_the_real_changelog_gives_the_unreleased_body_for_a_pre_release(capsys: pytest.CaptureFixture[str]) -> None:
+def _real_changelog() -> Path:
     real = Path(changelog_section.__file__).resolve().parents[2] / "CHANGELOG.md"
     if not real.is_file():
         pytest.skip("CHANGELOG.md is not part of this source tree")
-    unreleased = changelog_section.extract_section(real.read_text(encoding="utf-8"), "Unreleased")
+    return real
 
-    assert changelog_section.main(["99.0.0rc1"]) == 0
 
-    assert capsys.readouterr().out.strip() == unreleased
-    assert unreleased.startswith("### ")
+def test_the_real_changelog_gives_the_unreleased_body_for_a_pre_release(capsys: pytest.CaptureFixture[str]) -> None:
+    text = _real_changelog().read_text(encoding="utf-8")
+    unreleased = text.split("\n## [Unreleased]\n", 1)[1].split("\n## ", 1)[0].strip()
+
+    exit_code = changelog_section.main(["99.0.0rc1"])
+
+    captured = capsys.readouterr()
+    if unreleased:
+        assert exit_code == 0
+        assert captured.out.strip() == unreleased
+        assert unreleased.startswith("### ")
+    else:
+        # Right after a release the section is empty, and a candidate without any change is refused.
+        assert exit_code == 1
+        assert "[Unreleased] of CHANGELOG.md is empty" in captured.err
+
+
+def test_the_real_changelog_has_notes_for_the_version_being_released() -> None:
+    real = _real_changelog()
+    version = release_target.read_version(real.parent / "pyproject.toml")
+    if release_target.is_prerelease(version):
+        pytest.skip(f"{version} is a pre-release, which needs no section of its own")
+
+    assert changelog_section.extract_section(real.read_text(encoding="utf-8"), version).startswith("### ")

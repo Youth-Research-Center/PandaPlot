@@ -18,8 +18,6 @@ The documentation is at [youth-research-center.github.io/PandaPlot](https://yout
 
 ## Installation
 
-> The first PyPI release is being prepared ([#663](https://github.com/Youth-Research-Center/PandaPlot/issues/663)). Until it is out, use an installer or run PandaPlot from source (see Development).
-
 PandaPlot needs Python 3.12 or newer. Install it as an application with [pipx](https://pipx.pypa.io/) or [uv](https://docs.astral.sh/uv/):
 
 ```bash

@@ -167,8 +167,7 @@ For version `X.Y.Z`, the first candidate is `X.Y.Zrc1`.
 1. Check the PyPI page `https://pypi.org/project/pandaplot/X.Y.Z/` and the GitHub release.
 2. After the first upload only: the project belongs to the account that published it. On pypi.org, Manage → Collaborators, add a second
    owner, or create a PyPI organization and move the project to it, so that the project does not depend on one person.
-3. After the first upload only: remove the note under Installation in `README.md` that says PandaPlot is not on PyPI yet.
-4. Open the next development cycle with a pull request that sets `version = "X.(Y+1).0.dev0"`, keeps `## [Unreleased]` empty, and runs:
+3. Open the next development cycle with a pull request that sets `version = "X.(Y+1).0.dev0"`, keeps `## [Unreleased]` empty, and runs:
 
    ```bash
    uv lock
