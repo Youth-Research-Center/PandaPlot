@@ -876,6 +876,25 @@ def test_clicking_a_relative_link_in_the_description_keeps_the_document(make_dia
     assert not browser.openLinks()
 
 
+def test_item_links_in_the_description_render_as_plain_text(make_dialog):
+    """The example is not open while its details are shown, so a link to one of its items cannot open anything (#615)."""
+    dialog = make_dialog([_example("Demo", description="Start with [Raw data](pandaplot://item/ds-1) and [web](https://example.org).")])
+
+    dialog.cards[0].details_button.click()
+
+    browser = dialog.description_browser
+    assert browser.toPlainText() == "Start with Raw data and web."
+    assert "pandaplot:" not in browser.toHtml()
+    found = browser.document().find("Raw data")
+    cursor = QTextCursor(browser.document())
+    cursor.setPosition(found.selectionStart() + 1)
+    assert not cursor.charFormat().isAnchor()
+    assert not cursor.charFormat().fontStrikeOut()
+    web = browser.document().find("web")
+    cursor.setPosition(web.selectionStart() + 1)
+    assert cursor.charFormat().anchorHref() == "https://example.org"
+
+
 def test_web_links_open_externally_and_others_are_ignored(make_dialog, monkeypatch):
     opened: list[str] = []
     monkeypatch.setattr(examples_dialog_module.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))

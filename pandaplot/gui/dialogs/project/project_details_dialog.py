@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
+from pandaplot.gui.components.common.item_links import ItemLinkInserter, open_linked_item
 from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.core.widget_extension import PDialog
 from pandaplot.models.project.example_info import (
@@ -39,6 +40,8 @@ from pandaplot.models.project.example_info import (
 from pandaplot.models.project.items import Item, Note
 from pandaplot.models.project.project import Project
 from pandaplot.models.state.app_context import AppContext
+from pandaplot.services.note_links.item_link_targets import item_to_open, project_link_resolver
+from pandaplot.services.note_links.item_links import ITEM_LINK_SCHEME, parse_item_link_url
 from pandaplot.services.note_render.latex_markdown_renderer import render_body_html, wrap_document
 from pandaplot.services.project.cover_image import prepare_cover_image_from_file
 from pandaplot.services.theme.theme_manager import ThemeManager
@@ -92,12 +95,15 @@ class ProjectDetailsDialog(PDialog):
     Attributes:
         name_edit: Project name; the OK button is disabled while it is empty.
         description_edit: Markdown notes stored in the project's description.
+        insert_link_button: Inserts a link to a project item into the notes (typing ``[[`` does too).
         preview_button: Checkable button that swaps the editor for a rendered preview.
         choose_cover_button: Opens a file picker for the cover image.
         remove_cover_button: Clears the cover image.
         example_checkbox: Marks the project as an example and reveals ``example_group``.
         ok_button: Accepts the dialog.
         cancel_button: Rejects the dialog.
+        linked_item_to_open: The id of the item whose link was clicked in the preview, which accepted the dialog;
+            the caller opens it after applying the changes. None otherwise.
     """
 
     def __init__(self, app_context: AppContext, project: Project, parent: QWidget | None = None) -> None:
@@ -115,6 +121,7 @@ class ProjectDetailsDialog(PDialog):
         notes: list[Item] = [item for item in project.get_all_items() if isinstance(item, Note)]
         self._note_options = disambiguated_display_options(notes, project)
         self._updating_featured = False
+        self.linked_item_to_open: str | None = None
         self._initialize()
         self._load(project)
         self._loaded_state = self._widget_state()
@@ -203,10 +210,19 @@ class ProjectDetailsDialog(PDialog):
         self.preview_button.setAccessibleDescription("Show the notes as they will be rendered instead of the Markdown source")
         self.preview_button.toggled.connect(self._on_preview_toggled)
 
+        self._link_inserter = ItemLinkInserter(self.app_context, self.description_edit, project_provider=lambda: self._project)
+        self._link_inserter.link_inserted.connect(self._on_link_inserted)
+        self.insert_link_button = QPushButton("Insert Link...")
+        self.insert_link_button.setAccessibleName("Insert link")
+        self.insert_link_button.setAccessibleDescription(
+            "Insert a link to a dataset, chart, note or other project item into the notes. Typing [[ in the notes does too.")
+        self.insert_link_button.clicked.connect(self._link_inserter.insert_from_picker)
+
         header = QHBoxLayout()
         header_label = self._add_label("About this project", self.description_edit)
         header.addWidget(header_label)
         header.addStretch()
+        header.addWidget(self.insert_link_button)
         header.addWidget(self.preview_button)
 
         section = QVBoxLayout()
@@ -214,7 +230,8 @@ class ProjectDetailsDialog(PDialog):
         section.addLayout(header)
         section.addWidget(self.description_edit)
         section.addWidget(self.preview_browser)
-        section.addWidget(self._muted_label("Notes about the project, such as background and findings. Markdown is supported."))
+        section.addWidget(self._muted_label(
+            "Notes about the project, such as background and findings. Markdown is supported; type [[ to link to a project item."))
         self._content_layout.addLayout(section)
 
     def _build_cover_section(self) -> None:
@@ -406,16 +423,37 @@ class ProjectDetailsDialog(PDialog):
         self.preview_browser.setVisible(checked)
 
     def _on_preview_link_clicked(self, url: QUrl) -> None:
-        """Open web and mail links in the system's handler; ignore every other link."""
-        if url.scheme().lower() in _EXTERNAL_LINK_SCHEMES:
+        """Open web and mail links in the system's handler, and project item links as described below; ignore every other link.
+
+        The dialog is modal, so the item's tab could not be used while it stays open: clicking an item link accepts
+        the dialog like **OK** (the changes are applied as one undoable step, so nothing typed is lost) and the item's
+        tab opens once it has closed. If the dialog cannot be accepted (the name is empty), it stays open.
+        """
+        if url.scheme().lower() == ITEM_LINK_SCHEME:
+            item_id = parse_item_link_url(url.toString())
+            if item_id is None or item_to_open(self._project, item_id) is None:
+                self.logger.info("Ignoring broken item link %s", url.toString())
+                return
+            self.linked_item_to_open = item_id
+            self.accept()
+            if self.result() != QDialog.DialogCode.Accepted:
+                self.linked_item_to_open = None
+        elif url.scheme().lower() in _EXTERNAL_LINK_SCHEMES:
             QDesktopServices.openUrl(url)
         else:
             self.logger.info("Ignoring preview link %s", url.toString())
 
+    def _on_link_inserted(self) -> None:
+        if self.preview_button.isChecked():
+            self._render_preview()
+
     def _render_preview(self) -> None:
         tokens = self.app_context.get_manager(ThemeManager).get_design_tokens()
         color = tokens["text_primary"]
-        body = render_body_html(self.description_edit.toPlainText(), color=color, fontsize=_PREVIEW_FONT_SIZE)
+        body = render_body_html(
+            self.description_edit.toPlainText(), color=color, fontsize=_PREVIEW_FONT_SIZE,
+            resolve_item_link=project_link_resolver(self._project), interactive_item_links=True,
+        )
         html = wrap_document(
             body, color=color, background=tokens["surface_white"], border=tokens["border_control"], fontsize=_PREVIEW_FONT_SIZE
         )
@@ -568,6 +606,7 @@ def edit_project_details(app_context: AppContext, parent: QWidget | None = None)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
         chosen = dialog.get_result()
+        linked_item_to_open = dialog.linked_item_to_open
     finally:
         dialog.deleteLater()
     # A background load can finish while the dialog is open; the command edits the open project, so applying
@@ -584,4 +623,7 @@ def edit_project_details(app_context: AppContext, parent: QWidget | None = None)
         cover_image=chosen.cover_image,
         example_info=chosen.example_info,
     )
-    return app_context.get_command_executor().execute_command(command)
+    changed = app_context.get_command_executor().execute_command(command)
+    if linked_item_to_open is not None:
+        open_linked_item(app_context, linked_item_to_open)
+    return changed

@@ -56,6 +56,7 @@ into the GitHub Release notes automatically (see `RELEASING.md`).
 - Standalone desktop installer packaging via `pyside6-deploy`/Nuitka (`scripts/build_installer.py`, `pysidedeploy.spec`).
 - `Build Release Installer` GitHub Actions workflow: builds installers for Linux, Windows, and macOS, and publishes them to a GitHub Release with SHA256 checksums under a user-supplied version tag.
 - Opening an example from the Welcome tab or **Help → Open Example Project...** opens its start note in a tab, or its first featured chart when it has no start note (#34).
+- Notes and the project's **About this project** notes can link to datasets, charts, notes, sketches, image galleries and images: **Insert Link** in the note toolbar (**Insert Link...** in Project Details), or typing `[[`, picks the item. The preview shows the item's current name, so links survive renaming and moving it, and clicking a link opens the item's tab. A link to a deleted item is shown struck through until the delete is undone, and PDF export writes links as plain text (#615).
 
 ### Changed
 - In the Examples dialog, the topic and technique tag filters are collapsed behind a **Filters** button (showing how many tags are selected) so the example cards get more room, and the **Cancel** button is now **Close**.

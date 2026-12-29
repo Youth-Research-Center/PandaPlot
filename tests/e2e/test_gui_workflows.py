@@ -642,3 +642,48 @@ def test_declining_to_replace_a_modified_project_opens_no_example_tab(
     assert prompts == ["Open Project"]
     assert state.current_project is before
     assert set(tabs.tabs) == tabs_before
+
+
+def test_link_from_a_note_to_a_dataset_follows_renames_and_opens_the_dataset(
+    app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from pandaplot.commands.project.item.rename_item_command import RenameItemCommand
+    from pandaplot.gui.components.tabs.dataset.dataset_tab import DatasetTab
+    from pandaplot.models.project.items import Note
+    from tests.gui.item_link_testing import drive_item_link_picker, point_inside_text, type_filter_and_press_enter
+
+    context = app_window.app_context
+    tabs = app_window.tab_container
+    new_project(qtbot, app_window)
+    dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
+    tabs.close_tab_by_item_id(dataset.id, user_initiated=False)
+    click_menu(qtbot, app_window, "Data", "New Note")
+    project = context.app_state.current_project
+    assert project is not None
+    note = next(item for item in project.get_all_items() if isinstance(item, Note))
+    tabs.open_tab(note.id)
+    qtbot.waitUntil(lambda: isinstance(tabs.get_tab_widget(note.id), NoteTab))
+    note_tab = tabs.get_tab_widget(note.id)
+    assert isinstance(note_tab, NoteTab)
+    editor = note_tab.note_editor
+    qtbot.mouseClick(editor.toolbar.widgetForAction(editor.split_mode_action), Qt.MouseButton.LeftButton)
+    editor.text_edit.setFocus()
+
+    timer, errors = drive_item_link_picker(type_filter_and_press_enter(qtbot, "measure"))
+    qtbot.keyClicks(editor.text_edit, "See [[")
+    qtbot.waitUntil(lambda: "pandaplot://item/" in editor.text_edit.toPlainText(), timeout=5000)
+    timer.stop()
+    assert not errors
+    assert editor.text_edit.toPlainText() == f"See [measurements](pandaplot://item/{dataset.id})"
+    qtbot.waitUntil(lambda: note.content == editor.text_edit.toPlainText(), timeout=5000)
+
+    assert context.get_command_executor().execute_command(RenameItemCommand(context, dataset.id, "Pendulum run"))
+    qtbot.waitUntil(lambda: editor.preview.toPlainText() == "See Pendulum run")
+    assert tabs.get_tab_widget(dataset.id) is None
+
+    qtbot.mouseClick(editor.preview.viewport(), Qt.MouseButton.LeftButton, pos=point_inside_text(editor.preview, "Pendulum run"))
+
+    qtbot.waitUntil(lambda: isinstance(tabs.get_tab_widget(dataset.id), DatasetTab))
+    pane = tabs._active_pane
+    assert pane is not None
+    assert pane.currentWidget() is tabs.get_tab_widget(dataset.id)

@@ -22,6 +22,8 @@ from dataclasses import dataclass
 
 from markdown import markdown
 
+from pandaplot.services.note_links.item_links import ItemLinkResolver, render_item_links
+
 logger = logging.getLogger(__name__)
 
 # Render at a multiple of the display resolution so equations stay crisp on
@@ -338,11 +340,25 @@ def _escape_html(text: str) -> str:
     )
 
 
-def render_body_html(source: str, *, color: str = "#000000", fontsize: float = 11.0) -> str:
+def render_body_html(
+    source: str,
+    *,
+    color: str = "#000000",
+    fontsize: float = 11.0,
+    resolve_item_link: ItemLinkResolver | None = None,
+    interactive_item_links: bool = False,
+) -> str:
     """Render note ``source`` (Markdown + LaTeX) to an HTML body fragment.
 
     ``color`` and ``fontsize`` control how the equation images are rasterised
     so the math visually matches the surrounding text.
+
+    Links to project items (``pandaplot://item/<id>``) are rewritten by
+    `render_item_links`: ``resolve_item_link`` looks their targets up in the
+    open project, and ``interactive_item_links`` keeps resolved ones clickable
+    and strikes broken ones through. By default every item link becomes plain
+    text, so a view that cannot open items never shows a link that does
+    nothing.
     """
     # 1. Protect escaped dollars so they are never treated as math delimiters.
     text = source.replace(r"\$", _ESCAPED_DOLLAR)
@@ -384,7 +400,10 @@ def render_body_html(source: str, *, color: str = "#000000", fontsize: float = 1
 
     # 6. Restore any literal (escaped) dollar signs.
     html = html.replace(_ESCAPED_DOLLAR, "$")
-    return html
+
+    # 7. Show item links with the linked items' current names (or as broken
+    # links / plain text), now that the HTML is otherwise final.
+    return render_item_links(html, resolve=resolve_item_link, interactive=interactive_item_links)
 
 
 def wrap_document(
