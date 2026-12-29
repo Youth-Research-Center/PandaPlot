@@ -3,6 +3,7 @@ Preprocessing panel for common data transformations (centering, standardizing,
 scaling) applied to dataset columns before plotting or analysis.
 """
 
+from dataclasses import dataclass
 from typing import Any, override
 
 from PySide6.QtWidgets import (
@@ -34,6 +35,25 @@ from pandaplot.models.state.app_context import AppContext
 from pandaplot.services.help.help_types import PANEL_TOPIC_PREPROCESSING
 from pandaplot.services.theme.theme_manager import ThemeManager
 from pandaplot.utils.error_messages import describe_error
+
+
+@dataclass(frozen=True)
+class PreprocessingContext:
+    """The inputs of the Preprocessing panel for one dataset tab (inputs only, no preview).
+
+    Attributes:
+        method: The `PreprocessingMethod` value of the selected transformation.
+        column_ids: Stable ids of the selected columns, so a rename is followed and a removed column dropped.
+        range_min: Output minimum of a feature-range method.
+        range_max: Output maximum of a feature-range method.
+        replace_existing: Whether the source columns are overwritten in place.
+    """
+
+    method: str
+    column_ids: tuple[str, ...]
+    range_min: float
+    range_max: float
+    replace_existing: bool
 
 
 class PreprocessingPanel(SidebarPanel):
@@ -369,6 +389,7 @@ class PreprocessingPanel(SidebarPanel):
             (DatasetOperationEvents.DATASET_COLUMN_REMOVED, self.on_columns_changed),
             (UIEvents.TAB_CHANGED, self.on_tab_changed),
         ])
+        self._setup_tab_context(frozenset({"dataset"}))
 
     def on_dataset_changed(self, event_data):
         """Handle dataset content changes."""
@@ -381,7 +402,8 @@ class PreprocessingPanel(SidebarPanel):
             self.update_column_choices()
 
     def on_tab_changed(self, event_data):
-        """Handle tab changes to track the active dataset."""
+        """Handle tab changes to track the active dataset and keep each tab's inputs."""
+        context = self._save_and_switch_tab_context(event_data)
         if event_data.get("tab_type") == "dataset":
             dataset_id = event_data.get("tab_id")
             self.current_dataset_id = dataset_id
@@ -391,6 +413,61 @@ class PreprocessingPanel(SidebarPanel):
         else:
             self.current_dataset = None
             self.current_dataset_id = None
+        self.update_column_choices()
+        self._restore_tab_context(context)
+
+    @override
+    def _capture_tab_context(self) -> PreprocessingContext:
+        """Snapshot the inputs of the tab being left."""
+        dataset = self.current_dataset
+        column_ids = tuple(
+            column_id for name in self.selected_columns() if dataset is not None and (column_id := dataset.column_id(name)) is not None
+        )
+        return PreprocessingContext(
+            method=self.selected_method().value,
+            column_ids=column_ids,
+            range_min=self.range_min_spin.value(),
+            range_max=self.range_max_spin.value(),
+            replace_existing=self.replace_check.isChecked(),
+        )
+
+    @override
+    def _restore_tab_context(self, context: PreprocessingContext | None) -> None:
+        """Show a tab's saved inputs, or the defaults on its first visit, and clear any preview of another tab."""
+        self.preview_text.clear()
+        self.status_message.clear()
+
+        method_index = self.method_combo.findData(context.method) if context is not None else 0
+        self.method_combo.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
+        self.method_combo.setCurrentIndex(max(method_index, 0))
+        self.method_combo.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
+        # Rebuilds the method's parameter widgets with their defaults, so the saved values are applied afterwards.
+        self.on_method_changed()
+        if context is not None and PREPROCESSING_METHODS[self.selected_method()].uses_feature_range:
+            self.range_min_spin.setValue(context.range_min)
+            self.range_max_spin.setValue(context.range_max)
+
+        self.column_list.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
+        self.replace_check.blockSignals(True)  # noqa: FBT003 - Qt bound method, positional-only
+        self.column_list.clearSelection()
+        if context is not None and self.current_dataset is not None:
+            for column_id in context.column_ids:
+                name = self.current_dataset.column_name(column_id)
+                for row in range(self.column_list.count()):
+                    item = self.column_list.item(row)
+                    if name is not None and item.text() == name:
+                        item.setSelected(True)
+                        break
+        self.replace_check.setChecked(context.replace_existing if context is not None else False)
+        self.column_list.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
+        self.replace_check.blockSignals(False)  # noqa: FBT003 - Qt bound method, positional-only
+        self.update_naming_hint()
+
+    @override
+    def _clear_tab_target(self) -> None:
+        """Forget the dataset when its tab closed or the project changed."""
+        self.current_dataset = None
+        self.current_dataset_id = None
         self.update_column_choices()
 
     @override
