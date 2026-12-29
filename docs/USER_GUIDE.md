@@ -127,6 +127,15 @@ Choose **File → Project Details...**, click the info button on the project's r
 
 All changes are applied together and can be undone with `Ctrl+Z`.
 
+### Linking Notes to Project Items
+A note, or the project's **About this project** notes, can link to a dataset, chart, note, sketch, image gallery or image in the same project:
+
+- **Inserting a link**: click **Insert Link** in the note toolbar (**Insert Link...** in Project Details), or type `[[` in the text. Type part of a name to filter the list, move with the arrow keys and press `Enter`. Items with the same name show their folder. Cancelling after typing `[[` leaves the brackets as you typed them.
+- **In the text**, a link is a normal Markdown link with the item's name when it was inserted, for example `[Raw data](pandaplot://item/6f1c...)`. The link stores the item's id, not its name.
+- **In the preview**, the link shows the item's current name, so renaming or moving the item keeps the link working. Clicking it opens the item's tab, or switches to it if it is already open; a link to an image opens its gallery. In the Project Details preview, clicking a link applies your changes, as **OK** does, and then opens the item.
+- **Deleted items**: a link to an item that no longer exists is shown struck through, with a tooltip, and cannot be clicked. Undoing the delete makes the link work again.
+- **Export**: **Export PDF** writes each link as plain text with the item's current name (or the stored name if the item was deleted). The examples browser shows links in an example's description as plain text, because the example is not open yet.
+
 ### Auto-Save & Session Recovery
 PandaPlot supports optional auto-saving and automatic session state preservation across restarts. If enabled in Settings, project changes are automatically flushed to disk upon major operations.
 
