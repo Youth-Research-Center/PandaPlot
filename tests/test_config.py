@@ -93,6 +93,7 @@ def test_from_json_with_malformed_input_returns_default():
     assert cfg.editor.tab_size == 4
 
 
+@pytest.mark.smoke
 def test_reset_defaults_restores_values():
     cfg = ApplicationConfig.default()
     cfg.update_from_mapping({"editor": {"tab_size": 8}, "appearance": {"theme": "dark"}})
@@ -136,6 +137,7 @@ def test_bool_string_matrix(input_value: str, *, expected: bool):
     assert cfg.auto_save.enabled is expected
 
 
+@pytest.mark.smoke
 def test_font_size_validation_lower_bound():
     cfg = ApplicationConfig.default()
     cfg.update_from_mapping({"appearance": {"interface_font_size": 4, "editor_font_size": 5}})

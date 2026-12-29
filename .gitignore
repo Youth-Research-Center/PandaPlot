@@ -49,6 +49,8 @@ htmlcov/
 .cache
 nosetests.xml
 coverage.xml
+diff-cover.md
+test-results/
 *.cover
 *.py.cover
 .hypothesis/

@@ -2,6 +2,8 @@
 Unit tests for the simplified event bus system.
 """
 
+import pytest
+
 from pandaplot.models.events import EventHierarchy
 from pandaplot.models.events.event_bus import EventBus
 from pandaplot.models.events.event_types import NoteEvents, ProjectEvents
@@ -113,6 +115,7 @@ class TestEventBus:
 
 class TestEventHierarchy:
     
+    @pytest.mark.smoke
     def test_get_hierarchy(self):
         """Test getting event hierarchy."""
         hierarchy = EventHierarchy.get_hierarchy(NoteEvents.NOTE_CONTENT_CHANGED)

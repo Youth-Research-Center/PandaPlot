@@ -1,6 +1,8 @@
 import re
 from unittest.mock import Mock, call
 
+import pytest
+
 from pandaplot.models.events.event_bus import EventBus
 
 
@@ -104,6 +106,7 @@ class TestEventBus:
         }
         callback.assert_called_once_with(expected_data)
 
+    @pytest.mark.smoke
     def test_emit_with_data(self):
         """Test emitting an event with data."""
         event_bus = EventBus()
@@ -167,6 +170,7 @@ class TestEventBus:
             })
             callback.assert_called_once_with(expected_data)
 
+    @pytest.mark.smoke
     def test_emit_to_multiple_callbacks(self):
         """Test emitting an event to multiple callbacks."""
         event_bus = EventBus()
@@ -684,6 +688,7 @@ class TestEventBus:
 class TestEventBusHierarchy:
     """Events fan out to their parents in EventHierarchy.HIERARCHY_MAP."""
 
+    @pytest.mark.smoke
     def test_specific_event_also_reaches_generic_and_pattern_subscribers(self):
         event_bus = EventBus()
         specific_callback = Mock()
@@ -714,6 +719,7 @@ class TestEventBusHierarchy:
         # subscriber sees both calls, most recent last.
         callback.assert_called_with({"dataset_id": "123", "event_type": "dataset.changed", "original_event": "dataset.data_changed"})
 
+    @pytest.mark.smoke
     def test_dataset_deleted_bubbles_to_project_changed(self):
         """Regression: undoing a command that created a dataset must refresh the project tree.
 

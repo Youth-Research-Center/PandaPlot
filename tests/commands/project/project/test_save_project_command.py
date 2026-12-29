@@ -4,6 +4,7 @@ import logging
 from unittest.mock import Mock
 
 import pandas as pd
+import pytest
 
 from pandaplot.commands.base_command import CommandResult
 from pandaplot.commands.project.project.save_project_command import (
@@ -417,6 +418,7 @@ def _install_project(disk_env, path=None, name="Lab"):
 class TestSaveToDisk:
     """The whole save path against real files: execute -> background write -> mark saved."""
 
+    @pytest.mark.smoke
     def test_save_writes_a_file_that_loads_back_and_clears_modified(self, disk_env, tmp_path):
         path = tmp_path / "lab.pplot"
         project = _install_project(disk_env, path)

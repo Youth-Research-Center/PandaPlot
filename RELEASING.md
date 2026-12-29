@@ -3,13 +3,13 @@
 This guide is for a maintainer who has never released the project. A release has two parts: the Python package on PyPI and the
 installers on the GitHub release page. They are made by these GitHub Actions workflows:
 
-- `.github/workflows/tests.yml` runs the tests on the released commit;
+- `.github/workflows/tests.yml` runs the full test suite and the startup tests on the released commit;
 - `.github/workflows/package.yml` builds the wheel and the sdist, checks their contents and smoke tests them;
 - `.github/workflows/publish_pypi.yml` calls both, waits for a reviewer's approval, publishes the distributions with a PyPI trusted
   publisher (no token), installs the published files on Linux, Windows and macOS, runs `scripts/smoke/smoke_check.py` on them, and for
   a tag creates the GitHub release;
-- `.github/workflows/release_installer.yml` (**Build Release Installer**) is started by hand after that. It builds the installers and
-  adds them and their checksums to the GitHub release.
+- `.github/workflows/release_installer.yml` (**Build Release Installer**) is started by hand after that. It runs the same tests first,
+  refuses a tag that points at another commit, builds the installers and adds them and their checksums to the GitHub release.
 
 The version is written in one place, `version` in `pyproject.toml`; the About dialog and `pandaplot --version` read it from there. Both
 workflows refuse a tag that is not `v` plus that version.

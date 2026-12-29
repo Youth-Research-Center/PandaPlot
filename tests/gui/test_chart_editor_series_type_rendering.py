@@ -9,6 +9,7 @@ changed it.
 import sys
 
 import pandas as pd
+import pytest
 from PySide6.QtWidgets import QApplication
 
 from pandaplot.app import build_app_context
@@ -42,6 +43,7 @@ def _editor_for(project, chart):
     return editor
 
 
+@pytest.mark.smoke
 def test_line_chart_draws_a_line_with_style_fields():
     _qapp()
     project, dataset = _project_and_dataset()
@@ -60,6 +62,7 @@ def test_line_chart_draws_a_line_with_style_fields():
     assert lines[0].get_label() == "Series 1"
 
 
+@pytest.mark.smoke
 def test_scatter_chart_draws_a_scatter_collection():
     _qapp()
     project, dataset = _project_and_dataset()
@@ -77,6 +80,7 @@ def test_scatter_chart_draws_a_scatter_collection():
     assert scatters[0].get_label() == "Series 1"
 
 
+@pytest.mark.smoke
 def test_bar_chart_draws_bars_with_color():
     _qapp()
     project, dataset = _project_and_dataset()

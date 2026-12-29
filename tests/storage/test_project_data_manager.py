@@ -96,6 +96,7 @@ def test_legacy_project_gets_column_ids_backfilled_and_version_stamped(tmp_path,
     assert project.schema_version == CURRENT_SCHEMA_VERSION
 
 
+@pytest.mark.smoke
 def test_freshly_saved_project_round_trips_schema_version(tmp_path, manager):
     project = Project(name="Fresh Project")
     zip_path = tmp_path / "fresh.pplot"

@@ -109,6 +109,7 @@ def import_csv(qtbot: QtBot, window: PandaMainWindow, monkeypatch: pytest.Monkey
     return dataset
 
 
+@pytest.mark.smoke
 def test_create_import_save_and_reopen_project(app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     new_project(qtbot, app_window)
     dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
@@ -141,6 +142,7 @@ def test_create_import_save_and_reopen_project(app_window: PandaMainWindow, qtbo
     assert restored.data.to_dict("list") == {"x": [0, 1, 2], "y": [1, 3, 5]}
 
 
+@pytest.mark.smoke
 def test_create_chart_from_imported_data(app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     new_project(qtbot, app_window)
     dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
@@ -182,6 +184,7 @@ def test_create_chart_from_imported_data(app_window: PandaMainWindow, qtbot: QtB
     assert list(line.get_ydata()) == [1, 3, 5]
 
 
+@pytest.mark.smoke
 def test_undo_redo_import_through_edit_menu(app_window: PandaMainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     new_project(qtbot, app_window)
     dataset = import_csv(qtbot, app_window, monkeypatch, tmp_path)
