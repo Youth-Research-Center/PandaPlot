@@ -64,3 +64,27 @@ jobs:
   startup:
     if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-full-tests') }}
     uses: ./.github/workflows/startup_tests.yml
+
+  # The one check to require in branch protection: the names of the other checks depend on the run-full-tests label.
+  required:
+    name: Required checks
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [full, affected, startup]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FULL: ${{ needs.full.result }}
+      AFFECTED: ${{ needs.affected.result }}
+      STARTUP: ${{ needs.startup.result }}
+    steps:
+      # With the label, the full run includes the startup tests and the separate startup job is skipped.
+      - name: Check the results
+        run: |
+          echo "full: $FULL, affected: $AFFECTED, startup: $STARTUP"
+          if [ "$AFFECTED" = "success" ]; then
+            if [ "$FULL" = "success" ] || { [ "$FULL" = "skipped" ] && [ "$STARTUP" = "success" ]; }; then
+              exit 0
+            fi
+          fi
+          echo "::error::A required test job did not succeed."
+          exit 1

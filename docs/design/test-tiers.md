@@ -58,9 +58,9 @@ Out of scope: the overall coverage threshold (#560), e2e fixture cost (#552), an
 
 ### 3.1 Import graph
 
-Static, built with `ast` over `pandaplot/`, `tests/`, `scripts/` (with `scripts/icons` as an extra import root, as in
-`pythonpath`) and `examples/`, which tests import. It includes relative, function-level and `TYPE_CHECKING` imports.
-Only `tests/**/test_*.py` files are selected.
+Static, built with `ast` over `pandaplot/`, `tests/` and `scripts/` (with `scripts/icons`, `scripts/release` and
+`scripts/smoke` as extra import roots, as in `pythonpath`). It includes relative, function-level and `TYPE_CHECKING`
+imports. Only `tests/**/test_*.py` files are selected.
 
 - Every test file also depends on each `conftest.py` above it, so a module that only a `conftest.py` imports is not
   missed.
@@ -91,14 +91,18 @@ the full run on `main` catch that.
 | any `pandaplot/**/*.py` | also the tests that scan the source tree or build module names at run time |
 | a `conftest.py` below `tests/` | every test file under its directory |
 | other files below `tests/` (goldens, data) | every test file under the nearest parent directory that has any |
-| `examples/` | `tests/examples/` and the tests that depend on the example loader |
-| `docs/`, `*.md` outside `pandaplot/`, `pandaplot_storybook/` | nothing, except files a test reads |
-| `pyproject.toml`, `uv.lock`, `.python-version`, `tests/conftest.py`, `tests/xdist_crash_safe.py`, the test workflows, the selector, non-Python files in `pandaplot/` | the full suite |
+| `pandaplot/examples/` | `tests/examples/` and the tests that depend on the example loader; a generator script also follows the rule for Python in `pandaplot/` |
+| `docs/`, `mkdocs.yml` | `tests/test_docs_site.py` |
+| `CHANGELOG.md`, `RELEASING.md`, `THIRD_PARTY_NOTICES.md` | the test that reads the file |
+| other `*.md` outside `pandaplot/`, `pandaplot_storybook/` | nothing |
+| `pyproject.toml`, `uv.lock`, `.python-version`, `tests/conftest.py`, `tests/xdist_crash_safe.py`, the test workflows, the selector, non-Python files in `pandaplot/` outside `pandaplot/examples/` | the full suite |
 | anything without a rule | the full suite |
 
 - The source-scanning tests are an explicit list in the selector. A unit test finds test files that scan the package or
   import computed module names, and fails when one is missing from the list. Any change to a Python file under
   `tests/` also selects that unit test. A listed file that does not exist selects the full suite.
+- Unit tests also fail when a test reads a documentation file that is not listed in the selector, and when the
+  selector's import roots differ from `pythonpath`.
 - A selection above 60% of the test files becomes the full suite.
 - Unit tests build small temporary repositories, and cover transitive, lazy and re-exported imports, string references,
   conftest scope, every full-suite trigger, docs-only changes, deleted and renamed files, untracked files, a bad base
@@ -115,22 +119,26 @@ state, gives the same answer everywhere and can explain each selected file.
 - **`startup_tests.yml`** (`workflow_call`): `-m startup -n 0`, without coverage.
 - **`full_tests.yml`** (`workflow_dispatch`, `workflow_call`, no inputs): today's full-suite job, and the startup job.
 - **`tests.yml`**: triggers on push to `main`, nightly, and `pull_request` (`opened`, `synchronize`, `reopened`,
-  `labeled`).
+  `labeled`), and `workflow_call`, because `publish_pypi.yml` runs it on the released commit, which gives the full run.
   - Not a PR, or a PR with the `run-full-tests` label: call `full_tests.yml`.
   - Every PR, labelled or not: a job that runs `run_affected.py --smoke` with branch coverage, then `diff-cover` at 80%
     against the base branch. Checkout uses `fetch-depth: 0`. The selection and the diff-coverage report go to the job
     summary. The label adds the full run and never replaces this check.
   - A PR without the label also calls the startup job; with the label, `full_tests.yml` already runs it.
+  - The `Required checks` job runs on every PR and succeeds only when the affected job and either the full run or the
+    startup job succeeded. It is the one check to require, because the other names depend on the label.
   - Coverage includes folders without `__init__.py` (`include_namespace_packages`), and a session fixture in
-    `tests/conftest.py` traces the `QThreadPool` threads that run `Worker`.
+    `tests/conftest.py` traces the `QThreadPool` threads that run `Worker`. The example generator scripts are left
+    out of coverage.
   - Known limit: startup tests run in child processes without coverage, so code that only they run counts as
     uncovered in diff coverage.
   - Adding any other label simply runs the checks again. Skipping them would report "skipped" over an earlier failure.
   - `concurrency` cancels superseded runs of the same PR only; runs on `main` are never cancelled.
-- **`release_installer.yml`**: a `validate` job rejects a real release without a `version`, then a `tests` job calls
-  `full_tests.yml`, and `build` needs both. `skip_tests` is honoured only with `dry_run`. The release tag is created
-  on the tested commit (`--target "$GITHUB_SHA"`). Every build step gets `inputs.dry_run` through `env:`. The release job downloads only the installer
-  artifacts, so test results from the same run are never published.
+- **`release_installer.yml`**: a `validate` job rejects a real release without a `version` or whose tag already exists
+  on another commit, then a `tests` job calls `full_tests.yml`, and `build` needs both. `skip_tests` is honoured only
+  with `dry_run`. The `release` job repeats the tag check right before it publishes. A new release tag is created on
+  the tested commit (`--target "$GITHUB_SHA"`). Every build step gets `inputs.dry_run` through `env:`. The release job
+  downloads only the installer artifacts, so test results from the same run are never published.
 - Every test job keeps `--durations=25` and the JUnit upload, with artifact names that do not collide within a run.
 - No `${{ github.event.* }}` or `${{ inputs.* }}` inside shell source; `permissions: contents: read` by default; never
   `pull_request_target`.

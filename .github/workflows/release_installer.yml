@@ -37,6 +37,25 @@ jobs:
             exit 1
           fi
 
+      # An existing tag (publish_pypi.yml needs one) decides which commit the release belongs to.
+      - &require_matching_tag
+        name: Require an existing tag to point at this commit
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq '.[].ref')"
+          if ! grep -Fxq "refs/tags/$VERSION" <<< "$refs"; then
+            echo "Tag $VERSION does not exist yet; the release creates it on $GITHUB_SHA."
+            exit 0
+          fi
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$VERSION" --jq .sha)"
+          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $VERSION points at $tag_sha, but this run uses $GITHUB_SHA. Set 'Use workflow from' to the tag $VERSION."
+            exit 1
+          fi
+
   tests:
     name: Tests
     needs: validate
@@ -192,6 +211,9 @@ jobs:
             cat release_assets/SHA256SUMS.txt
             echo '```'
           } > release_notes.md
+
+      # Again, because the tag can be pushed or moved while the tests and builds run, or before a re-run of failed jobs.
+      - *require_matching_tag
 
       - name: Create or update the GitHub Release
         env:

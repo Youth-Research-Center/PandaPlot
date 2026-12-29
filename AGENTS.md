@@ -35,13 +35,14 @@ Tiers decide which tests run, never whether tests are written. Design: `docs/des
 
 For a full CI run on a PR, add the `run-full-tests` label (it adds to the usual PR checks). For any branch, run the "Full Tests" workflow from
 the Actions tab. `skip_tests` on the release workflow works only together with `dry_run`.
+Branch protection should require only the `Required checks` job, because the other check names depend on that label.
 
 `run_affected.py` selects test files from the static import graph of the changes against `origin/main`
 (`--base REF` to change it), including uncommitted and untracked files, and falls back to the full suite when it
 cannot tell. `--list` shows the selection and the reasons without running anything, `--smoke` adds the smoke tier,
 and other arguments go to pytest, except file and directory paths, which are rejected
 (run `uv run pytest <path>` for chosen tests; write `--option=value` when an option value is a path). A test that scans the source tree or imports computed module names must be on
-the selector's scanner list.
+the selector's scanner list, and a test that reads a documentation file must be in the selector's `READ_BY_TESTS`.
 
 Markers are strict and registered in `pyproject.toml`:
 - `smoke`: a core path most changes go through (command execute/undo/redo, event delivery, app context, project
