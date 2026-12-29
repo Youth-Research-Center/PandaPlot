@@ -12,7 +12,7 @@ from typing import override
 from urllib.parse import unquote
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QFont, QImage, QKeySequence, QTextCursor, QTextDocument
+from PySide6.QtGui import QAction, QImage, QKeySequence, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTextBrowser,
-    QTextEdit,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -33,12 +32,14 @@ from shiboken6 import isValid
 from pandaplot.commands.base_command import Command
 from pandaplot.commands.composite_command import CompositeCommand
 from pandaplot.commands.project.note import EditNoteCommand
+from pandaplot.gui.components.common.editor_settings import EditorSettings, apply_editor_settings
 from pandaplot.gui.components.common.icon_label import IconLabel
+from pandaplot.gui.components.common.line_number_text_edit import LineNumberTextEdit
 from pandaplot.gui.core.widget_extension import PWidget
 from pandaplot.gui.dialogs.image.note_image_picker_dialog import NoteImagePickerDialog
 from pandaplot.gui.resources.themed_icons import DEFAULT_ICON_SIZE, ActionIcons, IconRole
 from pandaplot.models.events import NoteEvents, UIEvents
-from pandaplot.models.events.event_types import ProjectEvents
+from pandaplot.models.events.event_types import ConfigEvents, ProjectEvents
 from pandaplot.models.project.items import Chart, Image, ImageGallery, ItemCollection, Note
 from pandaplot.models.project.items.image import KEEP_RENDER_DPI, KeepRenderDpi
 from pandaplot.models.project.project import Project
@@ -53,9 +54,11 @@ from pandaplot.services.note_render.latex_markdown_renderer import (
 from pandaplot.services.theme.theme_manager import ThemeManager
 from pandaplot.utils.item_display_options import chart_display_options
 
-# Point size used both for the editor font and for rasterising equations so
-# the math visually matches the surrounding text.
+# Point size of the rendered preview and the PDF export, also used for
+# rasterising equations so the math visually matches the surrounding text.
+# The source editor's size is the "Editor font size" setting instead (#544).
 _NOTE_FONT_SIZE = 11
+_NOTE_FONT_FAMILY = "Segoe UI"
 
 # Matches a Markdown inline image link's target, e.g. "id" in
 # "![alt](id =300x200)". Group 1 handles the angle-bracket form for a target
@@ -648,7 +651,7 @@ class NoteEditorWidget(PWidget):
     # Local signal for immediate editor reactions
     content_changed = Signal(str)
 
-    def __init__(self, app_context: AppContext, note: Note, parent: QWidget):
+    def __init__(self, app_context: AppContext, note: Note, parent: QWidget | None):
         super().__init__(app_context=app_context, parent=parent)
         self.note = note
         self.is_modified = False
@@ -678,6 +681,9 @@ class NoteEditorWidget(PWidget):
 
         # Must exist before _initialize() builds the toolbar, which binds its actions.
         self._toolbar_icons = ActionIcons(app_context)
+
+        # The editor options last applied to text_edit (see _apply_editor_settings).
+        self._editor_settings: EditorSettings | None = None
 
         self._initialize()
         self.setup_connections()
@@ -752,6 +758,9 @@ class NoteEditorWidget(PWidget):
 
         self._toolbar_icons.retint()
 
+        # Line number gutter
+        self.text_edit.set_tokens(theme_manager.get_design_tokens())
+
         # Apply styling to status frame
         self.status_frame.setStyleSheet(f"""
             QFrame {{
@@ -792,9 +801,8 @@ class NoteEditorWidget(PWidget):
         content_layout.addWidget(self.toolbar)
 
         # Create main editor and preview widgets
-        self.text_edit = QTextEdit()
-        font = QFont("Segoe UI", _NOTE_FONT_SIZE)
-        self.text_edit.setFont(font)
+        self.text_edit = LineNumberTextEdit()
+        self._apply_editor_settings(EditorSettings.from_app_context(self.app_context))
 
         self.preview = NotePreviewBrowser(app_context=self.app_context)
 
@@ -826,6 +834,22 @@ class NoteEditorWidget(PWidget):
 
         # Default mode
         self.set_mode("edit")
+
+    def _on_config_updated(self, event_data: dict) -> None:
+        """Apply the editor options when the settings change, are reset, or are undone or redone."""
+        self._apply_editor_settings(EditorSettings.from_config(event_data.get("config")))
+
+    def _apply_editor_settings(self, settings: EditorSettings) -> None:
+        """Apply the Settings dialog's editor font size, word wrap, line numbers and tab size to the source editor.
+
+        Does nothing when they have not changed: the config is also updated for unrelated reasons (opening a tab
+        updates the saved session), and setting the font again would lay out the whole note again.
+        """
+        if settings == self._editor_settings:
+            return
+        self._editor_settings = settings
+        apply_editor_settings(self.text_edit, settings, font_family=_NOTE_FONT_FAMILY)
+        self.text_edit.set_line_numbers_visible(visible=settings.line_numbers)
 
     def set_mode(self, mode: str):
         """Switch between edit, preview, and split modes."""
@@ -1349,6 +1373,9 @@ class NoteEditorWidget(PWidget):
         # Jump to a match when note search asks to reveal one in this note.
         self.subscribe_to_event(
             UIEvents.NOTE_REVEAL_MATCH, self.on_reveal_match_event)
+        # Follow the editor settings. CONFIG_RESET and CONFIG_LOADED need no
+        # subscription of their own: EventHierarchy delivers them here too.
+        self.subscribe_to_event(ConfigEvents.CONFIG_UPDATED, self._on_config_updated)
 
         # Subscribe to project item changes to refresh preview when gallery images change
         self.subscribe_to_event(

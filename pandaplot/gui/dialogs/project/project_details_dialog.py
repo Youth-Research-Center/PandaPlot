@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from pandaplot.gui.components.common.drop_down_combo_box import DropDownComboBox
+from pandaplot.gui.components.common.editor_settings import EditorSettings, apply_editor_settings
 from pandaplot.gui.components.common.p_button import PButton
 from pandaplot.gui.core.widget_extension import PDialog
 from pandaplot.models.project.example_info import (
@@ -188,6 +189,9 @@ class ProjectDetailsDialog(PDialog):
         self.description_edit.setTabChangesFocus(True)
         self.description_edit.setMinimumHeight(140)
         self.description_edit.textChanged.connect(self._update_summary_placeholder)
+        # Markdown like a note, so it uses the editor font size, word wrap and tab size. The dialog is modal, so the
+        # settings cannot change while it is open. No line numbers: this is a short form field.
+        apply_editor_settings(self.description_edit, EditorSettings.from_app_context(self.app_context))
 
         self.preview_browser = QTextBrowser()
         self.preview_browser.setAccessibleName("About this project preview")

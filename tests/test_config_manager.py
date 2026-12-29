@@ -1,11 +1,12 @@
 """Tests for ConfigManager service (Phase 1.2)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 from pandaplot.models.events.event_bus import EventBus
-from pandaplot.models.state.config import ApplicationConfig, Theme
+from pandaplot.models.state.config import CONFIG_VERSION, ApplicationConfig, Theme
 from pandaplot.services.config import ConfigManager
 
 
@@ -100,3 +101,22 @@ def test_backup_created(tmp_path: Path):
     manager.save()
     backup = path.with_suffix(path.suffix + ".bak")
     assert backup.exists()
+
+
+def test_line_numbers_from_a_config_saved_before_editors_used_them_load_as_off(tmp_path: Path):
+    """Config files from before CONFIG_VERSION 1.1.0 store the old default `line_numbers: true`, which no editor read (#544)."""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"version": "1.0.0", "editor": {"word_wrap": False, "line_numbers": True, "tab_size": 6}}))
+    manager = ConfigManager(EventBus(), config_path=path)
+
+    cfg = manager.load()
+
+    assert (cfg.editor.word_wrap, cfg.editor.line_numbers, cfg.editor.tab_size) == (False, False, 6)
+    assert manager.save() is True
+    saved = json.loads(path.read_text())
+    assert saved["version"] == CONFIG_VERSION
+    assert saved["editor"] == {"word_wrap": False, "line_numbers": False, "tab_size": 6}
+
+    manager.update({"editor": {"line_numbers": True}}, save=True)
+
+    assert ConfigManager(EventBus(), config_path=path).load().editor.line_numbers is True

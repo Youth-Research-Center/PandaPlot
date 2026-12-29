@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 from pandaplot.models.state.config import (
+    CONFIG_VERSION,
     ApplicationConfig,
     LengthUnit,
     Theme,
@@ -234,3 +235,46 @@ def test_non_finite_max_undo_levels_keeps_default(bad):
 def test_infinity_literal_in_json_does_not_break_loading():
     cfg = ApplicationConfig.from_json('{"max_undo_levels": Infinity}')
     assert cfg.max_undo_levels == ApplicationConfig.default().max_undo_levels
+
+
+def test_editor_defaults():
+    editor = ApplicationConfig.default().editor
+    assert (editor.word_wrap, editor.line_numbers, editor.tab_size) == (True, False, 4)
+    assert ApplicationConfig.default().appearance.editor_font_size == 12
+
+
+def test_reset_defaults_turns_line_numbers_off():
+    cfg = ApplicationConfig.default()
+    cfg.update_from_mapping({"editor": {"line_numbers": True, "word_wrap": False}})
+    cfg.reset_defaults()
+    assert cfg.editor.line_numbers is False
+    assert cfg.editor.word_wrap is True
+
+
+def test_line_numbers_round_trip_through_json():
+    cfg = ApplicationConfig.default()
+    cfg.update_from_mapping({"editor": {"line_numbers": True}})
+    assert ApplicationConfig.from_json(cfg.to_json()).editor.line_numbers is True
+
+
+def test_line_numbers_saved_before_editors_used_them_load_as_off():
+    """Before 1.1.0 no editor read `editor.line_numbers`, and every saved config stored the old default True (#544)."""
+    legacy = {"version": "1.0.0", "editor": {"word_wrap": False, "line_numbers": True, "tab_size": 8}}
+
+    cfg = ApplicationConfig.from_mapping(legacy)
+
+    assert (cfg.editor.word_wrap, cfg.editor.line_numbers, cfg.editor.tab_size) == (False, False, 8)
+    assert legacy["editor"]["line_numbers"] is True
+    assert cfg.version == CONFIG_VERSION
+
+
+@pytest.mark.parametrize("version", [CONFIG_VERSION, "1.1.0", "1.10.0", "2.0"])
+def test_line_numbers_saved_since_editors_use_them_are_kept(version):
+    cfg = ApplicationConfig.from_mapping({"version": version, "editor": {"line_numbers": True}})
+    assert cfg.editor.line_numbers is True
+
+
+@pytest.mark.parametrize("data", [{}, {"version": None}, {"version": 1}, {"version": "not a version"}])
+def test_config_without_a_readable_version_is_not_migrated(data):
+    cfg = ApplicationConfig.from_mapping({**data, "editor": {"line_numbers": True}})
+    assert cfg.editor.line_numbers is True

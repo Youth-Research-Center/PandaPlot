@@ -310,6 +310,12 @@ Access global preferences from **Settings > Preferences...** (the theme is under
 - **Dark Theme**: Eye-friendly dark mode for low-light environments.
 - Theme switching updates Qt application stylesheets and Matplotlib chart color palettes seamlessly without requiring restart.
 
+### Note Editor
+- **Editor font size** (**Appearance** tab) sets the size of the text in the note editor and in the project notes (**About this project** in Project Details). The rendered preview and PDF export keep their own size.
+- The **Editor** tab has **Wrap long lines in notes** (on by default; turn it off to scroll long lines sideways), **Show line numbers in the note editor** (off by default) and **Tab size**, the width of a tab character in spaces.
+- Line numbers count the lines of the note source, so a paragraph that wraps onto several screen lines has one number, the same line numbers note search shows.
+- Open notes follow a change as soon as you press **Apply** or **OK**, and undoing the change restores the previous settings.
+
 ### Application Configuration
 User preferences are stored in `~/.pandaplot/config.json`:
 

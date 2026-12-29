@@ -23,7 +23,12 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
-CONFIG_VERSION = "1.0.0"  # Increment when structure changes (migration hook)
+CONFIG_VERSION = "1.1.0"  # Increment when structure changes (migration hook)
+
+# Config files written before 1.1.0 stored ``editor.line_numbers = True``, the
+# default back then, although no editor read the setting (#544). Loading one of
+# those files drops the stored value so the current default applies.
+_LINE_NUMBERS_APPLIED_SINCE = (1, 1, 0)
 
 
 class Theme(str, Enum):
@@ -79,7 +84,7 @@ class AppearanceConfig:
 @dataclass(slots=True)
 class EditorConfig:
 	word_wrap: bool = True
-	line_numbers: bool = True
+	line_numbers: bool = False  # Off by default: notes are mostly prose
 	tab_size: int = 4
 
 	def validate(self) -> None:
@@ -354,8 +359,9 @@ class ApplicationConfig:
 		cfg = cls.default()
 		if not isinstance(data, Mapping):
 			return cfg
-		# If version present but different we *still* parse; migrations later.
-		cfg.update_from_mapping(data)
+		# If version present but different we *still* parse, after migrating
+		# values whose meaning changed since that version.
+		cfg.update_from_mapping(_migrate_mapping(data))
 		return cfg
 
 	@classmethod
@@ -386,6 +392,31 @@ class ApplicationConfig:
 		self.project = fresh.project
 		self.chart_display = fresh.chart_display
 		self.max_undo_levels = fresh.max_undo_levels
+
+
+def _parse_version(value: Any) -> tuple[int, ...] | None:
+	"""Return a ``"1.2.3"`` version string as ``(1, 2, 3)``, or None if it is not one."""
+	if not isinstance(value, str):
+		return None
+	try:
+		return tuple(int(part) for part in value.split("."))
+	except ValueError:
+		return None
+
+
+def _migrate_mapping(data: Mapping[str, Any]) -> Mapping[str, Any]:
+	"""Return ``data`` (a saved config) with values from older config versions migrated.
+
+	A mapping without a readable ``version`` is a partial update or hand-written, so
+	it is returned unchanged. ``data`` itself is never modified.
+	"""
+	version = _parse_version(data.get("version"))
+	if version is None or version >= _LINE_NUMBERS_APPLIED_SINCE:
+		return data
+	editor = data.get("editor")
+	if not isinstance(editor, Mapping) or "line_numbers" not in editor:
+		return data
+	return {**data, "editor": {key: value for key, value in editor.items() if key != "line_numbers"}}
 
 
 # Public export surface
