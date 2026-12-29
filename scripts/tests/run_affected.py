@@ -26,9 +26,9 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SELECTOR_DIR = Path(__file__).resolve().parent
 
-GRAPH_ROOTS = ("pandaplot", "tests", "scripts", "examples")
+GRAPH_ROOTS = ("pandaplot", "tests", "scripts")
 # Directories that are on ``sys.path`` themselves (``pythonpath`` in pyproject.toml).
-IMPORT_ROOTS = ("scripts/icons/",)
+IMPORT_ROOTS = ("scripts/icons/", "scripts/release/", "scripts/smoke/")
 MAX_SELECTED_SHARE = 0.6
 
 FULL_SUITE_FILES = frozenset({
@@ -58,12 +58,19 @@ PATH_LOADED_SCRIPTS = {
     "scripts/icons/icon_bundle/": "tests/scripts/icons/test_cli.py",
 }
 
-# Documentation files that a test reads.
-READ_BY_TESTS = {"THIRD_PARTY_NOTICES.md": "tests/test_icon_bundle.py"}
+# Documentation that a test reads: path or directory prefix -> test file.
+READ_BY_TESTS = {
+    "THIRD_PARTY_NOTICES.md": "tests/test_icon_bundle.py",
+    "CHANGELOG.md": "tests/scripts/release/test_changelog_section.py",
+    "RELEASING.md": "tests/scripts/release/test_publish_workflow.py",
+    "mkdocs.yml": "tests/test_docs_site.py",
+    "docs/": "tests/test_docs_site.py",
+}
 
 # Checks the lists above against the files under ``tests/``, so it runs with every Python change there.
 SELECTOR_TEST = "tests/scripts/test_run_affected.py"
 
+EXAMPLES_DIR = "pandaplot/examples/"
 EXAMPLE_LOADER = "pandaplot/utils/examples.py"
 _MODULE_IN_STRING = re.compile(r"\bpandaplot(?:\.\w+)+")
 
@@ -95,6 +102,11 @@ def is_test_file(path: str) -> bool:
     """Return whether the repo-relative ``path`` is a test module pytest collects."""
     name = PurePosixPath(path).name
     return path.startswith("tests/") and name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
+
+
+def _mapped_tests(path: str, table: dict[str, str]) -> list[str]:
+    """Return the tests ``table`` maps ``path`` to; a key that ends with ``/`` covers the directory."""
+    return [test for prefix, test in table.items() if path == prefix or (prefix.endswith("/") and path.startswith(prefix))]
 
 
 def _module_names(path: str) -> list[str]:
@@ -321,15 +333,19 @@ class Selector:
         pure = PurePosixPath(path)
         top = pure.parts[0]
         is_python = pure.suffix == ".py"
-        if path in FULL_SUITE_FILES or path.startswith("scripts/tests/") or (top == "pandaplot" and not is_python):
+        is_example = path.startswith(EXAMPLES_DIR)
+        if path in FULL_SUITE_FILES or path.startswith("scripts/tests/") or (top == "pandaplot" and not is_python and not is_example):
             return f"{path} changed"
-        if path in READ_BY_TESTS:
-            return self._add_mapped(path, READ_BY_TESTS[path])
-        if top == "examples":
-            return self._add_example(path)
+        documents = _mapped_tests(path, READ_BY_TESTS)
+        if documents:
+            return self._add_mapped(path, documents[0])
+        if is_example:
+            reason = self._add_example(path)
+            if reason or not is_python:
+                return reason
         if top == "tests":
             return self._add_test_tree(path)
-        if top in ("docs", "pandaplot_storybook") or (pure.suffix == ".md" and top != "pandaplot"):
+        if top == "pandaplot_storybook" or (pure.suffix == ".md" and top != "pandaplot"):
             return None
         if is_python and top == "pandaplot":
             self._pick(self.graph.dependents(path), f"imports {path}")
@@ -341,7 +357,7 @@ class Selector:
         if is_python and top == "scripts":
             tests = self.graph.dependents(path)
             self._pick(tests, f"imports {path}")
-            mapped = [test for prefix, test in PATH_LOADED_SCRIPTS.items() if path == prefix or (prefix.endswith("/") and path.startswith(prefix))]
+            mapped = _mapped_tests(path, PATH_LOADED_SCRIPTS)
             for test in mapped:
                 reason = self._add_mapped(path, test)
                 if reason:
@@ -361,8 +377,6 @@ class Selector:
             return f"{path} changed, and tests/examples or {EXAMPLE_LOADER} is missing"
         self._pick(example_tests, f"{path} changed")
         self._pick(self.graph.dependents(EXAMPLE_LOADER), f"loads the examples ({path} changed)")
-        if path.endswith(".py"):
-            self._pick(self.graph.dependents(path), f"imports {path}")
         return None
 
     def _add_test_tree(self, path: str) -> str | None:

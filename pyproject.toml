@@ -99,6 +99,10 @@ docs = [
 [tool.pyside6-project]
 files = ["pandaplot/app.py"]
 
+# The scripts that generate the example projects are not shipped, and most are only run by hand.
+[tool.coverage.run]
+omit = ["pandaplot/examples/*"]
+
 # pandaplot/gui/core and two sidebar folders have no __init__.py. Without this, a file there that no test
 # imports is missing from the coverage report, and diff coverage passes it.
 [tool.coverage.report]

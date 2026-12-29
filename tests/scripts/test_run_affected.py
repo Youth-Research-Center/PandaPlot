@@ -4,6 +4,7 @@ import ast
 import importlib.util
 import subprocess
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -23,10 +24,10 @@ def _importing(statement: str) -> str:
     return f"{statement}\n\n{_TEST}"
 
 
-PADDING = [f"tests/pad/test_pad{n}.py" for n in range(30)]
+PADDING = [f"tests/pad/test_pad{n}.py" for n in range(40)]
 
 FILES = {
-    "pytest.ini": "[pytest]\npythonpath = scripts/icons\nmarkers =\n    smoke: core paths\n",
+    "pytest.ini": "[pytest]\npythonpath = scripts/icons scripts/release\nmarkers =\n    smoke: core paths\n",
     ".gitignore": "__pycache__/\n.pytest_cache/\n",
     "README.md": "readme\n",
     "THIRD_PARTY_NOTICES.md": "notices\n",
@@ -44,9 +45,9 @@ FILES = {
     "pandaplot/style.qss": "",
     "pandaplot/utils/__init__.py": "",
     "pandaplot/utils/examples.py": "",
-    "examples/__init__.py": "",
-    "examples/make.py": "",
-    "examples/data.pplot": "",
+    "pandaplot/examples/__init__.py": "",
+    "pandaplot/examples/make.py": "",
+    "pandaplot/examples/data.pplot": "",
     "scripts/orphan.py": "",
     "scripts/build_installer.py": "",
     "scripts/icons/build_icon_bundle.py": "from icon_bundle import cli\n",
@@ -69,12 +70,21 @@ FILES = {
     "tests/test_build_installer.py": _TEST,
     "tests/test_icon_bundle.py": _TEST,
     "tests/test_loader.py": _importing("from pandaplot.utils import examples"),
-    "tests/examples/test_make.py": _importing("from examples import make"),
+    "tests/examples/test_make.py": _importing("from pandaplot.examples import make"),
     "tests/scripts/icons/test_cli.py": _TEST,
     "tests/sub/conftest.py": "from pandaplot import lazy\n",
     "tests/sub/test_sub.py": _TEST,
     "tests/sub/golden/panel.txt": "golden\n",
     "tests/gui/common/test_number_input.py": _TEST,
+    "CHANGELOG.md": "changes\n",
+    "RELEASING.md": "guide\n",
+    "mkdocs.yml": "nav:\n",
+    "docs/index.md": "docs\n",
+    "scripts/release/target.py": "",
+    "tests/test_docs_site.py": _TEST,
+    "tests/scripts/release/test_changelog_section.py": _TEST,
+    "tests/scripts/release/test_publish_workflow.py": _TEST,
+    "tests/scripts/release/test_target.py": _importing("import target"),
     **dict.fromkeys(PADDING, _TEST),
 }
 
@@ -134,8 +144,14 @@ def _change(root: Path, path: str) -> None:
         ("scripts/icons/build_icon_bundle.py", {"tests/scripts/icons/test_cli.py"}),
         ("scripts/build_installer.py", {"tests/test_build_installer.py"}),
         ("THIRD_PARTY_NOTICES.md", {"tests/test_icon_bundle.py"}),
-        ("examples/data.pplot", {"tests/examples/test_make.py", "tests/test_loader.py"}),
-        ("examples/make.py", {"tests/examples/test_make.py", "tests/test_loader.py"}),
+        ("pandaplot/examples/data.pplot", {"tests/examples/test_make.py", "tests/test_loader.py"}),
+        # A generator script is also an ordinary module of the package.
+        ("pandaplot/examples/make.py", {"tests/examples/test_make.py", "tests/test_loader.py", SCANNER}),
+        ("scripts/release/target.py", {"tests/scripts/release/test_target.py"}),
+        ("docs/index.md", {"tests/test_docs_site.py"}),
+        ("mkdocs.yml", {"tests/test_docs_site.py"}),
+        ("CHANGELOG.md", {"tests/scripts/release/test_changelog_section.py"}),
+        ("RELEASING.md", {"tests/scripts/release/test_publish_workflow.py"}),
         ("README.md", set()),
     ],
 )
@@ -182,7 +198,7 @@ def test_a_file_that_does_not_parse_means_full_suite(repo: Path) -> None:
 
 
 def test_large_selection_becomes_the_full_suite(repo: Path) -> None:
-    for path in PADDING:  # 30 of the 43 test files
+    for path in PADDING:  # Most of the test files.
         _change(repo, path)
 
     assert "more than 60%" in _select(repo).full_reason
@@ -354,6 +370,9 @@ def _scans_the_package(source: str) -> bool:
         name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
         if name in {"import_module", "__import__"} and node.args and not isinstance(node.args[0], ast.Constant):
             return True
+        pattern = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+        if name in {"glob", "rglob"} and isinstance(pattern, str) and Path(pattern).suffix not in {"", ".py", ".*"}:
+            continue  # Looks for data files, not for source.
         if names_package and name in scanning_calls:
             return True
     return False
@@ -369,6 +388,7 @@ def _scans_the_package(source: str) -> bool:
         ("importlib.import_module(name)", True),
         ('import pandaplot\ntmp_path.glob("*.json")', False),
         ('Path(__file__).parent.glob("*.json")', False),
+        ('import pandaplot\nPath(pandaplot.__file__).parent.rglob("*.pplot")', False),
     ],
 )
 def test_scanning_tests_are_recognised(source: str, expected: bool) -> None:  # noqa: FBT001 (parametrized value)
@@ -386,6 +406,37 @@ def test_every_source_scanning_test_is_listed() -> None:
     assert flagged <= set(run_affected.SOURCE_SCANNERS)
 
 
+def _documents_read(source: str) -> set[str]:
+    """Return the root ``*.md`` files and ``docs/`` when ``source`` builds a path to them outside a temporary directory."""
+    documents = {file.name for file in REPO_ROOT.glob("*.md")} | {"docs"}
+    read = set()
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and isinstance(node.right, ast.Constant)):
+            continue
+        if node.right.value in documents and not any(isinstance(name, ast.Name) and name.id.startswith("tmp") for name in ast.walk(node.left)):
+            read.add("docs/" if node.right.value == "docs" else node.right.value)
+    return read
+
+
+def test_every_test_that_reads_documentation_is_listed() -> None:
+    """A documentation change selects nothing unless the test that reads the file is listed."""
+    found = {
+        (document, file.relative_to(REPO_ROOT).as_posix())
+        for file in (REPO_ROOT / "tests").rglob("*.py")
+        if file != Path(__file__).resolve()
+        for document in _documents_read(file.read_text(encoding="utf-8"))
+    }
+
+    assert ("docs/", "tests/test_docs_site.py") in found
+    assert found <= set(run_affected.READ_BY_TESTS.items())
+
+
+def test_the_import_roots_match_the_pytest_configuration() -> None:
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+    assert {f"{path}/" for path in config["tool"]["pytest"]["ini_options"]["pythonpath"]} == set(run_affected.IMPORT_ROOTS)
+
+
 def test_the_files_named_by_the_rules_exist() -> None:
     named = [
         *run_affected.SOURCE_SCANNERS,
@@ -394,6 +445,7 @@ def test_the_files_named_by_the_rules_exist() -> None:
         *run_affected.READ_BY_TESTS,
         *run_affected.READ_BY_TESTS.values(),
         run_affected.EXAMPLE_LOADER,
+        run_affected.EXAMPLES_DIR,
     ]
 
     assert [path for path in named if not (REPO_ROOT / path).exists()] == []
