@@ -73,6 +73,7 @@ class ChartAnalysisContext:
         result_name: Text of the result dataset name field.
         plot_result: Whether the result is plotted.
         plot_target_id: Id of the chart the result is plotted on, or None for a new chart.
+        ends_at_last_point: Whether the segment reached the last point, so it follows points added later.
         derivative_method: Data of the derivative method.
         smoothing_method: Data of the smoothing method.
         window_length: Savitzky-Golay window length.
@@ -91,6 +92,7 @@ class ChartAnalysisContext:
     result_name: str
     plot_result: bool
     plot_target_id: str | None
+    ends_at_last_point: bool
     derivative_method: str | None = None
     smoothing_method: str | None = None
     window_length: int | None = None
@@ -558,6 +560,7 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
             result_name=self.result_name.text(),
             plot_result=self.plot_result_cb.isChecked(),
             plot_target_id=self.plot_target_combo.currentData(),
+            ends_at_last_point=self.end_index.value() == self.end_index.maximum(),
             **fields,
         )
 
@@ -606,7 +609,8 @@ class ChartAnalysisPanel(SidebarPanel, ChartSeriesContextMixin):
         self._on_source_changed()
         if row >= 0:
             self.start_index.setValue(min(max(context.start_index, self.start_index.minimum()), self.start_index.maximum()))
-            self.end_index.setValue(min(max(context.end_index, self.end_index.minimum()), self.end_index.maximum()))
+            if not context.ends_at_last_point:
+                self.end_index.setValue(min(max(context.end_index, self.end_index.minimum()), self.end_index.maximum()))
         self._update_range_labels()
 
         self.result_name.setText(context.result_name)

@@ -572,3 +572,113 @@ def test_analysis_apply_finishing_after_a_tab_switch_does_not_show_its_message_o
     assert [event["dataset_id"] for event in published] == ["ds-a"]
     assert panel.apply_btn.isEnabled() is True
     assert panel._pending_analysis_command is None
+
+
+def dataset_a_frame(rows: int) -> pd.DataFrame:
+    """The columns of dataset A with ``rows`` rows."""
+    t = np.linspace(0.0, 10.0, rows)
+    return pd.DataFrame({"t": t, "sq": t**2, "cube": t**3})
+
+
+def test_analysis_whole_range_follows_rows_added_while_the_tab_was_inactive(app_context, project, analysis):
+    panel = analysis
+    switch_tab(app_context, "dataset", "ds-a")
+    panel.start_index.setValue(5)
+    switch_tab(app_context, "dataset", "ds-b")
+
+    project.find_item("ds-a").set_data(dataset_a_frame(201))
+    switch_tab(app_context, "dataset", "ds-a")
+
+    assert (panel.start_index.value(), panel.end_index.value()) == (5, 201)
+
+
+def test_analysis_chosen_end_row_is_kept_when_rows_were_added(app_context, project, analysis):
+    panel = analysis
+    switch_tab(app_context, "dataset", "ds-a")
+    panel.end_index.setValue(60)
+    switch_tab(app_context, "dataset", "ds-b")
+
+    project.find_item("ds-a").set_data(dataset_a_frame(201))
+    switch_tab(app_context, "dataset", "ds-a")
+
+    assert panel.end_index.value() == 60
+
+
+def test_analysis_range_covers_rows_added_to_a_dataset_that_was_empty(app_context, project, analysis):
+    panel = analysis
+    project.find_item("ds-a").set_data(dataset_a_frame(0))
+    switch_tab(app_context, "dataset", "ds-a")
+    switch_tab(app_context, "dataset", "ds-b")
+
+    project.find_item("ds-a").set_data(dataset_a_frame(20))
+    switch_tab(app_context, "dataset", "ds-a")
+
+    assert (panel.start_index.value(), panel.end_index.value()) == (1, 20)
+
+
+def test_analysis_automatic_result_name_follows_the_restored_y_column(app_context, project, analysis):
+    panel = analysis
+    dataset = project.find_item("ds-a")
+    switch_tab(app_context, "dataset", "ds-a")
+    panel.y_column_combo.setCurrentText("cube")
+    assert panel.result_column_name.text() == "cube_derivative"
+    switch_tab(app_context, "dataset", "ds-b")
+
+    dataset.rename_column("cube", "cubed")
+    dataset.set_data(dataset.data.rename(columns={"cube": "cubed"}))
+    switch_tab(app_context, "dataset", "ds-a")
+    assert panel.y_column_combo.currentText() == "cubed"
+    assert panel.result_column_name.text() == "cubed_derivative"
+    switch_tab(app_context, "dataset", "ds-b")
+
+    dataset.set_data(dataset.data.drop(columns=["cubed"]))
+    switch_tab(app_context, "dataset", "ds-a")
+    assert panel.y_column_combo.currentText() == "sq"
+    assert panel.result_column_name.text() == "sq_derivative"
+
+
+def test_analysis_result_name_is_not_taken_from_another_tab_when_a_dataset_has_no_columns(app_context, project, analysis):
+    panel = analysis
+    empty = Dataset(id="ds-empty", name="Empty")
+    project.add_item(empty)
+    switch_tab(app_context, "dataset", "ds-a")
+    assert panel.result_column_name.text() == "sq_derivative"
+
+    switch_tab(app_context, "dataset", "ds-empty")
+    assert panel.result_column_name.text() == ""
+    switch_tab(app_context, "dataset", "ds-a")
+    empty.set_data(pd.DataFrame({"u": [1.0, 2.0], "v": [3.0, 4.0]}))
+    switch_tab(app_context, "dataset", "ds-empty")
+
+    assert panel.result_column_name.text() == "v_derivative"
+
+
+@pytest.mark.parametrize("typed", ["my_result", ""])
+def test_analysis_typed_result_name_is_kept_when_the_y_column_is_removed(app_context, project, analysis, typed):
+    panel = analysis
+    dataset = project.find_item("ds-a")
+    switch_tab(app_context, "dataset", "ds-a")
+    panel.y_column_combo.setCurrentText("cube")
+    panel.result_column_name.setText(typed)
+    switch_tab(app_context, "dataset", "ds-b")
+
+    dataset.set_data(dataset.data.drop(columns=["cube"]))
+    switch_tab(app_context, "dataset", "ds-a")
+
+    assert panel.y_column_combo.currentText() == "sq"
+    assert panel.result_column_name.text() == typed
+
+
+@pytest.mark.parametrize(("chosen_end", "expected_end"), [(None, 200), (70, 70)])
+def test_chart_analysis_segment_end_after_points_were_added(app_context, project, chart_analysis, chosen_end, expected_end):
+    panel = chart_analysis
+    switch_tab(app_context, "chart", "chart-a")
+    panel.start_index.setValue(10)
+    if chosen_end is not None:
+        panel.end_index.setValue(chosen_end)
+    switch_tab(app_context, "chart", "chart-b")
+
+    project.find_item("ds-a").set_data(dataset_a_frame(201))
+    switch_tab(app_context, "chart", "chart-a")
+
+    assert (panel.start_index.value(), panel.end_index.value()) == (10, expected_end)

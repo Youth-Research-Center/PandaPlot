@@ -54,6 +54,8 @@ class AnalysisContext:
         end_row: 1-based end row.
         result_name: Text of the result column or dataset name.
         replace_existing: Whether an existing result column is replaced.
+        ends_at_last_row: Whether the range reached the last row, so it follows rows added later.
+        auto_named: Whether the result name was the generated one, so it follows the restored Y column.
     """
 
     analysis_type: str
@@ -63,6 +65,8 @@ class AnalysisContext:
     end_row: int
     result_name: str
     replace_existing: bool
+    ends_at_last_row: bool
+    auto_named: bool
     derivative_method: str | None = None
     smoothing_method: str | None = None
     window_length: int | None = None
@@ -507,14 +511,17 @@ class AnalysisPanel(SidebarPanel):
         # LOWESS doesn't need additional parameters in the UI
         self._restore_form_tab_order(self.parameters_group, self.parameters_layout)
 
-    def auto_generate_result_name(self):
-        """Auto-generate result column name."""
+    def _generated_result_name(self) -> str:
+        """The automatic result name for the selected Y column and analysis type, or "" without a column."""
         y_column = self.y_column_combo.currentText()
         analysis_type = self.analysis_type_combo.currentText().lower()
+        if not y_column or not analysis_type:
+            return ""
+        return f"{y_column}_{analysis_type.replace(' ', '_')}"
 
-        if y_column and analysis_type:
-            result_name = f"{y_column}_{analysis_type.replace(' ', '_')}"
-            self.result_column_name.setText(result_name)
+    def auto_generate_result_name(self):
+        """Auto-generate the result column name, clearing it when there is no Y column to name it after."""
+        self.result_column_name.setText(self._generated_result_name())
 
     def preview_analysis(self):
         """Preview the analysis operation."""
@@ -842,14 +849,17 @@ class AnalysisPanel(SidebarPanel):
         elif analysis_type == "Interpolation":
             fields["interpolation_method"] = self.interp_method_combo.currentText()
             fields["num_points"] = self.num_points_spin.value()
+        result_name = self.result_column_name.text()
         return AnalysisContext(
             analysis_type=analysis_type,
             x_column_id=dataset.column_id(x_name) if dataset is not None and x_name else None,
             y_column_id=dataset.column_id(y_name) if dataset is not None and y_name else None,
             start_row=self.start_index.value(),
             end_row=self.end_index.value(),
-            result_name=self.result_column_name.text(),
+            result_name=result_name,
             replace_existing=self.replace_existing.isChecked(),
+            ends_at_last_row=self.end_index.value() == self.end_index.maximum(),
+            auto_named=result_name == self._generated_result_name(),
             **fields,
         )
 
@@ -896,16 +906,17 @@ class AnalysisPanel(SidebarPanel):
             self.start_index.setValue(self.start_index.minimum())
             self.end_index.setValue(self.end_index.maximum())
         else:
-            # The dataset may have lost rows while the tab was inactive.
-            for spin, row in ((self.start_index, context.start_row), (self.end_index, context.end_row)):
+            # The dataset may have gained or lost rows while the tab was inactive.
+            end_row = self.end_index.maximum() if context.ends_at_last_row else context.end_row
+            for spin, row in ((self.start_index, context.start_row), (self.end_index, end_row)):
                 spin.setValue(min(max(row, spin.minimum()), spin.maximum()))
         self._update_range_labels()
 
         self.replace_existing.setChecked(context.replace_existing if context is not None else False)
-        if context is None:
-            self.auto_generate_result_name()
-        else:
+        if context is not None:
             self.result_column_name.setText(context.result_name)
+        if context is None or context.auto_named:
+            self.auto_generate_result_name()
 
     def _restore_parameters(self, context: AnalysisContext) -> None:
         """Set the parameter widgets (already rebuilt for the restored analysis type) from ``context``."""
