@@ -14,6 +14,7 @@ from pandaplot.storage.dataset_data_manager import DatasetDataManager
 from pandaplot.storage.item_data_manager_factory import ItemDataManagerFactory
 from pandaplot.storage.note_data_manager import NoteDataManager
 from pandaplot.storage.project_data_manager import ProjectDataManager
+from pandaplot.utils import examples as examples_module
 from pandaplot.utils.examples import ExampleProject, discover_example_projects, example_start_item, get_examples_dir
 
 
@@ -226,6 +227,13 @@ class TestDiscoverExampleProjects:
         names = [e.name for e in discover_example_projects(tmp_path)]
 
         assert names == ["Aardvark", "banana", "zebra", "Cherry", "Apple"]
+
+    def test_the_examples_directory_is_inside_the_package(self):
+        """A wheel installs only the package, so examples outside it are missing after pip install (#658)."""
+        package_dir = Path(examples_module.__file__).resolve().parents[1]
+
+        assert get_examples_dir().is_relative_to(package_dir)
+        assert list(get_examples_dir().rglob("*.pplot"))
 
     def test_bundled_examples_directory_discovers_six_projects(self):
         examples = discover_example_projects(get_examples_dir())

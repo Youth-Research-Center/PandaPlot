@@ -7,6 +7,8 @@ on:
     - cron: "23 3 * * *"
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+  # publish_pypi.yml publishes only when these pass on the released commit.
+  workflow_call:
 
 permissions:
   contents: read

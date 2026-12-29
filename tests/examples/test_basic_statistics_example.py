@@ -8,7 +8,8 @@ import pandas as pd
 import pandas.testing as pdt
 import pytest
 
-from examples.basic_statistics.create_basic_statistics_example import (
+from pandaplot.analysis import DescriptiveStatsEngine, StatsEngine, StatTestType
+from pandaplot.examples.basic_statistics.create_basic_statistics_example import (
     EXAMPLE_SUMMARY,
     GLOSSARY_ENTRIES,
     GROUP_HEIGHT_COLUMNS,
@@ -24,11 +25,10 @@ from examples.basic_statistics.create_basic_statistics_example import (
     create_project,
     create_project_data_manager,
 )
-from pandaplot.analysis import DescriptiveStatsEngine, StatsEngine, StatTestType
 from pandaplot.models.project.items import Chart, Dataset, Folder, Note
 
-BUNDLED_PROJECT = Path(__file__).resolve().parents[2] / "examples" / "basic_statistics" / "basic_statistics.pplot"
-REGENERATE_COMMAND = "uv run python examples/basic_statistics/create_basic_statistics_example.py"
+BUNDLED_PROJECT = Path(__file__).resolve().parents[2] / "pandaplot" / "examples" / "basic_statistics" / "basic_statistics.pplot"
+REGENERATE_COMMAND = "uv run python pandaplot/examples/basic_statistics/create_basic_statistics_example.py"
 
 
 def _datasets_by_name(project) -> dict[str, Dataset]:
@@ -547,7 +547,7 @@ def _parent_name(project, item) -> str:
 
 def test_bundled_project_file_is_current(tmp_path):
     """The committed .pplot must equal a fresh generation; both go through the same save and load round trip."""
-    message = f"examples/basic_statistics/basic_statistics.pplot is stale; regenerate it with: {REGENERATE_COMMAND}"
+    message = f"pandaplot/examples/basic_statistics/basic_statistics.pplot is stale; regenerate it with: {REGENERATE_COMMAND}"
     assert BUNDLED_PROJECT.is_file(), message
     manager = create_project_data_manager()
     bundled = manager.load(str(BUNDLED_PROJECT))

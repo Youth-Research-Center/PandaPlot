@@ -1,4 +1,4 @@
-"""Discovery of bundled example projects (.pplot files under the examples/ directory)."""
+"""Discovery of bundled example projects (.pplot files under pandaplot/examples/)."""
 
 import json
 import logging
@@ -47,8 +47,8 @@ class ExampleProject:
 
 
 def get_examples_dir() -> Path:
-    """Return the repo-root examples/ directory (sibling of the pandaplot package)."""
-    return Path(__file__).resolve().parent.parent.parent / "examples"
+    """Return the examples/ directory inside the pandaplot package, which wheels and installers ship."""
+    return Path(__file__).resolve().parent.parent / "examples"
 
 
 def is_in_examples_dir(path: str | os.PathLike[str] | None) -> bool:

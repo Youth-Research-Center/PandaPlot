@@ -1,9 +1,29 @@
 [project]
 name = "pandaplot"
-version = "0.1.0"
-description = "PandaPlot is educational scientific visualization and analysis application built with Python. The project is open source and welcomes contribution."
+version = "0.1.0rc1"
+description = "PandaPlot is an educational scientific visualization and analysis application built with Python. The project is open source and welcomes contributions."
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "pandaplot/gui/resources/icons/licenses/*"]
+authors = [{ name = "Youth Research Center" }]
+keywords = ["data analysis", "data visualization", "plotting", "charts", "curve fitting", "statistics", "education", "pyside6", "qt"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Education",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 dependencies = [
     "markdown>=3.10.3",
     "matplotlib>=3.11.2",
@@ -16,6 +36,39 @@ dependencies = [
     "statsmodels>=0.15.0",
     "xlrd>=2.0.2",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Youth-Research-Center/PandaPlot"
+Documentation = "https://youth-research-center.github.io/PandaPlot/"
+Repository = "https://github.com/Youth-Research-Center/PandaPlot"
+Issues = "https://github.com/Youth-Research-Center/PandaPlot/issues"
+Changelog = "https://github.com/Youth-Research-Center/PandaPlot/blob/main/CHANGELOG.md"
+
+# A GUI script, so that Windows does not open a console window next to the application.
+[project.gui-scripts]
+pandaplot = "pandaplot.app:main"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+# Of the examples only the projects that the application opens are shipped, not the scripts and data that generate them.
+[tool.hatch.build]
+exclude = [
+    "pandaplot/examples/**/*.py",
+    "pandaplot/examples/**/*.md",
+    "pandaplot/examples/**/*.png",
+    "pandaplot/examples/datasets/",
+    "pandaplot/examples/fit-test-data/",
+    "pandaplot/examples/signal_analysis_test_data/",
+    "pandaplot/gui/resources/icons/icon_manifest.toml",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["pandaplot"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/pandaplot", "/README.md", "/CHANGELOG.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md"]
 
 [dependency-groups]
 dev = [
@@ -32,10 +85,15 @@ dev = [
     "pytest-qt>=4.5.0",
     "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.8.0",
+    "pyyaml>=6.0",
     "ruff>=0.16.10",
     "ty>=0.0.84",
     "viztracer>=1.1.1",
     "vulture>=2.16",
+]
+# The documentation site (mkdocs.yml). CI installs only this group, so building the site needs no Qt.
+docs = [
+    "zensical>=0.1.3,<0.2",
 ]
 
 [tool.pyside6-project]
@@ -69,7 +127,7 @@ markers = [
 # worker crash triggers shutdown of the remaining workers and can leave pending tests unexecuted.
 timeout = 120
 timeout_method = "thread"
-pythonpath = ["scripts/icons"]
+pythonpath = ["scripts/icons", "scripts/release", "scripts/smoke"]
 
 [tool.ruff]
 line-length = 150
@@ -77,8 +135,9 @@ line-length = 150
 extend-exclude = ["docs/design/handoff"]
 
 [tool.ruff.lint]
-# On top of the default `select` (`E4`, E7`, `E9`, and `F`), enable flake8-bugbear (`B`) and flake8-quotes (`Q`).
-extend-select = ["B", "Q", "I", "FBT"]
+# On top of ruff's default rules, select these families explicitly so they stay on if the defaults change:
+# flake8-bugbear (`B`), flake8-quotes (`Q`), isort (`I`), flake8-boolean-trap (`FBT`) and flake8-blind-except (`BLE`).
+extend-select = ["B", "Q", "I", "FBT", "BLE"]
 
 [tool.ty.src]
 # Unexecuted draft code from the design handoff; a reference only, never imported.
