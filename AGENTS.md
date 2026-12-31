@@ -145,6 +145,7 @@ Icons are bundled Phosphor SVGs, never downloaded at runtime. To add or change o
   - `PascalCase` for classes
   - `snake_case` for functions, variables, and methods
   - `_leading_underscore` for private methods and attributes
+- **Attribute Checks:** Do not use `hasattr`/`getattr` for attributes the class defines; access them directly. They are fine for series style fields that only some style classes have, teardown guards, optional tab hooks (such as `can_close`) and probes of third-party objects.
 - **Logging:** Use class-level loggers (`self.logger = logging.getLogger(self.__class__.__name__)`).
 - **Docstrings:** Use Google style docstrings (`Args:`, `Returns:`, `Raises:` sections).
 

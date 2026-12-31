@@ -2,7 +2,7 @@
 Note tab widget for displaying and editing notes in the main tab container.
 """
 
-from typing import override
+from typing import Any, override
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
@@ -67,18 +67,12 @@ class NoteTab(PWidget):
 
     def refresh_tab_title(self):
         """Helper to update the tab title via parent tab widget."""
-        parent_container = self.parent()
+        parent_container: Any = self.parent()
         # Climb up if needed
         while parent_container is not None and not hasattr(parent_container, "update_tab_title"):
             parent_container = parent_container.parent()
         if parent_container:
-            update_fn = getattr(parent_container, "update_tab_title", None)
-            if callable(update_fn):
-                new_title = self.get_tab_title()
-                try:
-                    update_fn(self, new_title)
-                except Exception:
-                    self.logger.debug("Failed to update tab title on parent container", exc_info=True)
+            parent_container.update_tab_title(self, self.get_tab_title())
 
     def get_tab_title(self) -> str:
         """Get the title for this tab."""

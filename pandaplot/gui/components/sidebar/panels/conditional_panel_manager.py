@@ -40,8 +40,7 @@ class ConditionalPanelManager(QObject):
     
     def _connect_tab_events(self):
         """Connect to tab container events."""
-        if hasattr(self.tab_container, "active_tab_changed"):
-            self.tab_container.active_tab_changed.connect(self.on_tab_changed)
+        self.tab_container.active_tab_changed.connect(self.on_tab_changed)
 
     def register_conditional_panel(self, panel_name: str, condition_func: Callable[[QWidget], bool], priority: int = 0):
         """

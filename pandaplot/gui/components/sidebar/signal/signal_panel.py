@@ -283,8 +283,8 @@ class SignalPanel(SidebarPanel):
         if renamed or column not in self._numeric_columns():
             self._last_run_params = None
 
-    def on_dataset_data_changed(self, event_data):
-        dataset_id = event_data.get("dataset_id") if isinstance(event_data, dict) else getattr(event_data, "dataset_id", None)
+    def on_dataset_data_changed(self, event_data: dict) -> None:
+        dataset_id = event_data.get("dataset_id")
         if dataset_id is None or dataset_id == self.current_dataset_id:
             self.last_result = None
             self._last_run_params = None
@@ -536,19 +536,16 @@ class SignalPanel(SidebarPanel):
         return self.results_text
 
     def clear(self):
-        if hasattr(self, "results_text"):
-            self.results_text.clear()
-        if hasattr(self, "status_message"):
-            self.status_message.clear()
+        self.results_text.clear()
+        self.status_message.clear()
 
         self.last_result = None
         self._last_run_params = None
-        if hasattr(self, "add_btn"):
-            self.add_btn.setEnabled(False)
+        self.add_btn.setEnabled(False)
         # Keep the spinner running while a Run/Add command is still in flight
         # (clear() also runs on every analysis-method change); its completion
         # callback stops it once _pending_command is released.
-        if self._pending_command is None and hasattr(self, "busy_spinner"):
+        if self._pending_command is None:
             self.busy_spinner.stop()
 
     @override
